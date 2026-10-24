@@ -2,6 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { drawSpike, spikeScale, spikeSource, SVG_BUDGET } from './spike'
 import type { SpikeKit } from './spike'
+import { drawCameraMockLive } from './cameramock'
 
 const SPIKE = {
   plugin: 'mission-control',
@@ -72,4 +73,12 @@ test('scale is a whole number and coordinates are integers', () => {
 
 test('markup stays far under the 131072 character budget', () => {
   expect(spikeSource({ width: 1280, phaseMs: 0 }).length < 12000).toBe(true)
+})
+
+test('the live camera mock stays under budget with integer coordinates', () => {
+  const src = drawCameraMockLive()
+  expect(src.length < SVG_BUDGET).toBe(true)
+  const bad = (src.match(/<rect [^>]*>/g) ?? []).filter(t => /(?:x|y|width|height)="-?\d*\.\d/.test(t))
+  expect(bad.length).toBe(0)
+  expect(src.includes('animateTransform')).toBe(true)
 })

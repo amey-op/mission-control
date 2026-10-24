@@ -52,6 +52,7 @@ import { drawLedger } from './ui/ledger'
 import { drawSkills } from './ui/skills'
 import { drawWork } from './ui/work'
 import { drawSpike, LOOP_MS, ROOM_W } from './office/spike'
+import { drawCameraMockLive } from './office/cameramock'
 import { C } from './theme'
 import {
   BIG_AT,
@@ -1183,7 +1184,7 @@ export const register: Register = on => {
               ['skills', 'Skills'],
               ['ledger', 'Ledger'],
               // Office groundwork, desktop only until the Office tab replaces it
-              ...(e.surface === 'desktop' ? ([['spike', 'Office spike']] as const) : []),
+              ...(e.surface === 'desktop' ? ([['spike', 'Office spike'], ['camera', 'Camera mock']] as const) : []),
             ] as const
           ).map(([id, label]) => (
             <Button
@@ -1265,7 +1266,11 @@ export const register: Register = on => {
     } else if (tab === 'spike' && e.surface === 'desktop') {
       // markup at 4x; the engine shrinks it to the pane width. Phase keeps the walk in place across redraws
       body = drawSpike($.ui.resolve(e), { width: ROOM_W * 4, phaseMs: (await $.clock.now()) % LOOP_MS })
-    } else if (tab === 'skills' || tab === 'spike') {
+    } else if (tab === 'camera' && e.surface === 'desktop') {
+      // live camera mock; no size props, the engine fits the 2x markup to the pane
+      const { Svg } = $.ui.resolve(e)
+      body = <Svg source={drawCameraMockLive()} alt="Camera mock: four rooms seen from slightly above, people sitting and walking" isInteractive />
+    } else if (tab === 'skills' || tab === 'spike' || tab === 'camera') {
       body = drawSkills(
         kit,
         { suggested: await read($, recsAtom), all: await read($, skillsAtom), isAll: await read($, showAllAtom) },
