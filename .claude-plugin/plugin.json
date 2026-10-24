@@ -1,6 +1,6 @@
 {
   "name": "mission-control",
-  "version": "0.1.0",
+  "version": "0.5.0",
   "description": "Live pane and band: what Claude is doing, its plan, subagents, browser activity, clickable skills, and skills.sh discovery.",
   "types": "./types/index.d.ts"
 }
