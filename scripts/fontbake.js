@@ -17,6 +17,8 @@ const FONTS = {
   michroma: { file: 'Michroma-Regular.ttf', family: 'Michroma' },
   jost: { file: 'Jost.ttf', family: 'Jost' },
   marcellus: { file: 'Marcellus-Regular.ttf', family: 'Marcellus' },
+  // a font drawn on an 8 px grid: crisp and legible at small sizes, for notes, signs and labels
+  silkscreen: { file: 'Silkscreen-Regular.ttf', family: 'Silkscreen', sizes: [8, 16] },
 }
 const SIZES = [7, 9, 12]
 const THRESHOLD = 110 // alpha at or above this becomes an ink pixel
@@ -59,7 +61,7 @@ const ctx = createCanvas(64, 64).getContext('2d')
 for (const [key, f] of Object.entries(FONTS)) {
   GlobalFonts.registerFromPath(path.join(dir, f.file), f.family)
   out.fonts[key] = {}
-  for (const size of SIZES) {
+  for (const size of f.sizes ?? SIZES) {
     const glyphs = {}
     for (let c = 32; c <= 126; c++) glyphs[String.fromCharCode(c)] = bakeGlyph(ctx, String.fromCharCode(c), f.family, size)
     const tall = Math.max(...Object.values(glyphs).map(g => -g.oy))

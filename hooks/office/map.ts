@@ -125,7 +125,7 @@ export const PLACED: Placed[] = [
   place('break.chair.0', 'break.chair', 776, 152, 'furniture'),
   place('break.chair.1', 'break.chair', 840, 152, 'furniture'),
   place('break.lamp', 'break.lamp', 864, 290, 'furniture'),
-  place('door.break', 'break.door', 808, WALL_Y, 'wall'),
+  place('door.break', 'break.door', 840, WALL_Y, 'wall'),
 ]
 
 export const PLACED_BY_ID: Map<string, Placed> = new Map(PLACED.map(p => [p.id, p]))
@@ -165,7 +165,7 @@ export const STATIONS: Station[] = [
   station('door.work', 'door', 'work', 276, FLOOR_TOP + 4),
   station('door.head', 'door', 'head', 552, FLOOR_TOP + 4),
   station('door.reviewer', 'door', 'reviewer', 708, FLOOR_TOP + 4),
-  station('door.break', 'door', 'break', 820, FLOOR_TOP + 4),
+  station('door.break', 'door', 'break', 852, FLOOR_TOP + 4),
 ]
 
 export const STATION_BY_ID: Map<string, Station> = new Map(STATIONS.map(s => [s.id, s]))
@@ -212,8 +212,8 @@ export const LANES: Lane[] = [
   [654, 104, 708, 104],
   [654, 168, 654, HALL_Y],
   // break room
-  [820, FLOOR_TOP + 4, 820, 120],
-  [764, 120, 820, 120],
+  [852, FLOOR_TOP + 4, 852, 120],
+  [764, 120, 852, 120],
   [764, 120, 764, HALL_Y],
   [784, 166, 784, HALL_Y],
   [848, 166, 848, HALL_Y],
