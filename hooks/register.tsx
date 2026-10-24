@@ -23,6 +23,7 @@ import type {
 } from '../types'
 import {
   MAX_PARALLEL_WORKERS,
+  NO_AI_CREDIT,
   orchText,
   REWORK_CAP,
   ROLES,
@@ -114,9 +115,11 @@ const sharedAtom = atom(
 const rulesAtom = atom({ plugin: 'mission-control', key: 'rules' } as const, { git: 'leave' } as Rules)
 
 const WORKER_PROMPT =
-  'You are a focused worker for Mission Control. Do exactly the item in your brief, nothing more. Keep tool output short, avoid re-reading files you do not need, and never spawn other agents. Finish with the HANDOFF block the brief asks for, kept under 120 words.'
+  'You are a focused worker for Mission Control. Do exactly the item in your brief, nothing more. Keep tool output short, avoid re-reading files you do not need, and never spawn other agents. ' +
+  NO_AI_CREDIT +
+  ' Finish with the HANDOFF block the brief asks for, kept under 120 words.'
 const REVIEWER_PROMPT =
-  'You are a clean-context reviewer. You get an item goal, its acceptance check and the worker handoff. Verify by evidence: read the changed files or diff, run the acceptance check if it is cheap. Reply with "VERDICT: accept" or "VERDICT: rework" and at most 80 words of reasons. Do not fix anything yourself.'
+  'You are a clean-context reviewer. You get an item goal, its acceptance check and the worker handoff. Verify by evidence: read the changed files or diff, run the acceptance check if it is cheap. Reply with "VERDICT: accept" or "VERDICT: rework" and at most 80 words of reasons. Do not fix anything yourself. ' + NO_AI_CREDIT
 
 let lastSnapshot = ''
 let lastWake = ''

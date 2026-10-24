@@ -27,6 +27,9 @@ export function parseGoalPrefix(goal: string): { role?: Role; goal: string } {
   if (!role) return { goal }
   return { role, goal: goal.slice(m[0].length) }
 }
+/** Said to every worker and reviewer, and in the lead's protocol: no AI credit anywhere in the project. */
+export const NO_AI_CREDIT =
+  'Never add AI attribution anywhere: no Co-Authored-By trailer, no "Generated with" footer, no author or credit line naming an AI, in code, docs, commit messages, pull request text or comments.'
 export const MAX_ITEMS = 12
 export const MAX_PARALLEL_WORKERS = 4
 export const REWORK_CAP = 2
@@ -158,6 +161,7 @@ export function briefFor(goal: string, it: Item, workdir?: string): string {
       : '',
     it.files.length > 0 ? `Files you may touch: ${it.files.join(', ')}. Do not touch other files.` : 'Touch only what this item needs.',
     'Never run git write commands (add, commit, checkout, switch, branch, reset, stash, push, merge, rebase). Leave other uncommitted changes alone; the harness handles git.',
+    NO_AI_CREDIT,
     it.check ? `Acceptance check: ${it.check}` : '',
     it.notes ? `Earlier review notes to address: ${it.notes}` : '',
     it.handoff ? `Your previous attempt said: ${it.handoff.summary}` : '',
@@ -388,7 +392,8 @@ export function rulesText(rules: Rules): string {
     'Folder and git rules (set by the user in Mission Control, follow them exactly):',
     '- Before planning, find the project folder the user is working in (run git rev-parse --show-toplevel there) and pass it to propose_plan as workdir, an absolute path. All plan file paths are relative to it. Workers run in it and may only edit inside it. Do your own reading and review there too, never in another copy of the project (for example a OneDrive copy next to a local clone). If more than one copy exists, ask the user which one first.',
     '- In the plan, list uncommitted files that already exist in the working tree (git status). Never stage, commit, revert or touch changes you did not make.',
-    '- Workers never run git write commands. Only you run git, once, after review, as below.',
+    '- Workers never run git write commands. Only you run git, as below.',
+    '- ' + NO_AI_CREDIT,
     '- ' + git[rules.git],
   ].join('\n')
 }

@@ -201,6 +201,8 @@ test('worker briefs and the protocol carry the folder and git rules', () => {
   expect(brief).toContain('git rev-parse --show-toplevel')
   expect(brief).toContain('Never run git write commands')
   expect(briefFor('goal', mk('A')).includes('Project folder')).toBe(false)
+  expect(briefFor('goal', mk('A'))).toContain('Never add AI attribution')
+  expect(orchText({ git: 'items' })).toContain('Co-Authored-By')
   expect(rulesText({ git: 'leave' })).toContain('uncommitted')
   expect(rulesText({ git: 'commit' })).toContain('CURRENT branch')
   expect(rulesText({ git: 'branch' })).toContain('orch/')
