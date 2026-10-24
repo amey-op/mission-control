@@ -40,10 +40,11 @@ const HEAD_Y = 12
 const HEAD_H = 14
 const TOP = HEAD_Y + HEAD_H + 6
 const NOTE_GAP = 4
-const STRIP_H = 10
 /** Most notes a column shows; further ones collapse into a "+N more" line. */
 export const MAX_ROWS = 10
 const LINE_H = measureText('A', FONT.font, FONT.size).height
+/** bottom strip of a note, holding the stamp or rework tag: one text line plus a border */
+const STRIP_H = LINE_H + 4
 export const NOTE_H = 2 * LINE_H + 4 + STRIP_H
 const PITCH = NOTE_H + NOTE_GAP
 const TRAY_H = 14
