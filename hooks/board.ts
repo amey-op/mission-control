@@ -1,0 +1,478 @@
+import type { BoardEvent, GitMode, Handoff, Item, Presence, Rules, Status, TierName, Tokens } from '../types'
+import { fmtDuration, fmtUsd } from './lib'
+
+export type { BoardEvent, GitMode, Handoff, Item, Presence, Rules, Status, TierName, Tokens }
+
+export const TIERS = ['haiku', 'sonnet', 'opus', 'inline'] as const
+export const MAX_ITEMS = 12
+export const MAX_PARALLEL_WORKERS = 4
+export const REWORK_CAP = 2
+
+const str = (v: unknown, max: number): string => (typeof v === 'string' ? v.trim().slice(0, max) : '')
+const strs = (v: unknown, max: number, each: number): string[] =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').map(x => x.trim().slice(0, each)).slice(0, max) : []
+
+const normPath = (p: string): string => p.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase()
+
+// ---------- plan intake and checks ----------
+
+/** Coerce whatever the model sent as plan items into well-formed Items. */
+export function normalizeItems(raw: unknown, now: number): Item[] {
+  if (!Array.isArray(raw)) return []
+  return raw.slice(0, MAX_ITEMS + 5).map((r, i) => {
+    const o = (typeof r === 'object' && r !== null ? r : {}) as Record<string, unknown>
+    const tier = TIERS.find(t => t === o.tier) ?? 'sonnet'
+    const size = o.size === 'S' || o.size === 'L' ? o.size : 'M'
+    return {
+      id: str(o.id, 12) || `P${i + 1}`,
+      title: str(o.title, 80) || `Item ${i + 1}`,
+      goal: str(o.goal, 700),
+      files: strs(o.files, 12, 160),
+      deps: strs(o.deps, 12, 12),
+      tier,
+      size,
+      check: str(o.check, 240),
+      status: 'todo' as const,
+      rework: 0,
+      notes: '',
+      addedAt: now,
+    }
+  })
+}
+
+export function filesOverlap(a: Item, b: Item): boolean {
+  const bf = new Set(b.files.map(normPath))
+  return a.files.some(f => bf.has(normPath(f)))
+}
+
+export function validatePlan(items: readonly Item[]): { errors: string[]; warnings: string[] } {
+  const errors: string[] = []
+  const warnings: string[] = []
+  if (items.length === 0) errors.push('The plan has no items.')
+  if (items.length > MAX_ITEMS) errors.push(`Too many items (${items.length}); keep it to ${MAX_ITEMS} or fewer, fewer and larger is better.`)
+
+  const ids = new Set<string>()
+  for (const it of items) {
+    if (ids.has(it.id)) errors.push(`Duplicate id ${it.id}.`)
+    ids.add(it.id)
+  }
+  for (const it of items) {
+    for (const d of it.deps) {
+      if (d === it.id) errors.push(`${it.id} depends on itself.`)
+      else if (!ids.has(d)) errors.push(`${it.id} depends on unknown item ${d}.`)
+    }
+  }
+
+  // cycle check (depth-first)
+  const byId = new Map(items.map(i => [i.id, i]))
+  const state = new Map<string, 1 | 2>()
+  const visit = (id: string): boolean => {
+    if (state.get(id) === 2) return false
+    if (state.get(id) === 1) return true
+    state.set(id, 1)
+    for (const d of byId.get(id)?.deps ?? []) if (byId.has(d) && visit(d)) return true
+    state.set(id, 2)
+    return false
+  }
+  if (items.some(i => visit(i.id))) errors.push('The dependencies contain a cycle.')
+
+  for (let i = 0; i < items.length; i++) {
+    for (let j = i + 1; j < items.length; j++) {
+      const a = items[i]
+      const b = items[j]
+      if (a && b && filesOverlap(a, b) && !a.deps.includes(b.id) && !b.deps.includes(a.id)) {
+        warnings.push(`${a.id} and ${b.id} touch the same files, so they will run one after the other.`)
+      }
+    }
+  }
+  return { errors, warnings }
+}
+
+/** Items that can start now: deps done, no file clash with running or already chosen items, room under the cap. */
+export function nextRunnable(items: readonly Item[], cap = MAX_PARALLEL_WORKERS): string[] {
+  const doing = items.filter(i => i.status === 'doing')
+  const chosen: Item[] = []
+  for (const it of items) {
+    if (doing.length + chosen.length >= cap) break
+    if (it.status !== 'todo' || it.tier === 'inline') continue
+    if (!it.deps.every(d => items.find(x => x.id === d)?.status === 'done')) continue
+    if ([...doing, ...chosen].some(o => filesOverlap(it, o))) continue
+    chosen.push(it)
+  }
+  return chosen.map(i => i.id)
+}
+
+export function canStart(items: readonly Item[], id: string, cap = MAX_PARALLEL_WORKERS): string | null {
+  const it = items.find(i => i.id === id)
+  if (!it) return `${id}: no such item.`
+  if (it.status !== 'todo') return `${id}: is ${it.status}, not todo.`
+  if (it.tier === 'inline') return `${id}: is marked inline, do it yourself and then call review accept.`
+  const open = it.deps.filter(d => items.find(x => x.id === d)?.status !== 'done')
+  if (open.length > 0) return `${id}: waiting for ${open.join(', ')}.`
+  const doing = items.filter(i => i.status === 'doing')
+  if (doing.length >= cap) return `${id}: ${cap} workers are already running.`
+  const clash = doing.find(o => filesOverlap(it, o))
+  if (clash) return `${id}: touches the same files as running ${clash.id}; dispatch it after ${clash.id} finishes.`
+  return null
+}
+
+export const escalate = (tier: TierName): TierName =>
+  tier === 'haiku' ? 'sonnet' : tier === 'sonnet' ? 'opus' : 'inline'
+
+// ---------- worker briefs and handoffs ----------
+
+export function briefFor(goal: string, it: Item, workdir?: string): string {
+  const lines = [
+    `You are a worker on item ${it.id} of a larger job: ${goal.slice(0, 200)}`,
+    `Your item: ${it.title}`,
+    it.goal ? `Goal: ${it.goal}` : '',
+    workdir
+      ? `Project folder: ${workdir}. Work ONLY inside it; every path below is relative to it. First run pwd and git rev-parse --show-toplevel; if neither is that folder, stop and report instead of editing anything.`
+      : '',
+    it.files.length > 0 ? `Files you may touch: ${it.files.join(', ')}. Do not touch other files.` : 'Touch only what this item needs.',
+    'Never run git write commands (add, commit, checkout, switch, branch, reset, stash, push, merge, rebase). Leave other uncommitted changes alone; the harness handles git.',
+    it.check ? `Acceptance check: ${it.check}` : '',
+    it.notes ? `Earlier review notes to address: ${it.notes}` : '',
+    it.handoff ? `Your previous attempt said: ${it.handoff.summary}` : '',
+    'Do not spawn other agents. Keep tool output short. When finished, end with exactly this block (under 120 words in total):',
+    'HANDOFF',
+    'summary: <what you did>',
+    'files: <files changed, from git status or git diff --stat>',
+    'checks: <what you ran and the result>',
+    'issues: <anything unfinished or risky, or none>',
+  ]
+  return lines.filter(Boolean).join('\n')
+}
+
+export function parseHandoff(answer: string): Handoff {
+  const idx = answer.lastIndexOf('HANDOFF')
+  const block = idx >= 0 ? answer.slice(idx + 7) : ''
+  const pick = (k: string): string => {
+    const m = new RegExp(`^\\s*${k}:\\s*(.*)$`, 'im').exec(block)
+    return (m?.[1] ?? '').trim().slice(0, 300)
+  }
+  const summary = pick('summary')
+  if (!summary) {
+    return { summary: answer.replace(/\s+/g, ' ').trim().slice(0, 400) || '(no output)', files: '', checks: '', issues: 'worker gave no HANDOFF block' }
+  }
+  return { summary, files: pick('files'), checks: pick('checks'), issues: pick('issues') || 'none' }
+}
+
+export function planTable(items: readonly Item[]): string {
+  return items
+    .map(
+      i =>
+        `${i.id} [${i.tier} ${i.size}] ${i.title} | status: ${i.status}${i.deps.length ? ` | deps: ${i.deps.join(',')}` : ''}${i.files.length ? ` | files: ${i.files.join(', ')}` : ''}`,
+    )
+    .join('\n')
+}
+
+export function wakeText(items: readonly Item[]): string {
+  const inReview = items.filter(i => i.status === 'review')
+  const lines = inReview.map(
+    i =>
+      `${i.id} (${i.tier}): ${i.handoff?.summary ?? ''} | files: ${i.handoff?.files ?? ''} | checks: ${i.handoff?.checks ?? ''} | issues: ${i.handoff?.issues ?? ''}`,
+  )
+  const next = nextRunnable(items)
+  return [
+    'Mission Control: workers finished. Handoffs to review:',
+    ...lines,
+    'Call mcp__mission-control__review once with all of them (accept, rework with notes, or escalate). Verify by evidence (diff stat, test output), not by re-reading everything.',
+    next.length > 0 ? `After review, runnable items: ${next.join(', ')}. Dispatch them in one dispatch call.` : 'After review, say whether anything is left.',
+  ].join('\n')
+}
+
+export function approvedText(goal: string, items: readonly Item[]): string {
+  return [
+    'Plan approved (this is the plan after my edits). Proceed now.',
+    `Goal: ${goal}`,
+    planTable(items),
+    `Dispatch every runnable item in one mcp__mission-control__dispatch call (up to ${MAX_PARALLEL_WORKERS}), then stop and wait; the plugin will message you when workers finish. Do inline items yourself.`,
+  ].join('\n')
+}
+
+// ---------- price estimate (rough, labelled as such in the UI) ----------
+
+type Price = { in: number; out: number; cr: number; cw: number }
+// $ per million tokens (input, output, cache read, cache write 5m). From the pricing page read on 2026-10-19;
+// estimates, verify before trusting. Versions matter: Haiku 5.5 is a tenth of Haiku 4.5.
+export const PRICES: Record<
+  'haiku4' | 'haiku5' | 'sonnet4' | 'sonnet5' | 'opus5' | 'opus55' | 'fable',
+  Price
+> = {
+  haiku4: { in: 1, out: 5, cr: 0.1, cw: 1.25 },
+  haiku5: { in: 0.1, out: 0.5, cr: 0.01, cw: 0.125 }, // prompts up to 100K tokens
+  sonnet4: { in: 3, out: 15, cr: 0.3, cw: 3.75 },
+  sonnet5: { in: 2, out: 10, cr: 0.1, cw: 2.5 },
+  opus5: { in: 5, out: 25, cr: 0.5, cw: 6.25 },
+  opus55: { in: 4, out: 20, cr: 0.2, cw: 5 },
+  fable: { in: 10, out: 50, cr: 0.25, cw: 12.5 },
+}
+export type PriceKey = keyof typeof PRICES
+
+/** Pick the rate card from the model id (an alias without a version means the newest). */
+export function priceKey(model: string): PriceKey {
+  const m = model.toLowerCase()
+  if (/haiku/.test(m)) return /haiku-?[34]/.test(m) ? 'haiku4' : 'haiku5'
+  if (/sonnet/.test(m)) return /sonnet-?[34]/.test(m) ? 'sonnet4' : 'sonnet5'
+  if (/fable|mythos/.test(m)) return 'fable'
+  return /opus-?5-?5/.test(m) || !/opus-?[45]/.test(m) ? 'opus55' : 'opus5'
+}
+
+export function costOf(t: Tokens, key: PriceKey): number {
+  const p = PRICES[key]
+  return (t.input * p.in + t.output * p.out + t.cacheRead * p.cr + t.cacheWrite * p.cw) / 1e6
+}
+
+/** One worker's cost and the part that is cache writes (mostly its start-up context). */
+export function workerCost(it: Item): { usd: number; startup: number } {
+  if (!it.usage) return { usd: 0, startup: 0 }
+  const key = priceKey(it.model ?? 'sonnet')
+  return { usd: costOf(it.usage, key), startup: (it.usage.cacheWrite * PRICES[key].cw) / 1e6 }
+}
+
+/** Worker time summed, the same time with overlaps merged, and the difference (what running in parallel saved). */
+export function parallelism(items: readonly Item[]): { sumMs: number; wallMs: number; savedMs: number } {
+  const spans = items
+    .filter(i => i.ownerKind === 'agent' && i.startedAt !== undefined && (i.reviewAt ?? i.endedAt) !== undefined)
+    .map(i => [i.startedAt ?? 0, i.reviewAt ?? i.endedAt ?? 0] as const)
+    .filter(([s, e]) => e > s)
+    .sort((a, c) => a[0] - c[0])
+  let sum = 0
+  let wall = 0
+  let curEnd = -Infinity
+  for (const [s, e] of spans) {
+    sum += e - s
+    wall += e - Math.max(s, curEnd)
+    curEnd = Math.max(curEnd, e)
+  }
+  return { sumMs: sum, wallMs: wall, savedMs: Math.max(0, sum - wall) }
+}
+
+export type Savings = {
+  saved: number
+  workerActual: number
+  workerAtHarness: number
+  startup: number
+  coord: number
+  savedMs: number
+  verdict: string
+}
+
+export function estimateSavings(items: readonly Item[], harnessModel: string, mainTokens: Tokens): Savings {
+  const hk = priceKey(harnessModel)
+  let actual = 0
+  let atHarness = 0
+  let startup = 0
+  for (const it of items) {
+    if (!it.usage) continue
+    const w = workerCost(it)
+    actual += w.usd
+    startup += w.startup
+    atHarness += costOf(it.usage, hk)
+  }
+  const saved = atHarness - actual
+  const coord = costOf(mainTokens, hk)
+  const savedMs = parallelism(items).savedMs
+  const verdict =
+    atHarness === 0
+      ? 'No worker usage recorded, nothing to compare.'
+      : saved > 0 || savedMs > 0
+        ? `Estimated saving about ${fmtUsd(Math.max(0, saved))} and ${fmtDuration(savedMs)} against doing the same work inline.`
+        : 'No estimated saving: the workers cost about what inline would and nothing overlapped.'
+  return { saved, workerActual: actual, workerAtHarness: atHarness, startup, coord, savedMs, verdict }
+}
+
+// ---------- shared board: events in, items out ----------
+
+/** Replay events (any order) into items; the earliest claim wins. */
+export function replayEvents(events: readonly BoardEvent[]): Item[] {
+  const sorted = [...events].sort((a, b) => a.t - b.t || (a.by + a.type).localeCompare(b.by + b.type))
+  const items = new Map<string, Item>()
+  for (const ev of sorted) {
+    if (ev.type === 'add' && ev.item) {
+      if (!items.has(ev.item.id)) items.set(ev.item.id, { ...ev.item, status: 'todo', addedAt: ev.t, rework: ev.item.rework ?? 0, notes: ev.item.notes ?? '' })
+      continue
+    }
+    const it = items.get(ev.id)
+    if (!it) continue
+    if (ev.type === 'claim' && !it.owner) {
+      items.set(it.id, { ...it, owner: ev.chat ?? ev.by, ownerKind: 'chat' })
+    } else if (ev.type === 'assign' && ev.chat) {
+      items.set(it.id, { ...it, assignedTo: ev.chat, owner: it.owner ?? ev.chat, ownerKind: 'chat' })
+    } else if (ev.type === 'status' && ev.status) {
+      items.set(it.id, {
+        ...it,
+        status: ev.status,
+        startedAt: ev.status === 'doing' ? (it.startedAt ?? ev.t) : it.startedAt,
+        reviewAt: ev.status === 'review' ? ev.t : ev.status === 'todo' ? undefined : it.reviewAt,
+        endedAt: ev.status === 'done' ? ev.t : ev.status === 'todo' ? undefined : it.endedAt,
+        notes: ev.status === 'todo' && ev.text ? ev.text : it.notes,
+        rework: ev.status === 'todo' && ev.text ? it.rework + 1 : it.rework,
+      })
+    } else if (ev.type === 'handoff' && ev.handoff) {
+      items.set(it.id, { ...it, handoff: ev.handoff })
+    } else if (ev.type === 'note' && ev.text) {
+      items.set(it.id, { ...it, notes: ev.text })
+    }
+  }
+  return [...items.values()]
+}
+
+export const isOnline = (p: Presence, now: number): boolean => now - p.updatedAt < 20000
+
+// ---------- timeline ----------
+
+export function timelineRows(items: readonly Item[], now: number, width = 24): { label: string; bar: string }[] {
+  const starts = items.map(i => i.addedAt ?? i.startedAt ?? now)
+  const ends = items.map(i => i.endedAt ?? now)
+  const min = Math.min(now, ...starts)
+  const max = Math.max(now, ...ends)
+  const span = Math.max(1, max - min)
+  const cell = (t: number) => Math.max(0, Math.min(width - 1, Math.floor(((t - min) / span) * (width - 1))))
+
+  return items.map(i => {
+    const cells = Array.from({ length: width }, () => ' ')
+    const added = cell(i.addedAt ?? i.startedAt ?? now)
+    const started = i.startedAt === undefined ? undefined : cell(i.startedAt)
+    const ended = cell(i.endedAt ?? now)
+    for (let c = added; c <= (started ?? ended); c++) cells[c] = '·'
+    if (started !== undefined) {
+      for (let c = started; c <= ended; c++) cells[c] = i.status === 'review' ? '▓' : '█'
+      if (i.status === 'done') cells[ended] = '✔'
+    }
+    return { label: `${i.id} ${i.title}`.slice(0, 18).padEnd(18), bar: cells.join('') }
+  })
+}
+
+// ---------- prompts for the orchestrate protocol ----------
+
+export function rulesText(rules: Rules): string {
+  const git: Record<GitMode, string> = {
+    leave: 'Git: do not create commits, branches or pull requests. Leave every change uncommitted in the working tree.',
+    commit: 'Git: after every item is accepted, make one commit on the CURRENT branch. Do not switch branches, do not push, no pull request.',
+    branch:
+      'Git: before dispatching, create and switch to a new branch named orch/<short-goal-slug> from the current branch. After every item is accepted make one commit there. Do not push, no pull request.',
+    pr: 'Git: before dispatching, create and switch to a new branch named orch/<short-goal-slug> from the current branch. After every item is accepted make one commit, push the branch and open a pull request against the base branch with a short description. Tell the user the link.',
+  }
+  return [
+    'Folder and git rules (set by the user in Mission Control, follow them exactly):',
+    '- Before planning, find the project folder the user is working in (run git rev-parse --show-toplevel there) and pass it to propose_plan as workdir, an absolute path. All plan file paths are relative to it. Workers run in it and may only edit inside it. Do your own reading and review there too, never in another copy of the project (for example a OneDrive copy next to a local clone). If more than one copy exists, ask the user which one first.',
+    '- In the plan, list uncommitted files that already exist in the working tree (git status). Never stage, commit, revert or touch changes you did not make.',
+    '- Workers never run git write commands. Only you run git, once, after review, as below.',
+    '- ' + git[rules.git],
+  ].join('\n')
+}
+
+export const orchText = (rules: Rules): string => `${ORCH_TEXT}\n${rulesText(rules)}`
+
+export const ORCH_TEXT = [
+  'Mission Control orchestrate mode is ON for this task. You are the harness: plan, delegate, review. Do not start the work yourself.',
+  '0. The tools below are deferred: load them first with ToolSearch (query select:mcp__mission-control__propose_plan,mcp__mission-control__dispatch,mcp__mission-control__review,mcp__mission-control__board_status).',
+  '1. Call mcp__mission-control__propose_plan with a goal and items (id, title, goal, files, deps, tier, size S/M/L, check). Tier per item: haiku = searching, reading, mechanical edits, running tests; sonnet = normal implementation; opus = hard design, debugging, security; inline = small or tightly coupled work you will do yourself. Prefer few, larger, independent items. Give each item its exact files so clashes can be avoided. Then STOP and wait for the user to approve.',
+  '2. After approval, call mcp__mission-control__dispatch with all runnable item ids in one call (max 4 run at once), then stop and wait: the plugin messages you when workers finish.',
+  '3. Review each handoff with mcp__mission-control__review (accept, rework with notes, or escalate). Check by evidence such as diff stat or test output, not by re-reading everything. Max 2 reworks per item.',
+  '4. Do inline items yourself, then review accept them. When everything is done, give a short final report. If the plan is rejected, stop and ask what to change.',
+].join('\n')
+
+// ---------- a worker (or reviewer) turn finished ----------
+
+export type WorkerUsage = {
+  input_tokens: number
+  output_tokens: number
+  cache_read_input_tokens: number
+  cache_creation_input_tokens: number
+  model: string
+}
+
+/** Fold a finished subagent turn into the board: usage, handoff, status; or reviewer notes. */
+export function applyAgentDone(
+  items: readonly Item[],
+  agentId: string,
+  answer: string,
+  usage: WorkerUsage | undefined,
+  at: number,
+): { items: Item[]; kind: 'worker' | 'reviewer' | 'none'; id?: string } {
+  const worker = items.find(i => i.owner === agentId)
+  if (worker) {
+    const next = items.map(x => {
+      if (x.id !== worker.id) return x
+      const u = x.usage ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+      const wasDoing = x.status === 'doing'
+      return {
+        ...x,
+        usage: usage
+          ? {
+              input: u.input + usage.input_tokens,
+              output: u.output + usage.output_tokens,
+              cacheRead: u.cacheRead + usage.cache_read_input_tokens,
+              cacheWrite: u.cacheWrite + usage.cache_creation_input_tokens,
+            }
+          : u,
+        model: usage?.model ?? x.model,
+        status: wasDoing ? ('review' as const) : x.status,
+        handoff: wasDoing ? parseHandoff(answer) : x.handoff,
+        reviewAt: wasDoing ? at : x.reviewAt,
+        endedAt: wasDoing ? at : x.endedAt,
+      }
+    })
+    return { items: next, kind: 'worker', id: worker.id }
+  }
+  const reviewed = items.find(i => i.reviewerAgent === agentId)
+  if (reviewed) {
+    const notes = answer.replace(/\s+/g, ' ').trim().slice(0, 300)
+    return { items: items.map(x => (x.id === reviewed.id ? { ...x, reviewNotes: notes } : x)), kind: 'reviewer', id: reviewed.id }
+  }
+  return { items: [...items], kind: 'none' }
+}
+
+// ---------- timeline as proportional segments (percent of the whole span) ----------
+
+export type Segment = {
+  id: string
+  title: string
+  tier: TierName
+  status: Status
+  pre: number
+  queued: number
+  work: number
+  review: number
+}
+
+export function timelineSegments(items: readonly Item[], now: number): { rows: Segment[]; spanMs: number } {
+  const starts = items.map(i => i.addedAt ?? i.startedAt ?? now)
+  const ends = items.map(i => i.endedAt ?? now)
+  const min = Math.min(now, ...starts)
+  const max = Math.max(now, ...ends)
+  const span = Math.max(1, max - min)
+  // The surface only takes whole-number percentages, so positions are rounded and widths are differences of positions.
+  const pos = (t: number) => Math.max(0, Math.min(100, Math.round(((t - min) / span) * 100)))
+
+  const rows = items.map(i => {
+    const t0 = i.addedAt ?? i.startedAt ?? min
+    const tw = i.startedAt
+    const tr = i.reviewAt
+    const te = i.endedAt
+    const p0 = pos(t0)
+    let queued = 0
+    let work = 0
+    let review = 0
+    if (tw === undefined) {
+      queued = pos(now) - p0
+    } else {
+      const pw = pos(tw)
+      queued = pw - p0
+      const workEnd = tr ?? (i.status === 'done' ? (te ?? tw) : now)
+      const pe = pos(workEnd)
+      work = pe - pw
+      if (tr !== undefined) review = pos(i.status === 'done' ? (te ?? tr) : now) - pe
+      if (i.status === 'done' && work === 0 && review === 0) work = 1
+    }
+    queued = Math.max(0, queued)
+    work = Math.max(0, work)
+    review = Math.max(0, review)
+    const over = p0 + queued + work + review - 100
+    return { id: i.id, title: i.title, tier: i.tier, status: i.status, pre: over > 0 ? Math.max(0, p0 - over) : p0, queued, work, review }
+  })
+  return { rows, spanMs: span }
+}

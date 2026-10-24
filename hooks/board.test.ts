@@ -1,0 +1,225 @@
+import { expect, test } from 'claude-code/testing'
+
+import {
+  canStart,
+  escalate,
+  estimateSavings,
+  nextRunnable,
+  normalizeItems,
+  parseHandoff,
+  replayEvents,
+  timelineRows,
+  validatePlan,
+  applyAgentDone,
+  briefFor,
+  orchText,
+  parallelism,
+  rulesText,
+  timelineSegments,
+  wakeText,
+} from './board'
+import type { BoardEvent, Item } from './board'
+
+const mk = (id: string, extra: Partial<Item> = {}): Item => ({
+  id,
+  title: `Item ${id}`,
+  goal: 'g',
+  files: [],
+  deps: [],
+  tier: 'sonnet',
+  size: 'M',
+  check: '',
+  status: 'todo',
+  rework: 0,
+  notes: '',
+  ...extra,
+})
+
+test('normalizes junk plan input', () => {
+  const items = normalizeItems(
+    [{ id: 'A1', title: 'Do it', tier: 'gpt', files: ['a.ts', 5], size: 'XL' }, 'nope', null],
+    1000,
+  )
+  expect(items.length).toBe(3)
+  expect(items[0]?.tier).toBe('sonnet')
+  expect(items[0]?.size).toBe('M')
+  expect(items[0]?.files).toEqual(['a.ts'])
+  expect(items[1]?.id).toBe('P2')
+  expect(normalizeItems('x', 0)).toEqual([])
+})
+
+test('validates plans', () => {
+  expect(validatePlan([]).errors.length).toBe(1)
+  expect(validatePlan([mk('A'), mk('A')]).errors[0]).toContain('Duplicate')
+  expect(validatePlan([mk('A', { deps: ['Z'] })]).errors[0]).toContain('unknown')
+  expect(validatePlan([mk('A', { deps: ['B'] }), mk('B', { deps: ['A'] })]).errors.join(' ')).toContain('cycle')
+  const warn = validatePlan([mk('A', { files: ['src/x.ts'] }), mk('B', { files: ['SRC\\x.ts'] })])
+  expect(warn.errors.length).toBe(0)
+  expect(warn.warnings.length).toBe(1)
+})
+
+test('schedules runnable items', () => {
+  const items = [
+    mk('A'),
+    mk('B', { deps: ['A'] }),
+    mk('C', { files: ['f.ts'] }),
+    mk('D', { files: ['f.ts'] }),
+    mk('E', { tier: 'inline' }),
+  ]
+  expect(nextRunnable(items)).toEqual(['A', 'C'])
+  expect(nextRunnable(items, 1)).toEqual(['A'])
+  expect(canStart(items, 'B')).toContain('waiting for A')
+  expect(canStart(items, 'E')).toContain('inline')
+  expect(canStart(items, 'A')).toBe(null)
+  const running = [mk('A', { status: 'doing', files: ['f.ts'] }), mk('B', { files: ['f.ts'] })]
+  expect(canStart(running, 'B')).toContain('same files')
+  const done = [mk('A', { status: 'done' }), mk('B', { deps: ['A'] })]
+  expect(nextRunnable(done)).toEqual(['B'])
+})
+
+test('escalates tiers', () => {
+  expect(escalate('haiku')).toBe('sonnet')
+  expect(escalate('sonnet')).toBe('opus')
+  expect(escalate('opus')).toBe('inline')
+})
+
+test('parses handoffs', () => {
+  const h = parseHandoff('did stuff\nHANDOFF\nsummary: added button\nfiles: a.ts, b.ts\nchecks: tests pass\nissues: none')
+  expect(h.summary).toBe('added button')
+  expect(h.files).toBe('a.ts, b.ts')
+  expect(h.issues).toBe('none')
+  const loose = parseHandoff('I just did the thing and it works.')
+  expect(loose.summary).toContain('did the thing')
+  expect(loose.issues).toContain('no HANDOFF')
+})
+
+test('replays shared board events', () => {
+  const item = mk('B1')
+  const events: BoardEvent[] = [
+    { t: 30, by: 'chat2', type: 'claim', id: 'B1', chat: 'chat2' },
+    { t: 20, by: 'chat1', type: 'claim', id: 'B1', chat: 'chat1' },
+    { t: 10, by: 'chat1', type: 'add', id: 'B1', item },
+    { t: 40, by: 'chat1', type: 'status', id: 'B1', status: 'doing' },
+    { t: 50, by: 'chat1', type: 'handoff', id: 'B1', handoff: { summary: 's', files: '', checks: '', issues: 'none' } },
+    { t: 60, by: 'chat1', type: 'status', id: 'B1', status: 'review' },
+  ]
+  const out = replayEvents(events)
+  expect(out.length).toBe(1)
+  expect(out[0]?.owner).toBe('chat1')
+  expect(out[0]?.status).toBe('review')
+  expect(out[0]?.startedAt).toBe(40)
+  expect(out[0]?.handoff?.summary).toBe('s')
+  const back = replayEvents([...events, { t: 70, by: 'chat2', type: 'status', id: 'B1', status: 'todo', text: 'fix' }])
+  expect(back[0]?.status).toBe('todo')
+  expect(back[0]?.rework).toBe(1)
+  expect(replayEvents([{ t: 1, by: 'x', type: 'status', id: 'nope', status: 'done' }]).length).toBe(0)
+})
+
+test('draws a timeline', () => {
+  const items = [
+    mk('A', { addedAt: 0, startedAt: 10, endedAt: 50, status: 'done' }),
+    mk('B', { addedAt: 0, startedAt: 40, status: 'doing' }),
+  ]
+  const rows = timelineRows(items, 100, 20)
+  expect(rows.length).toBe(2)
+  expect(rows[0]?.bar.length).toBe(20)
+  expect(rows[0]?.bar).toContain('✔')
+  expect(rows[1]?.bar).toContain('█')
+})
+
+test('estimates savings against the harness model', () => {
+  const usage = { input: 100000, output: 20000, cacheRead: 0, cacheWrite: 0 }
+  const items = [mk('A', { usage, model: 'claude-haiku-4-5', status: 'done' })]
+  const s = estimateSavings(items, 'claude-opus-5-5', { input: 1000, output: 1000, cacheRead: 0, cacheWrite: 0 })
+  expect(s.saved > 0).toBe(true)
+  expect(s.verdict).toContain('Estimated saving')
+  expect(estimateSavings([mk('A')], 'x', { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }).verdict).toContain('No worker usage')
+})
+
+test('wake text lists handoffs to review', () => {
+  const items = [
+    mk('A', { status: 'review', handoff: { summary: 'built it', files: 'a.ts', checks: 'ok', issues: 'none' } }),
+    mk('B', { deps: ['A'] }),
+  ]
+  const text = wakeText(items)
+  expect(text).toContain('A (sonnet): built it')
+  expect(text).toContain('review')
+})
+
+test('folds a finished worker turn into the board', () => {
+  const items = [mk('A', { status: 'doing', owner: 'ag1', tier: 'haiku' }), mk('B', { status: 'review', reviewerAgent: 'rv1' })]
+  const usage = { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 2, cache_creation_input_tokens: 1, model: 'claude-haiku-4-5' }
+  const w = applyAgentDone(items, 'ag1', 'HANDOFF\nsummary: ok\nfiles: a\nchecks: c\nissues: none', usage, 99)
+  expect(w.kind).toBe('worker')
+  const a = w.items.find(i => i.id === 'A')
+  expect(a?.status).toBe('review')
+  expect(a?.endedAt).toBe(99)
+  expect(a?.handoff?.summary).toBe('ok')
+  expect(a?.usage?.input).toBe(10)
+  expect(a?.model).toBe('claude-haiku-4-5')
+  const again = applyAgentDone(w.items, 'ag1', 'late chatter', usage, 120)
+  expect(again.items.find(i => i.id === 'A')?.handoff?.summary).toBe('ok')
+  expect(again.items.find(i => i.id === 'A')?.usage?.input).toBe(20)
+  const r = applyAgentDone(items, 'rv1', 'VERDICT: accept looks fine', undefined, 5)
+  expect(r.kind).toBe('reviewer')
+  expect(r.items.find(i => i.id === 'B')?.reviewNotes).toContain('VERDICT: accept')
+  expect(applyAgentDone(items, 'zzz', '', undefined, 1).kind).toBe('none')
+})
+
+test('timeline segments are proportional and never overflow', () => {
+  const items = [
+    mk('A', { addedAt: 0, startedAt: 20, reviewAt: 60, endedAt: 80, status: 'done' }),
+    mk('B', { addedAt: 0, startedAt: 50, status: 'doing' }),
+    mk('C', { addedAt: 0, status: 'todo' }),
+    mk('D', { addedAt: 0, startedAt: 90, reviewAt: 95, status: 'review' }),
+  ]
+  const { rows, spanMs } = timelineSegments(items, 100)
+  expect(spanMs).toBe(100)
+  const a = rows[0]
+  expect(a?.queued).toBe(20)
+  expect(a?.work).toBe(40)
+  expect(a?.review).toBe(20)
+  expect(rows[1]?.work).toBe(50)
+  expect(rows[2]?.queued).toBe(100)
+  for (const r of rows) expect(r.pre + r.queued + r.work + r.review <= 100.1).toBe(true)
+  expect(timelineSegments([], 5).rows.length).toBe(0)
+})
+
+test('parallel time ends at the hand-off, not at the review', () => {
+  const items = [
+    mk('A', { ownerKind: 'agent', startedAt: 0, reviewAt: 100, endedAt: 500 }),
+    mk('B', { ownerKind: 'agent', startedAt: 50, reviewAt: 150, endedAt: 600 }),
+  ]
+  expect(parallelism(items)).toEqual({ sumMs: 200, wallMs: 150, savedMs: 50 })
+})
+
+test('worker briefs and the protocol carry the folder and git rules', () => {
+  const brief = briefFor('goal', mk('A', { files: ['a.ts'] }), 'C:/dev/proj')
+  expect(brief).toContain('Project folder: C:/dev/proj')
+  expect(brief).toContain('git rev-parse --show-toplevel')
+  expect(brief).toContain('Never run git write commands')
+  expect(briefFor('goal', mk('A')).includes('Project folder')).toBe(false)
+  expect(rulesText({ git: 'leave' })).toContain('uncommitted')
+  expect(rulesText({ git: 'commit' })).toContain('CURRENT branch')
+  expect(rulesText({ git: 'branch' })).toContain('orch/')
+  expect(rulesText({ git: 'pr' })).toContain('pull request')
+  const text = orchText({ git: 'pr' })
+  expect(text).toContain('workdir')
+  expect(text).toContain('propose_plan')
+})
+
+test('timeline widths are whole-number percentages that never add past 100', () => {
+  const items = [
+    mk('A', { addedAt: 0, startedAt: 333, reviewAt: 777, endedAt: 901, status: 'done' }),
+    mk('B', { addedAt: 111, startedAt: 457, status: 'doing' }),
+    mk('C', { addedAt: 222, status: 'todo' }),
+    mk('D', { addedAt: 0, startedAt: 640, reviewAt: 999, status: 'review' }),
+    mk('E', { addedAt: 5, startedAt: 6, reviewAt: 6, endedAt: 7, status: 'done' }),
+  ]
+  const { rows } = timelineSegments(items, 1013)
+  for (const r of rows) {
+    for (const n of [r.pre, r.queued, r.work, r.review]) expect(Number.isInteger(n)).toBe(true)
+    expect(r.pre + r.queued + r.work + r.review <= 100).toBe(true)
+  }
+  expect((rows[4]?.work ?? 0) >= 1).toBe(true)
+})
