@@ -39,7 +39,7 @@ export type Item = {
   endedAt?: number
 }
 export type PlanState = 'proposed' | 'approved' | 'done' | 'rejected'
-export type GitMode = 'leave' | 'commit' | 'branch' | 'pr'
+export type GitMode = 'leave' | 'commit' | 'branch' | 'pr' | 'items'
 export type Rules = { git: GitMode }
 export type Board = {
   goal: string

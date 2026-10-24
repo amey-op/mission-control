@@ -12,12 +12,14 @@ const GIT_MODES: { id: GitMode; label: string }[] = [
   { id: 'commit', label: 'commit on this branch' },
   { id: 'branch', label: 'new branch' },
   { id: 'pr', label: 'new branch + PR' },
+  { id: 'items', label: 'branch + PR per item' },
 ]
 const GIT_NOTE: Record<GitMode, string> = {
   leave: 'No commits, branches or pull requests. Changes stay uncommitted.',
   commit: 'One commit on the current branch after review. No push, no pull request.',
   branch: 'A new orch/<goal> branch and one commit after review. No push, no pull request.',
   pr: 'A new orch/<goal> branch, one commit, a push, and a pull request against the base branch.',
+  items: 'Each accepted item gets its own orch/<item> branch and pull request, merged after its checks pass.',
 }
 
 export function drawBoard(kit: Kit, d: BoardData, a: BoardActs): Drawn {

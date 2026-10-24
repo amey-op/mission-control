@@ -380,6 +380,8 @@ export function rulesText(rules: Rules): string {
     commit: 'Git: after every item is accepted, make one commit on the CURRENT branch. Do not switch branches, do not push, no pull request.',
     branch:
       'Git: before dispatching, create and switch to a new branch named orch/<short-goal-slug> from the current branch. After every item is accepted make one commit there. Do not push, no pull request.',
+    items:
+      'Git: workers share one working tree, so they never run git. After you accept an item, put ONLY that item files on their own branch: git switch -c orch/<item-id>-<slug> from the base branch (uncommitted files of other items carry over untouched), git add the item files by name, commit, push, then open a pull request against the base branch whose description lists the item, its files and the check results. Merge a pull request only after you have run the item checks yourself and they pass; then switch back to the base branch and pull. Tell the user each pull request link and merge result.',
     pr: 'Git: before dispatching, create and switch to a new branch named orch/<short-goal-slug> from the current branch. After every item is accepted make one commit, push the branch and open a pull request against the base branch with a short description. Tell the user the link.',
   }
   return [
@@ -564,7 +566,7 @@ export function parseProjectConfig(text: string): ProjectConfig {
   const o = raw as Record<string, unknown>
   const out: ProjectConfig = {}
   if (typeof o.board === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(o.board.trim())) out.board = o.board.trim()
-  if (o.git === 'leave' || o.git === 'commit' || o.git === 'branch' || o.git === 'pr') out.git = o.git
+  if (o.git === 'leave' || o.git === 'commit' || o.git === 'branch' || o.git === 'pr' || o.git === 'items') out.git = o.git
   if (typeof o.orchestrate === 'boolean') out.orchestrate = o.orchestrate
   return out
 }

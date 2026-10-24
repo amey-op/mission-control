@@ -204,6 +204,8 @@ test('worker briefs and the protocol carry the folder and git rules', () => {
   expect(rulesText({ git: 'leave' })).toContain('uncommitted')
   expect(rulesText({ git: 'commit' })).toContain('CURRENT branch')
   expect(rulesText({ git: 'branch' })).toContain('orch/')
+  expect(rulesText({ git: 'items' })).toContain('pull request')
+  expect(parseProjectConfig('{"git":"items"}')).toEqual({ git: 'items' })
   expect(rulesText({ git: 'pr' })).toContain('pull request')
   const text = orchText({ git: 'pr' })
   expect(text).toContain('workdir')
