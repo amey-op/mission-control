@@ -133,7 +133,8 @@ export function drawSpike(kit: SpikeKit, d: SpikeData): JSX.Element {
       <Svg
         source={spikeSource(d)}
         alt="A small pixel office room with a desk, a door and one worker walking back and forth"
-        width={ROOM_W * spikeScale(d.width)}
+        width={d.width}
+        height={Math.round((d.width * ROOM_H) / ROOM_W)}
         isInteractive
       />
     </Box>

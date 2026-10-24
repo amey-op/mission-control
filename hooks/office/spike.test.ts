@@ -40,9 +40,9 @@ test('spike mounts on the desktop surface as an interactive Svg', async ($, on) 
   const src = String(svg?.props.source)
   expect(src.length < SVG_BUDGET).toBe(true)
   expect(svg?.props.isInteractive).toBe(true)
-  // a width is passed (a frame without one stays at 300px); height follows the aspect
-  expect(svg?.props.width).toBe(640)
-  expect(svg?.props.height).toBe(undefined)
+  // the frame gets both width and height (absent, it keeps the browser's small default)
+  expect(svg?.props.width).toBe(700)
+  expect(svg?.props.height).toBe(490)
   expect(src.includes('width="640" height="448"')).toBe(true)
   expect(src.includes('shape-rendering="crispEdges"')).toBe(true)
 
