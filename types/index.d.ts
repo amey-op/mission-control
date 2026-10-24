@@ -94,6 +94,8 @@ export type LedgerTask = {
 }
 export type Tab = 'work' | 'board' | 'skills' | 'ledger' | 'spike' | 'camera' | 'floor'
 export type BoardView = 'plan' | 'shared'
+/** what the Office has picked: a person (Person.id) or a plan item's note (Item.id) */
+export type OfficeSel = { kind: 'person' | 'note'; id: string } | null
 
 declare module 'claude-code' {
   interface PluginState {
@@ -118,6 +120,7 @@ declare module 'claude-code' {
       boardView: BoardView
       shared: Shared
       rules: Rules
+      officeSel: OfficeSel
     }
   }
 }
