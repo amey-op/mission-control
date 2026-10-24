@@ -52,10 +52,10 @@ import { drawBoard } from './ui/board'
 import { drawLedger } from './ui/ledger'
 import { drawSkills } from './ui/skills'
 import { drawWork } from './ui/work'
-import { drawSpike, LOOP_MS, ROOM_W } from './office/spike'
+import { drawSpike, LOOP_MS } from './office/spike'
 import { drawCameraMockLive } from './office/cameramock'
 import { floorSvg } from './office/scene'
-import { FLOOR_W } from './office/map'
+import { FLOOR_H, FLOOR_W } from './office/map'
 import { C } from './theme'
 import {
   BIG_AT,
@@ -113,6 +113,9 @@ const sharedAtom = atom(
   { plugin: 'mission-control', key: 'shared' } as const,
   { name: null, events: [], chats: [], me: '' } as Shared,
 )
+
+/** desktop pane: rough CSS pixels per text column, to size Svg frames */
+const PX_PER_COLUMN = 7.5
 
 const rulesAtom = atom({ plugin: 'mission-control', key: 'rules' } as const, { git: 'leave' } as Rules)
 
@@ -1164,6 +1167,10 @@ export const register: Register = on => {
     const { Box, Button, Text } = kit
     const tab = await read($, tabAtom)
     const width = Math.max(32, e.props.bodyColumns - 2)
+    // an interactive Svg is a frame that needs BOTH width and height (absent, it keeps the browser's small default).
+    // The pane only reports columns, so estimate its pixel width from them.
+    const px = Math.round(width * PX_PER_COLUMN)
+    const fit = (w: number, h: number) => ({ width: px, height: Math.round((px * h) / w) })
     const usd = await read($, sessionUsdAtom)
     const pct = await read($, contextPctAtom)
 
@@ -1270,15 +1277,15 @@ export const register: Register = on => {
       )
     } else if (tab === 'spike' && e.surface === 'desktop') {
       // markup at 4x; the engine shrinks it to the pane width. Phase keeps the walk in place across redraws
-      body = drawSpike($.ui.resolve(e), { width: ROOM_W * 4, phaseMs: (await $.clock.now()) % LOOP_MS })
+      body = drawSpike($.ui.resolve(e), { width: px, phaseMs: (await $.clock.now()) % LOOP_MS })
     } else if (tab === 'camera' && e.surface === 'desktop') {
       // live camera mock; no size props, the engine fits the 2x markup to the pane
       const { Svg } = $.ui.resolve(e)
-      body = <Svg source={drawCameraMockLive()} alt="Camera mock: four rooms seen from slightly above, people sitting and walking" width={1280} isInteractive />
+      body = <Svg source={drawCameraMockLive()} alt="Camera mock: four rooms seen from slightly above, people sitting and walking" {...fit(640, 256)} isInteractive />
     } else if (tab === 'floor' && e.surface === 'desktop') {
       // the empty floor. An interactive Svg is a frame: without a width it stays at the browser's 300px default, so give a large width and let the pane clamp it; height follows the aspect. clock keeps the flicker in step across redraws
       const { Svg } = $.ui.resolve(e)
-      body = <Svg source={floorSvg({ clock: Math.floor((await $.clock.now()) / 1000) })} alt="The office floor: four rooms with people at their desks" width={FLOOR_W * 2} isInteractive />
+      body = <Svg source={floorSvg({ clock: Math.floor((await $.clock.now()) / 1000) })} alt="The office floor: four rooms with people at their desks" {...fit(FLOOR_W, FLOOR_H)} isInteractive />
     } else if (tab === 'skills' || tab === 'spike' || tab === 'camera' || tab === 'floor') {
       body = drawSkills(
         kit,
