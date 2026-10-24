@@ -1,7 +1,7 @@
 # Contributing
 
 ## Workflow
-- Work on a branch, open a pull request against `main`, merge when the checks pass. Never commit straight to `main`.
+- Work on a branch, open a pull request against `main`, merge when the checks pass. Never commit straight to `main`. Keep branches after merging; do not delete them.
 - One topic per pull request, with a description that names the files and the check results.
 - Run all three checks inside the repository before merging:
   - `claude plugin test .`
