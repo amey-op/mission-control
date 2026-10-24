@@ -9,12 +9,12 @@ test('the floor svg is under the 131072 character budget', () => {
   expect(floorSvg().length < 131072).toBe(true)
 })
 
-test('the floor svg is one well-formed, integer-coordinate Svg with no width or height', () => {
+test('the floor svg is one well-formed, integer-coordinate Svg drawn at 2x so the engine scales it down to the pane, not up', () => {
   const svg = floorSvg()
   expect(svg.startsWith('<svg ')).toBe(true)
   expect(svg.endsWith('</svg>')).toBe(true)
   const head = svg.slice(0, svg.indexOf('>'))
-  expect(/\swidth=|\sheight=/.test(head)).toBe(false)
+  expect(head.includes(' width="1792" height="752"')).toBe(true)
   expect(head.includes('viewBox="0 0 896 376"')).toBe(true)
   expect(head.includes('crispEdges')).toBe(true)
   expect(/NaN|undefined/.test(svg)).toBe(false)

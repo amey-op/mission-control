@@ -24,12 +24,12 @@ export type SceneSeat = { role: Role; station: string; frame: Frame }
 
 /** Who is at which station when nothing is happening: six workers at desks, the head, the reviewer, and the manager by the whiteboard. */
 export const IDLE_SEATS: SceneSeat[] = [
-  { role: 'builder', station: 'desk.0', frame: 'type0' },
-  { role: 'researcher', station: 'desk.1', frame: 'type0' },
-  { role: 'marketer', station: 'desk.2', frame: 'type0' },
-  { role: 'designer', station: 'desk.3', frame: 'type0' },
-  { role: 'writer', station: 'desk.4', frame: 'type0' },
-  { role: 'analyst', station: 'desk.5', frame: 'type0' },
+  { role: 'builder', station: 'desk.0', frame: 'back' },
+  { role: 'researcher', station: 'desk.1', frame: 'back' },
+  { role: 'marketer', station: 'desk.2', frame: 'back' },
+  { role: 'designer', station: 'desk.3', frame: 'back' },
+  { role: 'writer', station: 'desk.4', frame: 'back' },
+  { role: 'analyst', station: 'desk.5', frame: 'back' },
   { role: 'head', station: 'head', frame: 'type0' },
   { role: 'reviewer', station: 'reviewer', frame: 'type0' },
   { role: 'manager', station: 'whiteboard', frame: 'front' },
@@ -141,7 +141,8 @@ function sceneItems(): Item[] {
     if (!st) throw new Error(`no station ${seat.station}`)
     const markup = spriteUse(seat.role, seat.frame, st.x - SPRITE_W / 2, st.y - SPRITE_H)
     const chair = st.seat ? PLACED_BY_ID.get(st.seat) : undefined
-    add(chair ? bottomOf(chair) + 0.25 : st.y, markup)
+    // at a cubicle the worker faces the screen, back to us, so the chair back is drawn over them
+    add(chair ? bottomOf(chair) + (seat.frame === 'back' ? -0.25 : 0.25) : st.y, markup)
   }
   return items
 }
@@ -162,7 +163,7 @@ export function floorSvg(opts: SceneOpts = {}): string {
   const items = sceneItems().sort((a, b) => a.key - b.key || a.order - b.order)
   const defs = '<defs>' + propDefs() + IDLE_SEATS.map(s => spriteDefs([s.role], [s.frame])).join('') + '</defs>'
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${FLOOR_W} ${FLOOR_H}" shape-rendering="crispEdges" style="image-rendering:pixelated">` +
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${FLOOR_W} ${FLOOR_H}" width="${FLOOR_W * 2}" height="${FLOOR_H * 2}" shape-rendering="crispEdges" style="image-rendering:pixelated">` +
     defs +
     shell() +
     floors() +
