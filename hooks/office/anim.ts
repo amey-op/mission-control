@@ -8,6 +8,8 @@ import { STATION_BY_ID, deskStation, MAX_WORKERS, route } from './map'
 import type { Point } from './map'
 import { SPRITE_H, SPRITE_W, WALK, spriteUse } from './sprites/index'
 import type { Frame } from './sprites/index'
+import { BUBBLE_H, bubble, bubbleFor, bubbleOver } from './bubbles'
+import type { BubbleKind } from './bubbles'
 import type { Person } from './people'
 import type { Item, Role } from '../../types'
 
@@ -24,7 +26,7 @@ export const PAUSE_SECONDS = 1.2
 export type Loop = 'bob' | 'type' | 'look'
 
 /** One person at rest. `id` is the person id, or `idle:<role>` for a stand-in when nobody of that role is active. */
-export type Seat = { id: string; role: Role; station: string; frame: Frame; loop?: Loop; itemId?: string }
+export type Seat = { id: string; role: Role; station: string; frame: Frame; loop?: Loop; itemId?: string; bubble?: BubbleKind }
 
 /** Who is at which station when nothing is happening: six workers at desks, the head, the reviewer, and the manager by the whiteboard. */
 export const IDLE_SEATS: Seat[] = [
@@ -54,6 +56,8 @@ function seatAt(p: Person, station: string): Seat {
         ? { id: p.id, role: p.role, station, frame: 'type0', loop: busy ? 'type' : 'bob' }
         : { id: p.id, role: p.role, station, frame: 'front', loop: 'look' }
   if (p.itemId !== undefined) s.itemId = p.itemId
+  const b = bubbleFor(p.activity)
+  if (b) s.bubble = b
   return s
 }
 
@@ -340,6 +344,12 @@ export function trackSvg(t: Track, clock: number): string {
       : spriteUse(t.role, look.slice(2) as Frame, 0, 0).replace(' x="0" y="0"', '')
     s += `<g opacity="${base}">${steps(keys, dur, begin, ' fill="freeze"')}${inner}</g>`
   }
+  const carry = t.spans.some(x => x.look.startsWith('c') || x.look === 'p:carryF1')
+  if (carry) {
+    const keys: [number, number][] = t.spans.map(x => [x.t0, x.look.startsWith('c') || x.look === 'p:carryF1' ? 1 : 0])
+    keys.push([dur, 0])
+    s += `<g opacity="${(keys[0] as [number, number])[1]}">${steps(keys, dur, begin, ' fill="freeze"')}${bubble('folder', SPRITE_W / 2 - 6, -BUBBLE_H)}</g>`
+  }
   return s + '</g>'
 }
 
@@ -347,6 +357,11 @@ const LOOP_SECONDS: Record<Loop, number> = { bob: 5, type: 0.5, look: 7 }
 
 /** A resting person with their idle loop, feet at (x, y); `phase` staggers loops so the floor does not move in step. */
 export function seatSvg(seat: Seat, x: number, y: number, clock: number, phase = 0): string {
+  const sign = seat.bubble ? bubbleOver(seat.bubble, x, y) : ''
+  return seatBody(seat, x, y, clock, phase) + sign
+}
+
+function seatBody(seat: Seat, x: number, y: number, clock: number, phase: number): string {
   const px = x - SPRITE_W / 2
   const py = y - SPRITE_H
   const loop = seat.loop
