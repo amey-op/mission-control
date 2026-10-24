@@ -54,6 +54,7 @@ import { drawSkills } from './ui/skills'
 import { drawWork } from './ui/work'
 import { drawSpike, LOOP_MS, ROOM_W } from './office/spike'
 import { drawCameraMockLive } from './office/cameramock'
+import { floorSvg } from './office/scene'
 import { C } from './theme'
 import {
   BIG_AT,
@@ -1187,7 +1188,7 @@ export const register: Register = on => {
               ['skills', 'Skills'],
               ['ledger', 'Ledger'],
               // Office groundwork, desktop only until the Office tab replaces it
-              ...(e.surface === 'desktop' ? ([['spike', 'Office spike'], ['camera', 'Camera mock']] as const) : []),
+              ...(e.surface === 'desktop' ? ([['floor', 'Office floor'], ['spike', 'Office spike'], ['camera', 'Camera mock']] as const) : []),
             ] as const
           ).map(([id, label]) => (
             <Button
@@ -1273,7 +1274,11 @@ export const register: Register = on => {
       // live camera mock; no size props, the engine fits the 2x markup to the pane
       const { Svg } = $.ui.resolve(e)
       body = <Svg source={drawCameraMockLive()} alt="Camera mock: four rooms seen from slightly above, people sitting and walking" isInteractive />
-    } else if (tab === 'skills' || tab === 'spike' || tab === 'camera') {
+    } else if (tab === 'floor' && e.surface === 'desktop') {
+      // the empty floor; no size props, the engine fits it to the pane. clock keeps the flicker in step across redraws
+      const { Svg } = $.ui.resolve(e)
+      body = <Svg source={floorSvg({ clock: Math.floor((await $.clock.now()) / 1000) })} alt="The office floor: four rooms with people at their desks" isInteractive />
+    } else if (tab === 'skills' || tab === 'spike' || tab === 'camera' || tab === 'floor') {
       body = drawSkills(
         kit,
         { suggested: await read($, recsAtom), all: await read($, skillsAtom), isAll: await read($, showAllAtom) },
