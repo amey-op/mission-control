@@ -127,12 +127,13 @@ export function spikeSource(d: SpikeData): string {
 
 export function drawSpike(kit: SpikeKit, d: SpikeData): JSX.Element {
   const { Box, Svg } = kit
-  // no width/height props: the box takes the markup's own size up to the slot, so the room fills the pane
+  // an interactive Svg is a frame: without a width it stays at the browser's 300px default, so pass the markup's width and let the pane clamp it
   return (
     <Box flexDirection="column">
       <Svg
         source={spikeSource(d)}
         alt="A small pixel office room with a desk, a door and one worker walking back and forth"
+        width={ROOM_W * spikeScale(d.width)}
         isInteractive
       />
     </Box>

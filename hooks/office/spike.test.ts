@@ -40,8 +40,8 @@ test('spike mounts on the desktop surface as an interactive Svg', async ($, on) 
   const src = String(svg?.props.source)
   expect(src.length < SVG_BUDGET).toBe(true)
   expect(svg?.props.isInteractive).toBe(true)
-  // no size props: the engine fits the markup's own size to the pane
-  expect(svg?.props.width).toBe(undefined)
+  // a width is passed (a frame without one stays at 300px); height follows the aspect
+  expect(svg?.props.width).toBe(640)
   expect(svg?.props.height).toBe(undefined)
   expect(src.includes('width="640" height="448"')).toBe(true)
   expect(src.includes('shape-rendering="crispEdges"')).toBe(true)
