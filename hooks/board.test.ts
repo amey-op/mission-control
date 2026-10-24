@@ -12,6 +12,8 @@ import {
   validatePlan,
   applyAgentDone,
   briefFor,
+  mirrorEvents,
+  parseProjectConfig,
   orchText,
   parallelism,
   rulesText,
@@ -222,4 +224,38 @@ test('timeline widths are whole-number percentages that never add past 100', () 
     expect(r.pre + r.queued + r.work + r.review <= 100).toBe(true)
   }
   expect((rows[4]?.work ?? 0) >= 1).toBe(true)
+})
+
+test('the local plan is mirrored onto the shared board without overwriting it', () => {
+  const handoff = { summary: 'built it', files: 'a.ts', checks: 'ok', issues: 'none' }
+  // an item the board has never seen is added
+  const fresh = mirrorEvents([mk('A')], [], {})
+  expect(fresh.events.map(e => e.type)).toEqual(['add'])
+  // a fresh plan does not wipe progress already on the board
+  const kept = mirrorEvents([mk('A')], [mk('A', { status: 'done' })], {})
+  expect(kept.events.length).toBe(0)
+  // progress made locally on first sight is posted
+  const first = mirrorEvents([mk('A', { status: 'doing' })], [mk('A')], {})
+  expect(first.events.map(e => e.type)).toEqual(['status'])
+  // a change after that is posted: hand-off first, then the status
+  const done = mirrorEvents([mk('A', { status: 'review', handoff })], [mk('A', { status: 'doing' })], first.seen)
+  expect(done.events.map(e => e.type)).toEqual(['handoff', 'status'])
+  // nothing changed, nothing posted
+  const quiet = mirrorEvents([mk('A', { status: 'review', handoff })], [mk('A', { status: 'review', handoff })], done.seen)
+  expect(quiet.events.length).toBe(0)
+  // rework goes back to todo with the review notes as text
+  const back = mirrorEvents([mk('A', { status: 'todo', rework: 1, notes: 'fix x', handoff })], [mk('A', { status: 'review', handoff })], done.seen)
+  expect(back.events[0]?.status).toBe('todo')
+  expect(back.events[0]?.text).toBe('fix x')
+})
+
+test('reads the project config file defensively', () => {
+  expect(parseProjectConfig('{"board":"severance-floor","orchestrate":true,"git":"leave"}')).toEqual({
+    board: 'severance-floor',
+    orchestrate: true,
+    git: 'leave',
+  })
+  expect(parseProjectConfig('not json')).toEqual({})
+  expect(parseProjectConfig('[1]')).toEqual({})
+  expect(parseProjectConfig('{"board":"../evil path","git":"force","orchestrate":"yes"}')).toEqual({})
 })

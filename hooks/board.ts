@@ -476,3 +476,68 @@ export function timelineSegments(items: readonly Item[], now: number): { rows: S
   })
   return { rows, spanMs: span }
 }
+
+// ---------- mirror the local orchestrator plan onto the shared board ----------
+
+export type MirrorSeen = Record<string, string>
+const mirrorKey = (i: Item): string => `${i.status}|${i.rework}|${i.handoff?.summary ?? ''}`
+
+/**
+ * Events that bring the shared board up to date with the local plan. Only a change on the local side is posted, so a
+ * click made on the shared board is never overwritten, and a fresh plan never wipes progress already on the board.
+ */
+export function mirrorEvents(
+  local: readonly Item[],
+  shared: readonly Item[],
+  seen: MirrorSeen,
+): { events: Omit<BoardEvent, 't' | 'by'>[]; seen: MirrorSeen } {
+  const events: Omit<BoardEvent, 't' | 'by'>[] = []
+  const next: MirrorSeen = { ...seen }
+  const byId = new Map(shared.map(i => [i.id, i]))
+  for (const it of local) {
+    const key = mirrorKey(it)
+    const s = byId.get(it.id)
+    if (!s) {
+      events.push({ type: 'add', id: it.id, item: { ...it, status: 'todo', owner: undefined, ownerKind: undefined } })
+      if (it.handoff) events.push({ type: 'handoff', id: it.id, handoff: it.handoff })
+      if (it.status !== 'todo') events.push({ type: 'status', id: it.id, status: it.status })
+      next[it.id] = key
+      continue
+    }
+    const before = seen[it.id]
+    if (before === key) continue
+    if (before === undefined && (it.status === 'todo' || s.status === it.status)) {
+      next[it.id] = key
+      continue
+    }
+    if (it.handoff && JSON.stringify(it.handoff) !== JSON.stringify(s.handoff)) {
+      events.push({ type: 'handoff', id: it.id, handoff: it.handoff })
+    }
+    if (s.status !== it.status) {
+      events.push({ type: 'status', id: it.id, status: it.status, text: it.status === 'todo' ? it.notes || 'rework' : undefined })
+    }
+    next[it.id] = key
+  }
+  return { events, seen: next }
+}
+
+// ---------- a project can pin its own board, git rule and orchestrate mode ----------
+
+export type ProjectConfig = { board?: string; git?: GitMode; orchestrate?: boolean }
+
+/** Reads the text of .mission-control.json; anything malformed is ignored. */
+export function parseProjectConfig(text: string): ProjectConfig {
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    return {}
+  }
+  if (typeof raw !== 'object' || raw === null) return {}
+  const o = raw as Record<string, unknown>
+  const out: ProjectConfig = {}
+  if (typeof o.board === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(o.board.trim())) out.board = o.board.trim()
+  if (o.git === 'leave' || o.git === 'commit' || o.git === 'branch' || o.git === 'pr') out.git = o.git
+  if (typeof o.orchestrate === 'boolean') out.orchestrate = o.orchestrate
+  return out
+}

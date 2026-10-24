@@ -138,3 +138,24 @@ test('plan, approve, dispatch and review end to end', async ($, on) => {
   expect(status.result).toContain('A4 [inline S] Tiny rename | status: done')
   expect(status.result).toContain('A1 [haiku S] Find usages | status: doing')
 })
+
+test('the project config is applied on the first prompt even when no window is attached yet', async ($, on) => {
+  mock.clock(on)
+  on('ui.toast' as never, (() => ({ value: null })) as never)
+  on('ui.open' as never, (() => ({ deny: 'no-surface' })) as never)
+  on('session.cwd' as never, (() => ({ value: 'C:/proj' })) as never)
+  on('session.id' as never, (() => ({ value: 'abc123def' })) as never)
+  on('fs.read' as never, (() => ({ value: '{"board":"proj-board","orchestrate":true,"git":"leave"}' })) as never)
+  on('prompt.submit' as never, ((_$: unknown, e: { text: string }) => ({ text: e.text })) as never)
+
+  await ($.prompt as unknown as { submit: (a: { text: string }) => Promise<unknown> }).submit({ text: 'go' })
+
+  const pane = (await $.ui.mount({ ...PANE, surface: 'terminal' } as never)) as unknown as {
+    press: (a: { key: string }) => Promise<void>
+    find: (q: { text: RegExp }) => Promise<unknown>
+  }
+  await pane.press({ key: 'tab-board' })
+  expect(await pane.find({ text: /Shared: proj-board/ })).toBeDefined()
+  await pane.press({ key: 'v-plan' })
+  expect(await pane.find({ text: /On\. Send your task/ })).toBeDefined()
+})

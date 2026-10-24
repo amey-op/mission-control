@@ -9,7 +9,7 @@ export type Advice = { kind: 'draft' | 'heavy'; score: number; level: Level; par
 
 export type Status = 'todo' | 'doing' | 'review' | 'done'
 export type TierName = 'haiku' | 'sonnet' | 'opus' | 'inline'
-export type Handoff = { summary: string; files: string; checks: string; issues: string }
+export type Handoff ={ summary: string; files: string; checks: string; issues: string }
 export type Item = {
   id: string
   title: string
