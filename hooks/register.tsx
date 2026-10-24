@@ -25,6 +25,7 @@ import {
   MAX_PARALLEL_WORKERS,
   orchText,
   REWORK_CAP,
+  ROLES,
   TIERS,
   applyAgentDone,
   approvedText,
@@ -33,9 +34,11 @@ import {
   escalate,
   estimateSavings,
   isOnline,
+  mirrorEvents,
   nextRunnable,
   normalizeItems,
   parallelism,
+  parseProjectConfig,
   parseHandoff,
   planTable,
   replayEvents,
@@ -116,6 +119,7 @@ const REVIEWER_PROMPT =
 let lastSnapshot = ''
 let lastWake = ''
 let polls = 0
+let mirrored: Record<string, string> = {}
 const seenFiles = new Set<string>()
 
 const sameList = (a: readonly string[], b: readonly string[]) =>
@@ -222,7 +226,11 @@ async function pressPinned($: EngineInterface, name: string) {
 
 async function openPane($: EngineInterface, tab?: Tab) {
   if (tab !== undefined) await update($, tabAtom, () => tab)
-  await $.ui.open({ id: PANE, title: 'Mission Control' })
+  try {
+    await $.ui.open({ id: PANE, title: 'Mission Control' })
+  } catch {
+    // no window is attached yet (the first moments of a chat); the pane opens when asked for
+  }
 }
 
 async function deploy($: EngineInterface, type: string) {
@@ -417,6 +425,7 @@ async function registerOrchestration($: EngineInterface) {
       deps: { type: 'array', items: { type: 'string' } },
       tier: { type: 'string', enum: [...TIERS] },
       size: { type: 'string', enum: ['S', 'M', 'L'] },
+      role: { type: 'string', enum: [...ROLES] },
       check: { type: 'string' },
     },
     required: ['id', 'title', 'goal', 'tier'],
@@ -424,7 +433,7 @@ async function registerOrchestration($: EngineInterface) {
   await $.tool.register({
     name: 'propose_plan',
     description:
-      'Mission Control orchestrate mode only. Record a delegation plan for the user to approve. Items have id, title, goal, files, deps, tier (haiku, sonnet, opus or inline) and a check. Does not start any work.',
+      'Mission Control orchestrate mode only. Record a delegation plan for the user to approve. Items have id, title, goal, files, deps, tier (haiku, sonnet, opus or inline), a check, and optionally a role. Does not start any work.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -499,7 +508,8 @@ async function registerOrchestration($: EngineInterface) {
 // ---------- shared board across chats ----------
 
 const homeOf = async ($: EngineInterface) => ((await $.env.get('USERPROFILE')) ?? '').replace(/\\/g, '/')
-const boardDir = (home: string, name: string) => `${home}/.claude/mods/mission-control/boards/${name}`
+// boards live outside every mod folder, so restoring or replacing a mod never deletes them
+const boardDir = (home: string, name: string) => `${home}/.claude/boards/${name}`
 
 async function postEvent($: EngineInterface, ev: Omit<BoardEvent, 't' | 'by'>) {
   const sh = await read($, sharedAtom)
@@ -517,11 +527,12 @@ async function joinBoard($: EngineInterface, raw: string) {
   if (name === '') return
   const me = (await $.session.id()).replace(/[^a-z0-9]/gi, '').slice(0, 6) || 'chat'
   seenFiles.clear()
+  mirrored = {}
   await update($, sharedAtom, () => ({ name, events: [], chats: [], me }))
   await update($, boardViewAtom, () => 'shared' as BoardView)
   await openPane($, 'board')
   $.ui.toast(`Joined shared board "${name}"`)
-  void pollShared($)
+  void pollShared($).catch(() => undefined)
 }
 
 async function leaveBoard($: EngineInterface) {
@@ -587,11 +598,69 @@ async function pollShared($: EngineInterface) {
       // skip unreadable
     }
   }
+  await mirrorLocal($)
   chats.sort((a, b) => a.id.localeCompare(b.id))
   await update($, sharedAtom, s => {
     const same = JSON.stringify(s.chats.map(c => [c.id, c.busy, c.label])) === JSON.stringify(chats.map(c => [c.id, c.busy, c.label]))
     return same ? s : { ...s, chats }
   })
+}
+
+/** The chat folder the project config was last applied for. */
+let configFor = ''
+
+/**
+ * A project folder may hold .mission-control.json: the board to join, the git rule and whether orchestrate starts on.
+ * Runs at chat start and again on the next prompt whenever the chat's folder has changed (a chat can be moved), so it
+ * never depends on a window being attached. Each step stands alone. Returns what was applied.
+ */
+async function ensureProjectConfig($: EngineInterface, force = false): Promise<string> {
+  const cwd = String(await $.session.cwd()).replace(/\\/g, '/').replace(/\/+$/, '')
+  if (!force && cwd === configFor) return ''
+  configFor = cwd
+  let text = ''
+  try {
+    text = String(await $.fs.read(`${cwd}/.mission-control.json`))
+  } catch {
+    return ''
+  }
+  const cfg = parseProjectConfig(text)
+  const did: string[] = []
+  if (cfg.git !== undefined) {
+    try {
+      await setGit($, cfg.git)
+      did.push(`git rule ${cfg.git}`)
+    } catch {
+      // keep going
+    }
+  }
+  if (cfg.board !== undefined) {
+    try {
+      await joinBoard($, cfg.board)
+      did.push(`board ${cfg.board}`)
+    } catch {
+      // keep going
+    }
+  }
+  if (cfg.orchestrate === true) {
+    try {
+      await setOrchestrate($, true)
+      did.push('orchestrate on')
+    } catch {
+      // keep going
+    }
+  }
+  return did.join(', ')
+}
+
+/** While joined to a shared board, keep it in step with this chat's orchestrator plan (same item ids). */
+async function mirrorLocal($: EngineInterface) {
+  const sh = await read($, sharedAtom)
+  const b = await read($, boardAtom)
+  if (sh.name === null || b === null || b.state === 'proposed') return
+  const out = mirrorEvents(b.items, replayEvents(sh.events), mirrored)
+  mirrored = out.seen
+  for (const ev of out.events) await postEvent($, ev)
 }
 
 async function publishPlan($: EngineInterface) {
@@ -660,6 +729,10 @@ export const register: Register = on => {
       argumentHint: 'join <name>',
     })
     await $.command.register({
+      name: 'mc-project',
+      description: "Apply this folder's .mission-control.json (board, Orchestrate, git rule)",
+    })
+    await $.command.register({
       name: 'research',
       description: 'Research a topic with parallel subagents',
       argumentHint: '<topic>',
@@ -693,7 +766,12 @@ export const register: Register = on => {
     void scanSkills($)
     $.clock.every(2000, () => void refreshAgents($))
     $.clock.every(3000, () => void pollShared($))
-    void $.ui.open({ id: PANE, title: 'Mission Control' })
+    void openPane($)
+    try {
+      await ensureProjectConfig($)
+    } catch {
+      // a prompt will try again
+    }
 
     return next(e)
   })
@@ -736,6 +814,11 @@ export const register: Register = on => {
     }
     await openPane($, 'board')
     return { text: 'Board opened.' }
+  })
+
+  on('command.run', { command: 'mc-project' }, async $ => {
+    const did = await ensureProjectConfig($, true)
+    return { text: did === '' ? 'No .mission-control.json in this chat\'s folder.' : `Applied: ${did}.` }
   })
 
   on('command.run', { command: 'research' }, async ($, e) => {
@@ -963,6 +1046,11 @@ export const register: Register = on => {
   })
 
   on('prompt.submit', async ($, e, next) => {
+    try {
+      await ensureProjectConfig($)
+    } catch {
+      // never block a prompt
+    }
     if (e.origin.kind === 'plugin') return next(e)
     await update($, adviceAtom, () => null)
 

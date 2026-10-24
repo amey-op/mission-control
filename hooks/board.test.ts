@@ -12,6 +12,8 @@ import {
   validatePlan,
   applyAgentDone,
   briefFor,
+  mirrorEvents,
+  parseProjectConfig,
   orchText,
   parallelism,
   rulesText,
@@ -222,4 +224,74 @@ test('timeline widths are whole-number percentages that never add past 100', () 
     expect(r.pre + r.queued + r.work + r.review <= 100).toBe(true)
   }
   expect((rows[4]?.work ?? 0) >= 1).toBe(true)
+})
+
+test('the local plan is mirrored onto the shared board without overwriting it', () => {
+  const handoff = { summary: 'built it', files: 'a.ts', checks: 'ok', issues: 'none' }
+  // an item the board has never seen is added
+  const fresh = mirrorEvents([mk('A')], [], {})
+  expect(fresh.events.map(e => e.type)).toEqual(['add'])
+  // a fresh plan does not wipe progress already on the board
+  const kept = mirrorEvents([mk('A')], [mk('A', { status: 'done' })], {})
+  expect(kept.events.length).toBe(0)
+  // progress made locally on first sight is posted
+  const first = mirrorEvents([mk('A', { status: 'doing' })], [mk('A')], {})
+  expect(first.events.map(e => e.type)).toEqual(['status'])
+  // a change after that is posted: hand-off first, then the status
+  const done = mirrorEvents([mk('A', { status: 'review', handoff })], [mk('A', { status: 'doing' })], first.seen)
+  expect(done.events.map(e => e.type)).toEqual(['handoff', 'status'])
+  // nothing changed, nothing posted
+  const quiet = mirrorEvents([mk('A', { status: 'review', handoff })], [mk('A', { status: 'review', handoff })], done.seen)
+  expect(quiet.events.length).toBe(0)
+  // rework goes back to todo with the review notes as text
+  const back = mirrorEvents([mk('A', { status: 'todo', rework: 1, notes: 'fix x', handoff })], [mk('A', { status: 'review', handoff })], done.seen)
+  expect(back.events[0]?.status).toBe('todo')
+  expect(back.events[0]?.text).toBe('fix x')
+})
+
+test('reads the project config file defensively', () => {
+  expect(parseProjectConfig('{"board":"severance-floor","orchestrate":true,"git":"leave"}')).toEqual({
+    board: 'severance-floor',
+    orchestrate: true,
+    git: 'leave',
+  })
+  expect(parseProjectConfig('not json')).toEqual({})
+  expect(parseProjectConfig('[1]')).toEqual({})
+  expect(parseProjectConfig('{"board":"../evil path","git":"force","orchestrate":"yes"}')).toEqual({})
+})
+
+test('role is optional and parsed from the field or a goal prefix', () => {
+  const items = normalizeItems(
+    [
+      { id: 'A', title: 'a', goal: 'plain', tier: 'haiku' },
+      { id: 'B', title: 'b', goal: '[builder · WO] build it', tier: 'sonnet' },
+      { id: 'C', title: 'c', goal: '[writer] text', role: 'analyst' },
+      { id: 'D', title: 'd', goal: '[nonsense] keep', role: 'boss' },
+      { id: 'E', title: 'e', goal: '[reviewer] only role' },
+    ],
+    1,
+  )
+  expect(items[0]?.role).toBe(undefined)
+  expect(items[1]?.role).toBe('builder')
+  expect(items[1]?.goal).toBe('build it')
+  expect(items[2]?.role).toBe('analyst')
+  expect(items[3]?.role).toBe(undefined)
+  expect(items[3]?.goal).toBe('[nonsense] keep')
+  expect(items[4]?.role).toBe('reviewer')
+  expect('temper' in (items[1] ?? {})).toBe(false)
+})
+
+test('brief carries a role persona only when a role is set', () => {
+  expect(briefFor('g', mk('A', { role: 'builder' })).includes('Role: you are the builder')).toBe(true)
+  expect(briefFor('g', mk('A')).includes('Role:')).toBe(false)
+})
+
+test('mirroring carries role and old events still replay', () => {
+  const local = [mk('A', { role: 'designer' })]
+  const { events } = mirrorEvents(local, [], {})
+  const replayed = replayEvents(events.map((e, i) => ({ ...e, t: i, by: 'x' }) as BoardEvent))
+  expect(replayed[0]?.role).toBe('designer')
+  const old = replayEvents([{ t: 1, by: 'x', type: 'add', id: 'Z', item: mk('Z') }])
+  expect(old[0]?.role).toBe(undefined)
+  expect(old[0]?.id).toBe('Z')
 })
