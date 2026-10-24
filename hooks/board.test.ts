@@ -259,3 +259,39 @@ test('reads the project config file defensively', () => {
   expect(parseProjectConfig('[1]')).toEqual({})
   expect(parseProjectConfig('{"board":"../evil path","git":"force","orchestrate":"yes"}')).toEqual({})
 })
+
+test('role is optional and parsed from the field or a goal prefix', () => {
+  const items = normalizeItems(
+    [
+      { id: 'A', title: 'a', goal: 'plain', tier: 'haiku' },
+      { id: 'B', title: 'b', goal: '[builder · WO] build it', tier: 'sonnet' },
+      { id: 'C', title: 'c', goal: '[writer] text', role: 'analyst' },
+      { id: 'D', title: 'd', goal: '[nonsense] keep', role: 'boss' },
+      { id: 'E', title: 'e', goal: '[reviewer] only role' },
+    ],
+    1,
+  )
+  expect(items[0]?.role).toBe(undefined)
+  expect(items[1]?.role).toBe('builder')
+  expect(items[1]?.goal).toBe('build it')
+  expect(items[2]?.role).toBe('analyst')
+  expect(items[3]?.role).toBe(undefined)
+  expect(items[3]?.goal).toBe('[nonsense] keep')
+  expect(items[4]?.role).toBe('reviewer')
+  expect('temper' in (items[1] ?? {})).toBe(false)
+})
+
+test('brief carries a role persona only when a role is set', () => {
+  expect(briefFor('g', mk('A', { role: 'builder' })).includes('Role: you are the builder')).toBe(true)
+  expect(briefFor('g', mk('A')).includes('Role:')).toBe(false)
+})
+
+test('mirroring carries role and old events still replay', () => {
+  const local = [mk('A', { role: 'designer' })]
+  const { events } = mirrorEvents(local, [], {})
+  const replayed = replayEvents(events.map((e, i) => ({ ...e, t: i, by: 'x' }) as BoardEvent))
+  expect(replayed[0]?.role).toBe('designer')
+  const old = replayEvents([{ t: 1, by: 'x', type: 'add', id: 'Z', item: mk('Z') }])
+  expect(old[0]?.role).toBe(undefined)
+  expect(old[0]?.id).toBe('Z')
+})

@@ -9,6 +9,7 @@ export type Advice = { kind: 'draft' | 'heavy'; score: number; level: Level; par
 
 export type Status = 'todo' | 'doing' | 'review' | 'done'
 export type TierName = 'haiku' | 'sonnet' | 'opus' | 'inline'
+export type Role = 'head' | 'manager' | 'researcher' | 'marketer' | 'designer' | 'builder' | 'analyst' | 'writer' | 'reviewer'
 export type Handoff ={ summary: string; files: string; checks: string; issues: string }
 export type Item = {
   id: string
@@ -18,6 +19,7 @@ export type Item = {
   deps: string[]
   tier: TierName
   size: 'S' | 'M' | 'L'
+  role?: Role
   check: string
   status: Status
   rework: number

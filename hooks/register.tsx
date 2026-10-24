@@ -25,6 +25,7 @@ import {
   MAX_PARALLEL_WORKERS,
   orchText,
   REWORK_CAP,
+  ROLES,
   TIERS,
   applyAgentDone,
   approvedText,
@@ -424,6 +425,7 @@ async function registerOrchestration($: EngineInterface) {
       deps: { type: 'array', items: { type: 'string' } },
       tier: { type: 'string', enum: [...TIERS] },
       size: { type: 'string', enum: ['S', 'M', 'L'] },
+      role: { type: 'string', enum: [...ROLES] },
       check: { type: 'string' },
     },
     required: ['id', 'title', 'goal', 'tier'],
@@ -431,7 +433,7 @@ async function registerOrchestration($: EngineInterface) {
   await $.tool.register({
     name: 'propose_plan',
     description:
-      'Mission Control orchestrate mode only. Record a delegation plan for the user to approve. Items have id, title, goal, files, deps, tier (haiku, sonnet, opus or inline) and a check. Does not start any work.',
+      'Mission Control orchestrate mode only. Record a delegation plan for the user to approve. Items have id, title, goal, files, deps, tier (haiku, sonnet, opus or inline), a check, and optionally a role. Does not start any work.',
     inputSchema: {
       type: 'object',
       properties: {

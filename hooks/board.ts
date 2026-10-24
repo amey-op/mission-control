@@ -1,9 +1,32 @@
-import type { BoardEvent, GitMode, Handoff, Item, Presence, Rules, Status, TierName, Tokens } from '../types'
+import type { BoardEvent, GitMode, Handoff, Item, Presence, Role, Rules, Status, TierName, Tokens } from '../types'
 import { fmtDuration, fmtUsd } from './lib'
 
-export type { BoardEvent, GitMode, Handoff, Item, Presence, Rules, Status, TierName, Tokens }
+export type { BoardEvent, GitMode, Handoff, Item, Presence, Role, Rules, Status, TierName, Tokens }
 
 export const TIERS = ['haiku', 'sonnet', 'opus', 'inline'] as const
+export const ROLES = ['head', 'manager', 'researcher', 'marketer', 'designer', 'builder', 'analyst', 'writer', 'reviewer'] as const
+
+const PERSONA: Record<Role, string> = {
+  head: 'head of the floor: set direction, decide trade-offs and keep the work coherent',
+  manager: 'manager: coordinate the steps, keep scope tight and flag blockers early',
+  researcher: 'researcher: find and check facts, cite where they came from, and do not guess',
+  marketer: 'marketer: write for the audience and the outcome, clear and persuasive without hype',
+  designer: 'designer: care about layout, clarity and consistency, and keep to the existing look',
+  builder: 'builder: implement exactly what is asked, small and working, with tests where they fit',
+  analyst: 'analyst: measure and compare, show the numbers, and say how sure you are',
+  writer: 'writer: plain, accurate, well-organised prose, no filler',
+  reviewer: 'reviewer: check the work against the goal by evidence and report what is wrong, not what is fine',
+}
+
+/** Pull an optional '[role]' prefix off a goal; other tags in it (old '[role · WO]' items) are dropped with it. */
+export function parseGoalPrefix(goal: string): { role?: Role; goal: string } {
+  const m = /^\s*\[([^\]]{1,40})\]\s*/.exec(goal)
+  if (!m) return { goal }
+  let role: Role | undefined
+  for (const part of (m[1] ?? '').split(/[·|,/]/).map(s => s.trim())) role ??= ROLES.find(r => r === part.toLowerCase())
+  if (!role) return { goal }
+  return { role, goal: goal.slice(m[0].length) }
+}
 export const MAX_ITEMS = 12
 export const MAX_PARALLEL_WORKERS = 4
 export const REWORK_CAP = 2
@@ -23,14 +46,17 @@ export function normalizeItems(raw: unknown, now: number): Item[] {
     const o = (typeof r === 'object' && r !== null ? r : {}) as Record<string, unknown>
     const tier = TIERS.find(t => t === o.tier) ?? 'sonnet'
     const size = o.size === 'S' || o.size === 'L' ? o.size : 'M'
+    const parsed = parseGoalPrefix(str(o.goal, 700))
+    const role = ROLES.find(r => r === o.role) ?? parsed.role
     return {
       id: str(o.id, 12) || `P${i + 1}`,
       title: str(o.title, 80) || `Item ${i + 1}`,
-      goal: str(o.goal, 700),
+      goal: parsed.goal,
       files: strs(o.files, 12, 160),
       deps: strs(o.deps, 12, 12),
       tier,
       size,
+      ...(role ? { role } : {}),
       check: str(o.check, 240),
       status: 'todo' as const,
       rework: 0,
@@ -123,6 +149,7 @@ export const escalate = (tier: TierName): TierName =>
 
 export function briefFor(goal: string, it: Item, workdir?: string): string {
   const lines = [
+    it.role ? `Role: you are the ${PERSONA[it.role]}.` : '',
     `You are a worker on item ${it.id} of a larger job: ${goal.slice(0, 200)}`,
     `Your item: ${it.title}`,
     it.goal ? `Goal: ${it.goal}` : '',
@@ -369,7 +396,7 @@ export const orchText = (rules: Rules): string => `${ORCH_TEXT}\n${rulesText(rul
 export const ORCH_TEXT = [
   'Mission Control orchestrate mode is ON for this task. You are the harness: plan, delegate, review. Do not start the work yourself.',
   '0. The tools below are deferred: load them first with ToolSearch (query select:mcp__mission-control__propose_plan,mcp__mission-control__dispatch,mcp__mission-control__review,mcp__mission-control__board_status).',
-  '1. Call mcp__mission-control__propose_plan with a goal and items (id, title, goal, files, deps, tier, size S/M/L, check). Tier per item: haiku = searching, reading, mechanical edits, running tests; sonnet = normal implementation; opus = hard design, debugging, security; inline = small or tightly coupled work you will do yourself. Prefer few, larger, independent items. Give each item its exact files so clashes can be avoided. Then STOP and wait for the user to approve.',
+  '1. Call mcp__mission-control__propose_plan with a goal and items (id, title, goal, files, deps, tier, size S/M/L, check, and optionally role: head, manager, researcher, marketer, designer, builder, analyst, writer or reviewer; a goal may also start with "[role]"). Tier per item: haiku = searching, reading, mechanical edits, running tests; sonnet = normal implementation; opus = hard design, debugging, security; inline = small or tightly coupled work you will do yourself. Prefer few, larger, independent items. Give each item its exact files so clashes can be avoided. Then STOP and wait for the user to approve.',
   '2. After approval, call mcp__mission-control__dispatch with all runnable item ids in one call (max 4 run at once), then stop and wait: the plugin messages you when workers finish.',
   '3. Review each handoff with mcp__mission-control__review (accept, rework with notes, or escalate). Check by evidence such as diff stat or test output, not by re-reading everything. Max 2 reworks per item.',
   '4. Do inline items yourself, then review accept them. When everything is done, give a short final report. If the plan is rejected, stop and ask what to change.',
