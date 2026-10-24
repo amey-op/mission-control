@@ -1,0 +1,395 @@
+// Animation engine (N1): who sits or stands where, and who walks where when the board changes. Pure: no state,
+// no `$`, no script in the output. Walks are SMIL inside the scene markup: one translate along the route, and
+// one group per look (walking left, right, up, down, carrying, standing) whose opacity is switched on for the
+// stretches that use it; the four walk frames inside a group cycle by opacity, never visibility.
+// Every time is in seconds on the pane clock. A track keeps its absolute start, so a redraw at a later clock
+// begins the animations at (start - clock), which resumes a walk where it was instead of restarting it.
+import { STATION_BY_ID, deskStation, MAX_WORKERS, route } from './map'
+import type { Point } from './map'
+import { SPRITE_H, SPRITE_W, WALK, spriteUse } from './sprites/index'
+import type { Frame } from './sprites/index'
+import type { Person } from './people'
+import type { Item, Role } from '../../types'
+
+/** Walking speed in floor pixels per second. */
+export const SPEED = 48
+/** How long each of the four walk frames shows. */
+export const STEP_SECONDS = 0.15
+/** Standing up before a walk, and turning to sit after it. */
+export const STAND_SECONDS = 0.4
+/** Stop at the whiteboard, the inbox or the break room. */
+export const PAUSE_SECONDS = 1.2
+
+/** Idle loops: a 1px shuffle in the chair, typing, or glancing aside while standing. */
+export type Loop = 'bob' | 'type' | 'look'
+
+/** One person at rest. `id` is the person id, or `idle:<role>` for a stand-in when nobody of that role is active. */
+export type Seat = { id: string; role: Role; station: string; frame: Frame; loop?: Loop; itemId?: string }
+
+/** Who is at which station when nothing is happening: six workers at desks, the head, the reviewer, and the manager by the whiteboard. */
+export const IDLE_SEATS: Seat[] = [
+  { id: 'idle:builder', role: 'builder', station: 'desk.0', frame: 'back', loop: 'bob' },
+  { id: 'idle:researcher', role: 'researcher', station: 'desk.1', frame: 'back', loop: 'bob' },
+  { id: 'idle:marketer', role: 'marketer', station: 'desk.2', frame: 'back', loop: 'bob' },
+  { id: 'idle:designer', role: 'designer', station: 'desk.3', frame: 'back', loop: 'bob' },
+  { id: 'idle:writer', role: 'writer', station: 'desk.4', frame: 'back', loop: 'bob' },
+  { id: 'idle:analyst', role: 'analyst', station: 'desk.5', frame: 'back', loop: 'bob' },
+  { id: 'idle:head', role: 'head', station: 'head', frame: 'type0', loop: 'bob' },
+  { id: 'idle:reviewer', role: 'reviewer', station: 'reviewer', frame: 'type0', loop: 'bob' },
+  { id: 'idle:manager', role: 'manager', station: 'whiteboard', frame: 'front', loop: 'look' },
+]
+
+const HOME = new Map(IDLE_SEATS.map(s => [s.role, s.station]))
+const SPARE: string[] = ['visitor', 'break.0', 'break.1', 'terminal', 'inbox']
+
+// ---------------------------------------------------------------- where people rest
+
+function seatAt(p: Person, station: string): Seat {
+  const kind = STATION_BY_ID.get(station)?.kind
+  const busy = p.activity !== 'idle'
+  const s: Seat =
+    kind === 'desk'
+      ? { id: p.id, role: p.role, station, frame: 'back', loop: 'bob' }
+      : kind === 'head' || kind === 'reviewer'
+        ? { id: p.id, role: p.role, station, frame: 'type0', loop: busy ? 'type' : 'bob' }
+        : { id: p.id, role: p.role, station, frame: 'front', loop: 'look' }
+  if (p.itemId !== undefined) s.itemId = p.itemId
+  return s
+}
+
+/**
+ * Where everyone rests: the harness at the head's desk, the first manager at the whiteboard, the first reviewer
+ * at the reviewer's desk, workers at desks (a desk they already had, else their role's home desk, else a spare
+ * one), and an idle stand-in for every role nobody holds. `prev` maps person id to the station they had.
+ */
+export function stage(people: readonly Person[], prev: ReadonlyMap<string, string> = new Map()): Seat[] {
+  const out = new Map<string, Seat>()
+  const used = new Set<string>()
+  const lead = new Map<Role, string>()
+  for (const p of people) if (!lead.has(p.role)) lead.set(p.role, p.id)
+  // stand-ins keep their home stations
+  const idle = IDLE_SEATS.filter(s => !lead.has(s.role))
+  for (const s of idle) used.add(s.station)
+  const put = (p: Person, station: string) => {
+    used.add(station)
+    out.set(p.id, seatAt(p, station))
+  }
+  const isLead = (p: Person) => lead.get(p.role) === p.id
+  const rest: Person[] = []
+  for (const p of people) {
+    if (p.id === 'head') put(p, 'head')
+    else if (isLead(p) && p.role === 'manager') put(p, 'whiteboard')
+    else if (isLead(p) && p.role === 'reviewer') put(p, 'reviewer')
+    else rest.push(p)
+  }
+  const desks = Array.from({ length: MAX_WORKERS }, (_, i) => deskStation(i).id)
+  const free = (st: string | undefined): st is string => st !== undefined && !used.has(st)
+  const later: Person[] = []
+  for (const p of rest) {
+    const had = prev.get(p.id)
+    if (free(had) && STATION_BY_ID.has(had)) put(p, had)
+    else later.push(p)
+  }
+  const last: Person[] = []
+  for (const p of later) {
+    const home = HOME.get(p.role)
+    if (isLead(p) && free(home) && home.startsWith('desk.')) put(p, home)
+    else last.push(p)
+  }
+  for (const p of last) {
+    // non-desk roles (extra reviewers) prefer the inbox; everyone else a spare desk, back desks first
+    const order = p.role === 'reviewer' ? ['inbox', 'visitor', ...desks] : [...[...desks].reverse(), ...SPARE]
+    put(p, order.find(free) ?? 'terminal')
+  }
+  return [...people.map(p => out.get(p.id) as Seat), ...idle]
+}
+
+// ---------------------------------------------------------------- tracks
+
+export type Dir = 'L' | 'R' | 'U' | 'D'
+/** A stretch of a track: from a to b between times t0 and t1 (seconds after the track's start). `look` is a
+ *  walk direction (with `c` when carrying, e.g. `cR`) or `p:<frame>` for a still pose. */
+export type Span = { t0: number; t1: number; a: Point; b: Point; look: string }
+/** One walk. `end` is the pose held on arrival, or null when the person leaves through a door. */
+export type Track = { id: string; role: Role; start: number; dur: number; spans: Span[]; end: Frame | null; from: string; to: string }
+
+/** Which way a straight stretch faces: side frames for left and right, back frames going up, front frames coming down. */
+export function facing(a: Point, b: Point): Dir {
+  if (b.x > a.x) return 'R'
+  if (b.x < a.x) return 'L'
+  return b.y < a.y ? 'U' : 'D'
+}
+
+export type Stop = { station: string; carry?: boolean }
+
+const at = (id: string): Point => {
+  const s = STATION_BY_ID.get(id)
+  if (!s) throw new Error(`no station ${id}`)
+  return { x: s.x, y: s.y }
+}
+const d = (a: Point, b: Point) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y)
+
+/** A track from `from` through each stop (pausing there) to the last stop, which is the destination. */
+export function buildTrack(id: string, role: Role, start: number, from: string, stops: Stop[], end: Frame | null): Track {
+  const spans: Span[] = []
+  let t = 0
+  let cur = from
+  const push = (a: Point, b: Point, dt: number, look: string) => {
+    spans.push({ t0: t, t1: t + dt, a, b, look })
+    t += dt
+  }
+  push(at(from), at(from), STAND_SECONDS, 'p:front')
+  stops.forEach((s, i) => {
+    const pts = route(cur, s.station)
+    if (!pts) throw new Error(`no route ${cur} -> ${s.station}`)
+    for (let k = 1; k < pts.length; k++) {
+      const a = pts[k - 1] as Point
+      const b = pts[k] as Point
+      if (d(a, b) > 0) push(a, b, d(a, b) / SPEED, (s.carry ? 'c' : '') + facing(a, b))
+    }
+    cur = s.station
+    if (i < stops.length - 1) push(at(cur), at(cur), PAUSE_SECONDS, s.carry ? 'p:carryF1' : 'p:front')
+  })
+  if (end) push(at(cur), at(cur), STAND_SECONDS, 'p:front')
+  return { id, role, start, dur: t, spans, end, from, to: cur }
+}
+
+export const trackEnd = (t: Track): number => t.start + t.dur
+
+/** Where the person's feet are at clock time `clock`. */
+export function positionAt(t: Track, clock: number): Point {
+  const x = clock - t.start
+  const first = t.spans[0] as Span
+  if (x <= 0) return first.a
+  for (const s of t.spans) {
+    if (x < s.t1) {
+      const f = (x - s.t0) / (s.t1 - s.t0)
+      return { x: s.a.x + (s.b.x - s.a.x) * f, y: s.a.y + (s.b.y - s.a.y) * f }
+    }
+  }
+  return (t.spans[t.spans.length - 1] as Span).b
+}
+
+/** The look in use at clock time `clock` (the end pose once arrived). */
+export function lookAt(t: Track, clock: number): string {
+  const x = clock - t.start
+  for (const s of t.spans) if (x < s.t1) return s.look
+  return t.end ? `p:${t.end}` : ''
+}
+
+// ---------------------------------------------------------------- planning
+
+export type Board = { items: readonly Item[]; people: readonly Person[]; seats?: readonly Seat[] }
+export type Plan = { seats: Seat[]; tracks: Track[] }
+
+/**
+ * Who moves where when the board goes from `old` to `next` at clock `now`. People keep their identity across
+ * the change; a new person takes over the idle stand-in of their role (and walks from there), anyone else
+ * comes in through the work-room door, and people who go away walk back to their stand-in's seat or out of
+ * the door. On the way: a hand-off carries the folder to the inbox, a rework goes by the break room, and a
+ * new note is picked up at the whiteboard. A walk that is still under way when the board changes again is
+ * finished first, so nobody jumps. `active` is the previous plan's tracks.
+ */
+export function planMoves(old: Board, next: Board, now: number, active: readonly Track[] = []): Plan {
+  const oldSeats = old.seats ? [...old.seats] : stage(old.people)
+  const seats = stage(next.people, new Map(oldSeats.map(s => [s.id, s.station])))
+  const oldItem = new Map(old.items.map(i => [i.id, i]))
+  const newItem = new Map(next.items.map(i => [i.id, i]))
+  const live = active.filter(t => trackEnd(t) > now)
+  const tracks: Track[] = []
+
+  // pair old seats with new seats
+  const before = new Map(oldSeats.map(s => [s.id, s]))
+  const pairs: [Seat | undefined, Seat | undefined][] = []
+  const taken = new Set<string>()
+  const waiting: Seat[] = []
+  for (const n of seats) {
+    const o = before.get(n.id)
+    if (o) {
+      taken.add(o.id)
+      pairs.push([o, n])
+    } else waiting.push(n)
+  }
+  for (const n of waiting) {
+    const cands = oldSeats.filter(o => !taken.has(o.id) && o.role === n.role && !seats.some(s => s.id === o.id))
+    const o = cands.find(c => c.id.startsWith('idle:')) ?? cands[0]
+    if (o) taken.add(o.id)
+    pairs.push([o, n])
+  }
+  for (const o of oldSeats) if (!taken.has(o.id)) pairs.push([o, undefined])
+
+  for (const [o, n] of pairs) {
+    const stops: Stop[] = []
+    const held = o?.itemId
+    const handed = held !== undefined && held !== n?.itemId && ['review', 'done'].includes(newItem.get(held)?.status ?? '')
+    if (handed) stops.push({ station: 'inbox', carry: true })
+    const fresh = n?.itemId !== undefined && n.itemId !== held
+    const id0 = n?.itemId as string
+    const rework = newItem.get(id0)?.rework ?? 0
+    if (fresh && rework > 0 && rework >= (oldItem.get(id0)?.rework ?? 0)) stops.push({ station: 'break.0' })
+    if (fresh && STATION_BY_ID.get(n.station)?.kind === 'desk') stops.push({ station: 'whiteboard' })
+    const from = o?.station ?? 'door.work'
+    const to = n?.station ?? 'door.work'
+    if (!stops.length && from === to) continue
+    stops.push({ station: to })
+    const id = n?.id ?? (o as Seat).id
+    // finish a walk already under way first, and let it carry the new id so the scene draws one person
+    let start = now
+    if (o) {
+      for (let i = 0; i < live.length; i++) {
+        const t = live[i] as Track
+        if (t.id !== o.id) continue
+        start = Math.max(start, trackEnd(t))
+        live[i] = { ...t, id }
+      }
+    }
+    tracks.push(buildTrack(id, (n ?? (o as Seat)).role, start, from, stops, n ? n.frame : null))
+  }
+  return { seats, tracks: [...live, ...tracks].sort((a, b) => a.start - b.start) }
+}
+
+// ---------------------------------------------------------------- markup
+
+const num = (n: number): string => {
+  const v = Math.round(n * 1000) / 1000
+  return String(Object.is(v, -0) ? 0 : v)
+}
+const sec = (n: number) => `${num(n)}s`
+
+/** Walk cycles by group: side (right, and mirrored for left), back (going up), front (coming down), and carrying. */
+const CYCLES: Record<string, readonly Frame[]> = {
+  S: WALK.side,
+  B: WALK.back,
+  F: WALK.front,
+  cS: WALK.carrySide,
+  cB: WALK.carryBack,
+  cF: WALK.carryFront,
+}
+const GROUP: Record<Dir, string> = { R: 'S', L: 'S', U: 'B', D: 'F' }
+
+/** How many of the four walk frames a cycle draws when the scene is short of room under the size budget:
+ *  all four, the two strides, one mid-step frame, or (0) the plain standing view for that way, which the
+ *  scene mostly has already, so a crowd glides facing the right way but nobody jumps. */
+export type Detail = 4 | 2 | 1 | 0
+const STILL: Record<string, Frame> = { S: 'side', B: 'back', F: 'front' }
+
+/** The walk-cycle group a look uses (null for a still pose). */
+export const cycleOf = (look: string): string | null =>
+  look.startsWith('p:') ? null : (look.startsWith('c') ? 'c' : '') + GROUP[look.slice(-1) as Dir]
+
+const pick = (cycle: string, detail: Detail): readonly Frame[] => {
+  const frames = CYCLES[cycle] as readonly Frame[]
+  if (detail === 4) return frames
+  if (detail === 2) return [frames[0] as Frame, frames[2] as Frame]
+  return detail === 1 ? [frames[1] as Frame] : [STILL[cycle.slice(-1)] as Frame]
+}
+
+/** The sprite frames a look draws. */
+export const framesOfLook = (look: string, detail: Detail = 4): readonly Frame[] => {
+  const c = cycleOf(look)
+  return c ? pick(c, detail) : [look.slice(2) as Frame]
+}
+
+/** A <use> with an opacity base value and an animation inside. */
+const animUse = (role: Role, frame: Frame, flip: boolean, opacity: number, anim: string): string =>
+  spriteUse(role, frame, 0, 0, flip).replace(' x="0" y="0"', '').slice(0, -2) + ` opacity="${opacity}">${anim}</use>`
+
+/** Discrete opacity steps: values switch at each keyTime. */
+function steps(keys: [number, number][], dur: number, begin: string, extra: string): string {
+  const out: [number, number][] = []
+  for (const k of keys) if (!out.length || (out[out.length - 1] as [number, number])[1] !== k[1]) out.push(k)
+  return `<animate attributeName="opacity" values="${out.map(k => k[1]).join(';')}" keyTimes="${out.map(k => num(k[0] / dur)).join(';')}" calcMode="discrete" dur="${sec(dur)}" begin="${begin}"${extra}/>`
+}
+
+export const cycleId = (role: Role, cycle: string): string => `wc-${role}-${cycle}`
+
+/** One walk cycle as a reusable group for <defs>: its frames take turns by opacity, looping forever, with the
+ *  phase taken from the clock so a redraw does not restart the step. Every walker of that role and way uses it. */
+export function cycleDef(role: Role, cycle: string, clock: number, detail: Detail = 4): string {
+  const frames = framesOfLook(cycle.replace(/[SBF]$/, m => ({ S: 'R', B: 'U', F: 'D' })[m] as string), detail)
+  if (frames.length === 1) return `<g id="${cycleId(role, cycle)}">${spriteUse(role, frames[0] as Frame, 0, 0).replace(' x="0" y="0"', '')}</g>`
+  const step = (STEP_SECONDS * 4) / frames.length
+  const dur = step * frames.length
+  const begin = sec(-(Math.max(0, clock) % dur))
+  const uses = frames.map((f, i) => {
+    const keys = frames.map((_, j) => [j * step, j === i ? 1 : 0] as [number, number])
+    return animUse(role, f, false, i === 0 ? 1 : 0, steps(keys, dur, begin, ' repeatCount="indefinite"'))
+  })
+  return `<g id="${cycleId(role, cycle)}">${uses.join('')}</g>`
+}
+
+/** SMIL for one track as drawn at clock `clock`: the sprite's top-left follows the route; looks switch by opacity.
+ *  Walking looks use the role's cycle groups from cycleDef, mirrored for walking left. */
+export function trackSvg(t: Track, clock: number): string {
+  const begin = sec(t.start - clock)
+  const dur = t.dur
+  const off = (p: Point) => `${num(p.x - SPRITE_W / 2)} ${num(p.y - SPRITE_H)}`
+  const first = t.spans[0] as Span
+  const times = [0, ...t.spans.map(s => s.t1)]
+  const pts = [first.a, ...t.spans.map(s => s.b)]
+  let s = `<g transform="translate(${off(first.a)})"><animateTransform attributeName="transform" type="translate" values="${pts.map(off).join(';')}" keyTimes="${times.map(x => num(x / dur)).join(';')}" dur="${sec(dur)}" begin="${begin}" fill="freeze"/>`
+  const endLook = t.end ? `p:${t.end}` : ''
+  const looks = [...new Set([...t.spans.map(x => x.look), ...(endLook ? [endLook] : [])])]
+  for (const look of looks) {
+    const keys: [number, number][] = t.spans.map(x => [x.t0, x.look === look ? 1 : 0])
+    keys.push([dur, look === endLook ? 1 : 0])
+    const base = (keys[0] as [number, number])[1]
+    const c = cycleOf(look)
+    const inner = c
+      ? `<use href="#${cycleId(t.role, c)}"${look.endsWith('L') ? ` transform="translate(${SPRITE_W} 0) scale(-1 1)"` : ''}/>`
+      : spriteUse(t.role, look.slice(2) as Frame, 0, 0).replace(' x="0" y="0"', '')
+    s += `<g opacity="${base}">${steps(keys, dur, begin, ' fill="freeze"')}${inner}</g>`
+  }
+  return s + '</g>'
+}
+
+const LOOP_SECONDS: Record<Loop, number> = { bob: 5, type: 0.5, look: 7 }
+
+/** A resting person with their idle loop, feet at (x, y); `phase` staggers loops so the floor does not move in step. */
+export function seatSvg(seat: Seat, x: number, y: number, clock: number, phase = 0): string {
+  const px = x - SPRITE_W / 2
+  const py = y - SPRITE_H
+  const loop = seat.loop
+  if (!loop) return spriteUse(seat.role, seat.frame, px, py)
+  const p = LOOP_SECONDS[loop]
+  const begin = sec(-((Math.max(0, clock) + Math.max(0, phase)) % p))
+  if (loop === 'bob')
+    return `<g transform="translate(${px} ${py})"><animateTransform attributeName="transform" type="translate" values="${px} ${py};${px} ${py - 1};${px} ${py}" keyTimes="0;0.86;0.92" calcMode="discrete" dur="${sec(p)}" begin="${begin}" repeatCount="indefinite"/>${spriteUse(seat.role, seat.frame, 0, 0).replace(' x="0" y="0"', '')}</g>`
+  const [a, b]: [Frame, Frame] = loop === 'type' ? [seat.frame, seat.frame === 'type1' ? 'type0' : 'type1'] : [seat.frame, 'side']
+  const split = loop === 'type' ? 0.5 : 0.8
+  const on = (first: boolean) =>
+    `<animate attributeName="opacity" values="${first ? '1;0' : '0;1'}" keyTimes="0;${split}" calcMode="discrete" dur="${sec(p)}" begin="${begin}" repeatCount="indefinite"/>`
+  return `<g transform="translate(${px} ${py})">${animUse(seat.role, a, false, 1, on(true))}${animUse(seat.role, b, false, 0, on(false))}</g>`
+}
+
+/** Every frame a seat draws. */
+export function framesOfSeat(seat: Seat): Frame[] {
+  if (seat.loop === 'type') return [seat.frame, seat.frame === 'type1' ? 'type0' : 'type1']
+  if (seat.loop === 'look') return [seat.frame, 'side']
+  return [seat.frame]
+}
+
+/** Every frame a track draws at the given detail. */
+export function framesOfTrack(t: Track, detail: Detail = 4): Frame[] {
+  const out = new Set<Frame>()
+  for (const s of t.spans) for (const f of framesOfLook(s.look, detail)) out.add(f)
+  if (t.end) out.add(t.end)
+  return [...out]
+}
+
+/** The walk cycles a track uses. */
+export function cyclesOfTrack(t: Track): string[] {
+  const out = new Set<string>()
+  for (const s of t.spans) {
+    const c = cycleOf(s.look)
+    if (c) out.add(c)
+  }
+  return [...out]
+}
+
+/** The track that draws a person at clock time `clock`, if any: the earliest one not yet finished. */
+export function trackFor(id: string, tracks: readonly Track[], clock: number): Track | undefined {
+  let best: Track | undefined
+  for (const t of tracks) if (t.id === id && trackEnd(t) > clock && (!best || t.start < best.start)) best = t
+  return best
+}

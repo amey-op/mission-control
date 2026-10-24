@@ -2,14 +2,17 @@
 // integer coordinates, crispEdges, no width/height (the pane sizes the Svg). Floors are SVG patterns so
 // the markup stays far under the 131072 character budget. Idle people sit at their stations, and a soft
 // fluorescent flicker loops by SMIL (no script), resuming from `clock` seconds when the scene is redrawn.
+// People come from anim.ts: seats with idle loops, and walk tracks drawn over the furniture.
 import { FLOOR_H, FLOOR_W, CORRIDORS, HALL_Y, PLACED, PLACED_BY_ID, ROOMS, ROOM_BOTTOM, ROOM_TOP, STATION_BY_ID, floorRect } from './map'
 import type { Placed } from './map'
 import { pixelText } from './pixeltext'
 import { ALL_PROPS, ROOM_SURFACES, ROOM_TITLES } from './props/index'
 import type { RoomId } from './props/index'
 import { INK, darken, r } from './props/kit'
-import { SPRITE_H, SPRITE_W, spriteDefs, spriteUse } from './sprites/index'
+import { spriteDefs } from './sprites/index'
 import type { Frame } from './sprites/index'
+import { IDLE_SEATS, cycleDef, cyclesOfTrack, framesOfSeat, framesOfTrack, seatSvg, trackEnd, trackFor, trackSvg } from './anim'
+import type { Detail, Seat, Track } from './anim'
 import type { Role } from '../../types'
 
 /** Length of the flicker loop in seconds. */
@@ -18,22 +21,15 @@ export const FLICKER_SECONDS = 9
 export type SceneOpts = {
   /** seconds into the flicker loop, so a redraw resumes instead of restarting */
   clock?: number
+  /** who rests where (default: the idle floor) */
+  seats?: readonly Seat[]
+  /** walks from the animation engine; a person on an unfinished walk is drawn by the walk, not the seat */
+  tracks?: readonly Track[]
 }
 
-export type SceneSeat = { role: Role; station: string; frame: Frame }
-
-/** Who is at which station when nothing is happening: six workers at desks, the head, the reviewer, and the manager by the whiteboard. */
-export const IDLE_SEATS: SceneSeat[] = [
-  { role: 'builder', station: 'desk.0', frame: 'back' },
-  { role: 'researcher', station: 'desk.1', frame: 'back' },
-  { role: 'marketer', station: 'desk.2', frame: 'back' },
-  { role: 'designer', station: 'desk.3', frame: 'back' },
-  { role: 'writer', station: 'desk.4', frame: 'back' },
-  { role: 'analyst', station: 'desk.5', frame: 'back' },
-  { role: 'head', station: 'head', frame: 'type0' },
-  { role: 'reviewer', station: 'reviewer', frame: 'type0' },
-  { role: 'manager', station: 'whiteboard', frame: 'front' },
-]
+/** A resting person in the scene (see anim.ts). */
+export type SceneSeat = Seat
+export { IDLE_SEATS }
 
 /** Where each room's sign goes (top-left of the text), clear of doors and wall hangings. */
 const SIGNS: Record<RoomId, { x: number; y: number }> = {
@@ -118,7 +114,7 @@ const REPEATED: Set<string> = (() => {
 const propDefs = (): string =>
   [...REPEATED].map(id => `<g id="pr-${id}">${(DRAW.get(id) as (typeof ALL_PROPS)[number]).draw(0, 0)}</g>`).join('')
 
-function sceneItems(): Item[] {
+function sceneItems(seats: readonly Seat[], tracks: readonly Track[], clock: number): Item[] {
   const items: Item[] = []
   let order = 0
   const add = (key: number, markup: string) => items.push({ key, order: order++, markup })
@@ -136,15 +132,22 @@ function sceneItems(): Item[] {
     }
   }
   // seated people go in right after the chair they sit on (before the desk in front); standing ones sort by their feet
-  for (const seat of IDLE_SEATS) {
+  seats.forEach((seat, i) => {
     const st = STATION_BY_ID.get(seat.station)
     if (!st) throw new Error(`no station ${seat.station}`)
-    const markup = spriteUse(seat.role, seat.frame, st.x - SPRITE_W / 2, st.y - SPRITE_H)
+    if (trackFor(seat.id, tracks, clock)) return
+    const markup = seatSvg(seat, st.x, st.y, clock, i * 1.7)
     const chair = st.seat ? PLACED_BY_ID.get(st.seat) : undefined
     // at a cubicle the worker faces the screen, back to us, so the chair back is drawn over them
     add(chair ? bottomOf(chair) + (seat.frame === 'back' ? -0.25 : 0.25) : st.y, markup)
-  }
+  })
   return items
+}
+
+/** The walks to draw now: per person, the earliest unfinished one; walkers go over the furniture. */
+function walkers(seats: readonly Seat[], tracks: readonly Track[], clock: number): Track[] {
+  const ids = new Set([...seats.map(s => s.id), ...tracks.filter(t => trackEnd(t) > clock).map(t => t.id)])
+  return [...ids].map(id => trackFor(id, tracks, clock)).filter((t): t is Track => !!t)
 }
 
 /** Soft fluorescent flicker: a faint white wash over the rooms that pulses irregularly. */
@@ -158,20 +161,76 @@ function flicker(clock: number): string {
   )
 }
 
-/** The empty floor: rooms, corridors, props, signs and the idle people, as one Svg source string. */
-export function floorSvg(opts: SceneOpts = {}): string {
-  const items = sceneItems().sort((a, b) => a.key - b.key || a.order - b.order)
-  const defs = '<defs>' + propDefs() + IDLE_SEATS.map(s => spriteDefs([s.role], [s.frame])).join('') + '</defs>'
-  return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${FLOOR_W} ${FLOOR_H}" width="${FLOOR_W * 2}" height="${FLOOR_H * 2}" shape-rendering="crispEdges" style="image-rendering:pixelated">` +
-    defs +
-    shell() +
-    floors() +
-    walls() +
-    signs() +
-    items.map(i => i.markup).join('') +
-    flicker(opts.clock ?? 0) +
-    '</svg>'
-  )
+/** Plain filled rects, rewritten as one path per run of the same colour (paint order kept): the props are
+ *  drawn rect by rect, and this roughly halves their markup, which leaves room under the budget for walkers. */
+export function compactRects(svg: string): string {
+  return svg.replace(/(?:<rect x="-?[\d.]+" y="-?[\d.]+" width="[\d.]+" height="[\d.]+" fill="[^"]+"\/>)+/g, run => {
+    let out = ''
+    let fill = ''
+    let d = ''
+    for (const m of run.matchAll(/<rect x="([^"]+)" y="([^"]+)" width="([^"]+)" height="([^"]+)" fill="([^"]+)"\/>/g)) {
+      if (m[5] !== fill) {
+        if (d) out += `<path fill="${fill}" d="${d}"/>`
+        fill = m[5] as string
+        d = ''
+      }
+      d += `M${m[1]} ${m[2]}h${m[3]}v${m[4]}h-${m[3]}z`
+    }
+    return out + `<path fill="${fill}" d="${d}"/>`
+  })
 }
 
+let STATIC: { defs: string; body: string } | undefined
+/** The parts of the floor that never change, compacted once. */
+function staticParts(): { defs: string; body: string } {
+  if (!STATIC) STATIC = { defs: compactRects(propDefs()), body: compactRects(shell() + floors() + walls() + signs()) }
+  return STATIC
+}
+
+/** Walk detail levels tried in turn until the scene fits the budget. */
+const DETAILS: Detail[] = [4, 2, 1, 0]
+/** The Svg character budget per scene. */
+export const SVG_BUDGET = 131072
+
+/** The floor: rooms, corridors, props, signs, the people at rest with their idle loops, and anyone walking,
+ *  as one Svg source string. When many walk at once, walk cycles drop frames rather than break the budget. */
+export function floorSvg(opts: SceneOpts = {}): string {
+  const clock = opts.clock ?? 0
+  const seats = opts.seats ?? IDLE_SEATS
+  const tracks = opts.tracks ?? []
+  const st = staticParts()
+  const items = sceneItems(seats, tracks, clock).sort((a, b) => a.key - b.key || a.order - b.order)
+  const people = compactRects(items.map(i => i.markup).join(''))
+  const walking = walkers(seats, tracks, clock)
+  const walks = walking.map(t => trackSvg(t, clock)).join('')
+  let svg = ''
+  for (const detail of DETAILS) {
+    const frames = new Map<Role, Set<Frame>>()
+    const need = (role: Role, fs: readonly Frame[]) => {
+      const set = frames.get(role) ?? new Set<Frame>()
+      for (const f of fs) set.add(f)
+      frames.set(role, set)
+    }
+    for (const s of seats) if (!trackFor(s.id, tracks, clock)) need(s.role, framesOfSeat(s))
+    for (const t of walking) need(t.role, framesOfTrack(t, detail))
+    const cycles = new Set<string>()
+    let cycleDefs = ''
+    for (const t of walking)
+      for (const c of cyclesOfTrack(t)) {
+        if (cycles.has(t.role + c)) continue
+        cycles.add(t.role + c)
+        cycleDefs += cycleDef(t.role, c, clock, detail)
+      }
+    const defs = '<defs>' + st.defs + [...frames].map(([role, fs]) => spriteDefs([role], [...fs])).join('') + cycleDefs + '</defs>'
+    svg =
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${FLOOR_W} ${FLOOR_H}" width="${FLOOR_W * 2}" height="${FLOOR_H * 2}" shape-rendering="crispEdges" style="image-rendering:pixelated">` +
+      defs +
+      st.body +
+      people +
+      walks +
+      flicker(clock) +
+      '</svg>'
+    if (svg.length < SVG_BUDGET) break
+  }
+  return svg
+}
