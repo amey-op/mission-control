@@ -55,6 +55,7 @@ import { drawWork } from './ui/work'
 import { drawSpike, LOOP_MS, ROOM_W } from './office/spike'
 import { drawCameraMockLive } from './office/cameramock'
 import { floorSvg } from './office/scene'
+import { FLOOR_W } from './office/map'
 import { C } from './theme'
 import {
   BIG_AT,
@@ -1273,11 +1274,11 @@ export const register: Register = on => {
     } else if (tab === 'camera' && e.surface === 'desktop') {
       // live camera mock; no size props, the engine fits the 2x markup to the pane
       const { Svg } = $.ui.resolve(e)
-      body = <Svg source={drawCameraMockLive()} alt="Camera mock: four rooms seen from slightly above, people sitting and walking" isInteractive />
+      body = <Svg source={drawCameraMockLive()} alt="Camera mock: four rooms seen from slightly above, people sitting and walking" width={1280} isInteractive />
     } else if (tab === 'floor' && e.surface === 'desktop') {
-      // the empty floor; no size props, the engine fits it to the pane. clock keeps the flicker in step across redraws
+      // the empty floor. An interactive Svg is a frame: without a width it stays at the browser's 300px default, so give a large width and let the pane clamp it; height follows the aspect. clock keeps the flicker in step across redraws
       const { Svg } = $.ui.resolve(e)
-      body = <Svg source={floorSvg({ clock: Math.floor((await $.clock.now()) / 1000) })} alt="The office floor: four rooms with people at their desks" isInteractive />
+      body = <Svg source={floorSvg({ clock: Math.floor((await $.clock.now()) / 1000) })} alt="The office floor: four rooms with people at their desks" width={FLOOR_W * 2} isInteractive />
     } else if (tab === 'skills' || tab === 'spike' || tab === 'camera' || tab === 'floor') {
       body = drawSkills(
         kit,
