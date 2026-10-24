@@ -51,6 +51,7 @@ import { drawBoard } from './ui/board'
 import { drawLedger } from './ui/ledger'
 import { drawSkills } from './ui/skills'
 import { drawWork } from './ui/work'
+import { drawSpike, LOOP_MS, ROOM_W } from './office/spike'
 import { C } from './theme'
 import {
   BIG_AT,
@@ -1181,6 +1182,8 @@ export const register: Register = on => {
               ['board', 'Board'],
               ['skills', 'Skills'],
               ['ledger', 'Ledger'],
+              // Office groundwork, desktop only until the Office tab replaces it
+              ...(e.surface === 'desktop' ? ([['spike', 'Office spike']] as const) : []),
             ] as const
           ).map(([id, label]) => (
             <Button
@@ -1259,7 +1262,10 @@ export const register: Register = on => {
           rework: id => sharedStatus($, id, 'todo', 'Needs rework, see handoff issues.'),
         },
       )
-    } else if (tab === 'skills') {
+    } else if (tab === 'spike' && e.surface === 'desktop') {
+      // markup at 4x; the engine shrinks it to the pane width. Phase keeps the walk in place across redraws
+      body = drawSpike($.ui.resolve(e), { width: ROOM_W * 4, phaseMs: (await $.clock.now()) % LOOP_MS })
+    } else if (tab === 'skills' || tab === 'spike') {
       body = drawSkills(
         kit,
         { suggested: await read($, recsAtom), all: await read($, skillsAtom), isAll: await read($, showAllAtom) },

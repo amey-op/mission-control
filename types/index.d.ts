@@ -92,7 +92,7 @@ export type LedgerTask = {
     wallMs?: number
   }
 }
-export type Tab = 'work' | 'board' | 'skills' | 'ledger'
+export type Tab = 'work' | 'board' | 'skills' | 'ledger' | 'spike'
 export type BoardView = 'plan' | 'shared'
 
 declare module 'claude-code' {
