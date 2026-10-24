@@ -64,21 +64,23 @@ export const CUBE_COLS = [24, 104, 184]
 export const CUBE_ROWS = [56, 152, 248]
 /** aisle under each cubicle row (the last one is the hallway) */
 export const CUBE_AISLES = [143, 239, HALL_Y]
+/** a seated worker's feet, below the cubicle origin: on the front edge of the chair */
+const SEAT_DY = 80
 export const MAX_WORKERS = CUBE_COLS.length * CUBE_ROWS.length
 
-/** a cubicle cell at (cx, cy): back partition, side dividers, chair, desk with CRT and keyboard */
+/** a cubicle cell at (cx, cy): back partition, side dividers, desk against the partition with CRT and keyboard, chair in front so the worker faces the screen */
 function cubicle(i: number, cx: number, cy: number): Placed[] {
   const d = `desk.${i}`
   const out = [
     place(`partition.${i}`, 'work.wall', cx + 8, cy, 'furniture'),
     place(`divider.${i}.l`, 'work.divider', cx + 2, cy, 'furniture'),
     place(`divider.${i}.r`, 'work.divider', cx + 72, cy, 'furniture'),
-    place(`chair.${i}`, 'work.chair', cx + 32, cy + 28, 'furniture'),
-    place(d, 'work.desk', cx + 16, cy + 50, 'furniture'),
-    place(`crt.${i}`, 'work.crt', cx + 36, cy + 52, 'onTop', d),
-    place(`keyboard.${i}`, 'work.keyboard', cx + 20, cy + 66, 'onTop', d),
+    place(d, 'work.desk', cx + 16, cy + 28, 'furniture'),
+    place(`crt.${i}`, 'work.crt', cx + 31, cy + 29, 'onTop', d),
+    place(`keyboard.${i}`, 'work.keyboard', cx + 33, cy + 48, 'onTop', d),
+    place(`chair.${i}`, 'work.chair', cx + 32, cy + 58, 'furniture'),
   ]
-  if (i % 4 === 0) out.push(place(`papers.${i}`, 'work.papers', cx + 20, cy + 54, 'onTop', d))
+  if (i % 4 === 0) out.push(place(`papers.${i}`, 'work.papers', cx + 18, cy + 32, 'onTop', d))
   return out
 }
 
@@ -146,7 +148,7 @@ const deskStations: Station[] = []
 CUBE_ROWS.forEach((cy, r) =>
   CUBE_COLS.forEach((cx, c) => {
     const i = r * CUBE_COLS.length + c
-    deskStations.push(station(`desk.${i}`, 'desk', 'work', cx + 40, cy + 40, `chair.${i}`))
+    deskStations.push(station(`desk.${i}`, 'desk', 'work', cx + 40, cy + SEAT_DY, `chair.${i}`))
   }),
 )
 
@@ -184,7 +186,7 @@ function cubicleLanes(): Lane[] {
   const out: Lane[] = []
   CUBE_ROWS.forEach((cy, r) => {
     const aisle = CUBE_AISLES[r] as number
-    for (const cx of CUBE_COLS) out.push([cx + 12, cy + 40, cx + 12, aisle], [cx + 12, cy + 40, cx + 40, cy + 40])
+    for (const cx of CUBE_COLS) out.push([cx + 12, cy + SEAT_DY, cx + 12, aisle], [cx + 12, cy + SEAT_DY, cx + 40, cy + SEAT_DY])
   })
   return out
 }
