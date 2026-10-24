@@ -38,7 +38,9 @@ const SIGNS: Record<RoomId, { x: number; y: number }> = {
   reviewer: { x: 598, y: ROOM_TOP + 8 },
   break: { x: 758, y: ROOM_TOP + 8 },
 }
-export const SIGN_FONT = { font: 'jost', size: 7 } as const
+export const SIGN_FONT = { font: 'silkscreen', size: 8 } as const
+/** dark letters on the light walls, light letters on the dark ones, so every sign reads */
+const SIGN_INK: Record<RoomId, string> = { work: '#1f3a33', head: '#e8f3ee', reviewer: '#1f3a33', break: '#e8f3ee' }
 
 /** Pattern tile (w x h) that repeats each room's floor; the tile is drawn by the room's own floor function. */
 const TILES: Record<RoomId, { w: number; h: number }> = {
@@ -92,7 +94,7 @@ function signs(): string {
   let s = ''
   for (const m of ROOMS) {
     const p = SIGNS[m.id]
-    s += pixelText(ROOM_TITLES[m.id].toUpperCase(), { ...SIGN_FONT, x: p.x, y: p.y, fill: '#e8f3ee' })
+    s += pixelText(ROOM_TITLES[m.id].toUpperCase(), { ...SIGN_FONT, x: p.x, y: p.y, fill: SIGN_INK[m.id] })
   }
   return s
 }

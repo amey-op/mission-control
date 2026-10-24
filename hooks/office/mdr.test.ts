@@ -40,7 +40,7 @@ test('percent and fill rows', () => {
 })
 
 test('file name comes from the goal and fits', () => {
-  expect(fileName('Ship the new login flow')).toBe('SHIP_THE_NEW_LOGIN_FLOW.MDR')
+  expect(fileName('Ship the login flow')).toBe('SHIP_THE_LOGIN_FLOW.MDR')
   expect(fileName('')).toBe('PLAN.MDR')
   const long = fileName('Rewrite the authentication middleware so session tokens rotate and the legacy cookie path is retired')
   expect(measureText(long, 'jost', 7).width <= 160).toBe(true)

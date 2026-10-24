@@ -30,7 +30,7 @@ const FRAME = '#0E1412'
 /** Phosphor fill of each bin; Rework is the one warm colour. */
 export const BIN_FILL: Record<BinId, string> = { todo: '#7FA8D8', doing: '#8EC8E8', review: '#F0A868', rework: '#E0675A', done: '#8FD19E' }
 
-const FONT = { font: 'jost', size: 7 } as const
+const FONT = { font: 'silkscreen', size: 8 } as const
 const SCREEN = { x: 6, y: 6, w: WIDTH - 12, h: HEIGHT - 12 }
 const BIN_W = 32
 const BIN_GAP = 4

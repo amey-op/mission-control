@@ -1,7 +1,8 @@
 import glyphData from '../../theme/fonts/glyphs'
 
-export type FontKey = 'michroma' | 'jost' | 'marcellus'
-export type FontSize = 7 | 9 | 12
+/** silkscreen (8, 16) is the legible pixel font for small text; the others are display stand-ins */
+export type FontKey = 'michroma' | 'jost' | 'marcellus' | 'silkscreen'
+export type FontSize = 7 | 8 | 9 | 12 | 16
 
 /** One baked glyph: rows of '0'/'1' for the ink box, placed by ox (from pen x) and oy (from baseline, negative is up). */
 export type Glyph = { adv: number; ox: number; oy: number; w: number; h: number; rows: string[] }

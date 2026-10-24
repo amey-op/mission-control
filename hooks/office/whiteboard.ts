@@ -28,7 +28,7 @@ const SURFACE = '#EAF2F2'
 const HEADER = '#184538'
 const RED = '#C0392B'
 
-const FONT = { font: 'jost', size: 7 } as const
+const FONT = { font: 'silkscreen', size: 8 } as const
 const MARGIN = 10
 const COL_W = 90
 const COL_GAP = 6
