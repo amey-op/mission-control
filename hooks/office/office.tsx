@@ -1,0 +1,161 @@
+import type { Elements } from 'claude-code'
+
+import type { Item, OfficeFloor, OfficeSel } from '../../types'
+import { planMoves } from './anim'
+import type { Seat, Track } from './anim'
+import { drawApprove } from './approve'
+import { drawCrt } from './crt'
+import { DEMO_SECONDS } from './demo'
+import type { DemoStage } from './demo'
+import { drawHit } from './hit'
+import { FLOOR_H, FLOOR_W } from './map'
+import { mdrSvg, HEIGHT as MDR_H, WIDTH as MDR_W } from './mdr'
+import type { Person } from './people'
+import { floorSvg } from './scene'
+import type { TranscriptMessage } from './transcript'
+import { layout, whiteboardSvg } from './whiteboard'
+import type { Moves } from './whiteboard'
+
+// The Office tab (X1): the floor with its people, the whiteboard and the refinement terminal side by side, Approve and
+// Reject while a plan is proposed, the roster and notes for picking, and the CRT panel for whatever is picked.
+// Pure draw module: no `$`; register.tsx passes the kit, the data (real board or the scripted demo) and the acts.
+
+export type OfficeKit = Pick<Elements['desktop'], 'Box' | 'Text' | 'Button' | 'Svg' | 'Input'>
+
+export type OfficeData = {
+  /** pane width in CSS pixels */
+  px: number
+  /** seconds on the scene clock (the demo's own seconds while it plays) */
+  clock: number
+  goal: string
+  /** the plan state, null when there is no plan */
+  state: string | null
+  items: readonly Item[]
+  people: readonly Person[]
+  seats: readonly Seat[]
+  tracks: readonly Track[]
+  /** the whiteboard's animation arguments */
+  moves: Moves
+  selected: OfficeSel
+  /** the CRT for the selection, null when nothing is picked */
+  crt: { name: string; messages: readonly TranscriptMessage[] | null } | null
+  /** the demo while it plays, null for the real board */
+  demo: { stage: DemoStage; t: number } | null
+}
+
+export type OfficeActions = {
+  select: (sel: NonNullable<OfficeSel>) => void
+  approve: () => void
+  reject: () => void
+  steer: (note: string) => void
+  playDemo: () => void
+  stopDemo: () => void
+}
+
+/** gap between the whiteboard and the terminal, CSS pixels */
+export const GAP_PX = 16
+
+/** Width and height in CSS pixels for an Svg of markup size w x h drawn `px` wide: an interactive Svg is a frame and needs both. */
+export function svgSize(px: number, w: number, h: number): { width: number; height: number } {
+  const width = Math.max(1, Math.round(px))
+  return { width, height: Math.max(1, Math.round((width * h) / w)) }
+}
+
+/** The whiteboard gets 60% of the row and the terminal the rest, less the gap. */
+export function splitRow(px: number): { board: number; terminal: number } {
+  const usable = Math.max(2, Math.round(px) - GAP_PX)
+  const board = Math.round(usable * 0.6)
+  return { board, terminal: usable - board }
+}
+
+/** What changes the floor: each item's status, rework and owner, and each person's role, item and activity. */
+export function floorSig(items: readonly Item[], people: readonly Person[]): string {
+  return JSON.stringify([
+    items.map(i => [i.id, i.status, i.rework, i.owner ?? '']),
+    people.map(p => [p.id, p.role, p.itemId ?? '', p.activity]),
+  ])
+}
+
+/** The floor after the board moved to `items`/`people` at clock `now`: the same floor when nothing changed, else new seats
+ *  and the walks from the old floor (unfinished walks are finished first, see anim.ts planMoves). */
+export function nextFloor(prev: OfficeFloor | null, items: readonly Item[], people: readonly Person[], now: number): OfficeFloor {
+  const sig = floorSig(items, people)
+  if (prev !== null && prev.sig === sig) return prev
+  const old = prev === null ? { items: [], people: [] } : { items: prev.items, people: prev.people as Person[], seats: prev.seats as Seat[] }
+  const plan = planMoves(old, { items, people }, now, prev === null ? [] : (prev.tracks as Track[]))
+  return { sig, items: [...items], people: [...people], seats: plan.seats, tracks: plan.tracks, prevItems: prev?.items ?? [], at: now }
+}
+
+/** The name the CRT shows for the selection; null when it points at nobody that exists. */
+export function selectionName(sel: OfficeSel, people: readonly Person[], items: readonly Item[]): string | null {
+  if (sel === null) return null
+  if (sel.kind === 'person') return people.find(p => p.id === sel.id)?.name ?? null
+  const it = items.find(i => i.id === sel.id)
+  return it === undefined ? null : `${it.id} ${it.title}`
+}
+
+/** The person behind the selection: the person picked, or the owner of the note picked. */
+export function selectedPerson(sel: OfficeSel, people: readonly Person[]): Person | undefined {
+  if (sel === null) return undefined
+  return sel.kind === 'person' ? people.find(p => p.id === sel.id) : people.find(p => p.itemId === sel.id)
+}
+
+/** The demo's CRT: no transcripts exist, so the item's notes stand in as the person's last message. */
+export function demoMessages(sel: OfficeSel, people: readonly Person[], items: readonly Item[]): TranscriptMessage[] {
+  const p = selectedPerson(sel, people)
+  const id = sel?.kind === 'note' ? sel.id : p?.itemId
+  const it = items.find(i => i.id === id)
+  const out: TranscriptMessage[] = []
+  if (it !== undefined) out.push({ role: 'user', text: it.goal || it.title })
+  if (it?.notes) out.push({ role: 'assistant', text: it.notes })
+  else if (p !== undefined) out.push({ role: 'assistant', text: p.activity === 'idle' ? 'waiting' : `working (${p.activity})` })
+  return out
+}
+
+/** The demo control line: Play demo, or the stage and seconds with Stop. */
+function drawDemoBar(kit: OfficeKit, d: OfficeData, a: OfficeActions): JSX.Element {
+  const { Box, Button, Text } = kit
+  return d.demo === null ? (
+    <Box key="office-demo" columnGap={2}>
+      <Button key="office-play" label="Play demo" onPress={() => a.playDemo()} />
+      <Text dimColor>A scripted plan through every stage, 60 seconds.</Text>
+    </Box>
+  ) : (
+    <Box key="office-demo" columnGap={2}>
+      <Button key="office-stop" label="Stop demo" onPress={() => a.stopDemo()} />
+      <Text>{`DEMO · ${d.demo.stage} · ${Math.min(DEMO_SECONDS, Math.floor(d.demo.t))}s / ${DEMO_SECONDS}s`}</Text>
+    </Box>
+  )
+}
+
+/** The whole Office tab. Throws only if a part does; the caller falls back to the classic Board then. */
+export function drawOffice(kit: OfficeKit, d: OfficeData, a: OfficeActions): JSX.Element {
+  const { Box, Svg } = kit
+  const row = splitRow(d.px)
+  const wb = layout(d.items)
+  const floor = floorSvg({ clock: d.clock, seats: d.seats, tracks: d.tracks })
+  const board = whiteboardSvg(d.items, d.moves)
+  const terminal = mdrSvg(d.goal || 'NO PLAN', d.items)
+  const approve = drawApprove(kit, { state: d.state, goal: d.goal, itemCount: d.items.length }, { approve: a.approve, reject: a.reject })
+  return (
+    <Box flexDirection="column" gap={1} key="office">
+      {drawDemoBar(kit, d, a)}
+      <Svg
+        key="office-floor"
+        source={floor}
+        alt="The office floor: four rooms with people at their desks and walking between them"
+        {...svgSize(d.px, FLOOR_W, FLOOR_H)}
+        isInteractive
+      />
+      <Box key="office-row" columnGap={2}>
+        <Box key="office-wb" flexDirection="column" gap={1}>
+          <Svg key="office-whiteboard" source={board} alt="The whiteboard: the plan's notes in To do, Doing, Review and Done" {...svgSize(row.board, wb.width, wb.height)} isInteractive />
+          {approve}
+        </Box>
+        <Svg key="office-terminal" source={terminal} alt="The refinement terminal: the plan as five bins and a progress bar" {...svgSize(row.terminal, MDR_W, MDR_H)} isInteractive />
+      </Box>
+      {drawHit(kit, { people: d.people, items: d.items, selected: d.selected }, { select: a.select })}
+      {d.crt === null ? null : drawCrt(kit, { name: d.crt.name, messages: d.crt.messages }, { steer: a.steer })}
+    </Box>
+  )
+}

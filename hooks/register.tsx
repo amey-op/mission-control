@@ -13,6 +13,8 @@ import type {
   Item,
   LedgerTask,
   Now,
+  OfficeFloor,
+  OfficeSel,
   Presence,
   Shared,
   SkillRow,
@@ -52,10 +54,13 @@ import { drawBoard } from './ui/board'
 import { drawLedger } from './ui/ledger'
 import { drawSkills } from './ui/skills'
 import { drawWork } from './ui/work'
-import { drawSpike, LOOP_MS } from './office/spike'
-import { drawCameraMockLive } from './office/cameramock'
-import { floorSvg } from './office/scene'
-import { FLOOR_H, FLOOR_W } from './office/map'
+import { demoMessages, drawOffice, nextFloor, selectedPerson, selectionName } from './office/office'
+import type { OfficeData } from './office/office'
+import { CHANGES, DEMO_SECONDS, demoState } from './office/demo'
+import { buildPeople } from './office/people'
+import type { Person } from './office/people'
+import type { Seat, Track } from './office/anim'
+import { parseTranscript } from './office/transcript'
 import { C } from './theme'
 import {
   BIG_AT,
@@ -116,6 +121,10 @@ const sharedAtom = atom(
 
 /** desktop pane: rough CSS pixels per text column, to size Svg frames */
 const PX_PER_COLUMN = 7.5
+
+const officeSelAtom = atom({ plugin: 'mission-control', key: 'officeSel' } as const, null as OfficeSel)
+const officeFloorAtom = atom({ plugin: 'mission-control', key: 'officeFloor' } as const, null as OfficeFloor | null)
+const officeDemoAtom = atom({ plugin: 'mission-control', key: 'officeDemo' } as const, null as number | null)
 
 const rulesAtom = atom({ plugin: 'mission-control', key: 'rules' } as const, { git: 'leave' } as Rules)
 
@@ -729,6 +738,116 @@ async function handoffShared($: EngineInterface, answer: string) {
   }
 }
 
+// ---------------------------------------------------------------- the Office tab
+
+/** settings.json `office.enabled`: false turns the Office off (classic tabs only); anything else leaves it on */
+async function officeEnabled($: EngineInterface): Promise<boolean> {
+  try {
+    const o = (await $.settings.read({ key: 'office' })) as { enabled?: unknown } | undefined
+    return !(typeof o === 'object' && o !== null && o.enabled === false)
+  } catch {
+    return true
+  }
+}
+
+async function playDemo($: EngineInterface) {
+  const start = await $.clock.now()
+  await update($, officeDemoAtom, () => start)
+  // redraw at every change of the script, then end the run a little after the last stage
+  for (const c of CHANGES) $.clock.after(Math.round(c * 1000) + 50, () => $.ui.invalidate('ui.render'))
+  $.clock.after(DEMO_SECONDS * 1000 + 4000, () => void stopDemo($, start))
+}
+
+async function stopDemo($: EngineInterface, only?: number) {
+  await update($, officeDemoAtom, v => (only === undefined || v === only ? null : v))
+  await update($, officeSelAtom, () => null)
+}
+
+/** The transcript tail behind a person: the main chat for the head, the subagent file for a worker; null when unreadable. */
+async function readCrt($: EngineInterface, p: Person | undefined) {
+  if (p === undefined) return null
+  try {
+    const cwd = String(await $.session.cwd()).replace(/[^a-zA-Z0-9]/g, '-')
+    const sid = await $.session.id()
+    const base = `${await homeOf($)}/.claude/projects/${cwd}`
+    const file = p.agentId === undefined ? `${base}/${sid}.jsonl` : `${base}/${sid}/subagents/agent-${p.agentId}.jsonl`
+    return parseTranscript(String(await $.fs.read(file)), 200).slice(-6)
+  } catch {
+    return null
+  }
+}
+
+/** A steering note from the CRT goes to the main chat, addressed to the person picked. */
+async function steerOffice($: EngineInterface, p: Person | undefined, note: string) {
+  const to = p === undefined || p.id === 'head' ? '' : `Steering note for ${p.name}${p.agentId === undefined ? '' : ` (agent ${p.agentId})`}: `
+  await $.prompt.submit({ text: `${to}${note}`, asUser: true })
+}
+
+/** The real board as the Office sees it: the plan's (or shared board's) items and the people working them. Reads only. */
+async function officeBoard($: EngineInterface) {
+  const board = await read($, boardAtom)
+  const shared = await read($, sharedAtom)
+  const isShared = (await read($, boardViewAtom)) === 'shared' && shared.name !== null
+  const items = isShared ? replayEvents(shared.events) : (board?.items ?? [])
+  const now = await read($, nowAtom)
+  const people = buildPeople({ items, agents: await read($, agentsAtom), calls: now === null || now.isDone ? [] : [{ tool: now.tool }] })
+  return { board, isShared, items, people }
+}
+
+/** Keeps the stored floor in step with the board (outside drawing, which may not write state), so walks start once. */
+async function refreshFloor($: EngineInterface) {
+  if ((await read($, officeDemoAtom)) !== null) return
+  const { items, people } = await officeBoard($)
+  const prev = await read($, officeFloorAtom)
+  const floor = nextFloor(prev, items, people, Math.floor((await $.clock.now()) / 1000))
+  if (floor !== prev) await update($, officeFloorAtom, () => floor)
+}
+
+/** Everything the Office draws, from the scripted demo while it plays, else from the real board. */
+async function officeData($: EngineInterface, px: number): Promise<OfficeData> {
+  const nowMs = await $.clock.now()
+  const selected = await read($, officeSelAtom)
+  const demoStart = await read($, officeDemoAtom)
+  if (demoStart !== null) {
+    const d = demoState((nowMs - demoStart) / 1000)
+    const name = selectionName(selected, d.people, d.items)
+    return {
+      px,
+      clock: d.t,
+      goal: d.goal,
+      state: d.planState,
+      items: d.items,
+      people: d.people,
+      seats: d.moves.seats,
+      tracks: d.moves.tracks,
+      moves: d.whiteboard,
+      selected,
+      crt: name === null ? null : { name, messages: demoMessages(selected, d.people, d.items) },
+      demo: { stage: d.stage, t: d.t },
+    }
+  }
+  const { board, isShared, items, people } = await officeBoard($)
+  const clock = Math.floor(nowMs / 1000)
+  // pure: the stored floor is only read here; refreshFloor (on a clock tick) writes it
+  const floor = nextFloor(await read($, officeFloorAtom), items, people, clock)
+  const name = selectionName(selected, people, items)
+  const who = selectedPerson(selected, people)
+  return {
+    px,
+    clock,
+    goal: board?.goal ?? '',
+    state: isShared ? null : (board?.state ?? null),
+    items,
+    people,
+    seats: floor.seats as Seat[],
+    tracks: floor.tracks as Track[],
+    moves: { prev: floor.prevItems, at: floor.at, clock },
+    selected,
+    crt: name === null ? null : { name, messages: await readCrt($, who) },
+    demo: null,
+  }
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'mc', description: 'Open the Mission Control pane' })
@@ -775,6 +894,7 @@ export const register: Register = on => {
 
     void scanSkills($)
     $.clock.every(2000, () => void refreshAgents($))
+    $.clock.every(1000, () => void refreshFloor($))
     $.clock.every(3000, () => void pollShared($))
     void openPane($)
     try {
@@ -1165,12 +1285,15 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const kit = $.ui.resolve(e)
     const { Box, Button, Text } = kit
-    const tab = await read($, tabAtom)
+    const stored = await read($, tabAtom)
+    // the Office is desktop only and can be switched off; the old groundwork tabs (floor, spike, camera) open it too
+    const isOffice = e.surface === 'desktop' && (await officeEnabled($))
+    const wantsOffice = stored === 'office' || stored === 'floor' || stored === 'spike' || stored === 'camera'
+    const tab: Tab = wantsOffice ? (isOffice ? 'office' : 'work') : stored
     const width = Math.max(32, e.props.bodyColumns - 2)
     // an interactive Svg is a frame that needs BOTH width and height (absent, it keeps the browser's small default).
     // The pane only reports columns, so estimate its pixel width from them.
     const px = Math.round(width * PX_PER_COLUMN)
-    const fit = (w: number, h: number) => ({ width: px, height: Math.round((px * h) / w) })
     const usd = await read($, sessionUsdAtom)
     const pct = await read($, contextPctAtom)
 
@@ -1191,12 +1314,11 @@ export const register: Register = on => {
         <Box columnGap={2}>
           {(
             [
+              ...(isOffice ? ([['office', 'Office']] as const) : []),
               ['work', 'Work'],
               ['board', 'Board'],
               ['skills', 'Skills'],
               ['ledger', 'Ledger'],
-              // Office groundwork, desktop only until the Office tab replaces it
-              ...(e.surface === 'desktop' ? ([['floor', 'Office floor'], ['spike', 'Office spike'], ['camera', 'Camera mock']] as const) : []),
             ] as const
           ).map(([id, label]) => (
             <Button
@@ -1212,35 +1334,12 @@ export const register: Register = on => {
       </Box>
     )
 
-    let body
-    if (tab === 'work') {
-      const advice = await read($, adviceAtom)
-      body = drawWork(
-        kit,
-        {
-          width,
-          advice,
-          plan: await read($, todosAtom),
-          isPlanOn: await read($, planOnAtom),
-          subs: await read($, agentsAtom),
-          models: await read($, agentModelsAtom),
-          events: await read($, browserAtom),
-          agentTypes: AGENT_TYPES,
-        },
-        {
-          planFirst: () => (advice === null ? undefined : planFirst($, advice)),
-          orchestrate: () => setOrchestrate($, true),
-          dismiss: () => update($, adviceAtom, () => null),
-          togglePlan: () => update($, planOnAtom, v => !v),
-          deploy: type => deploy($, type),
-        },
-      )
-    } else if (tab === 'board') {
+    const classicBoard = async () => {
       const view = await read($, boardViewAtom)
       const board = await read($, boardAtom)
       const shared = await read($, sharedAtom)
       const isShared = view === 'shared' && shared.name !== null
-      body = drawBoard(
+      return drawBoard(
         kit,
         {
           width,
@@ -1275,18 +1374,54 @@ export const register: Register = on => {
           rework: id => sharedStatus($, id, 'todo', 'Needs rework, see handoff issues.'),
         },
       )
-    } else if (tab === 'spike' && e.surface === 'desktop') {
-      // markup at 4x; the engine shrinks it to the pane width. Phase keeps the walk in place across redraws
-      body = drawSpike($.ui.resolve(e), { width: px, phaseMs: (await $.clock.now()) % LOOP_MS })
-    } else if (tab === 'camera' && e.surface === 'desktop') {
-      // live camera mock; no size props, the engine fits the 2x markup to the pane
-      const { Svg } = $.ui.resolve(e)
-      body = <Svg source={drawCameraMockLive()} alt="Camera mock: four rooms seen from slightly above, people sitting and walking" {...fit(640, 256)} isInteractive />
-    } else if (tab === 'floor' && e.surface === 'desktop') {
-      // the empty floor. An interactive Svg is a frame: without a width it stays at the browser's 300px default, so give a large width and let the pane clamp it; height follows the aspect. clock keeps the flicker in step across redraws
-      const { Svg } = $.ui.resolve(e)
-      body = <Svg source={floorSvg({ clock: Math.floor((await $.clock.now()) / 1000) })} alt="The office floor: four rooms with people at their desks" {...fit(FLOOR_W, FLOOR_H)} isInteractive />
-    } else if (tab === 'skills' || tab === 'spike' || tab === 'camera' || tab === 'floor') {
+    }
+
+    let body
+    if (tab === 'office' && e.surface === 'desktop') {
+      // the Office; if any part of it throws, the classic Board stands in
+      try {
+        const d = await officeData($, px)
+        body = drawOffice($.ui.resolve(e), d, {
+          select: sel => update($, officeSelAtom, () => sel),
+          approve: () => approvePlan($),
+          reject: () => rejectPlan($),
+          steer: note => steerOffice($, selectedPerson(d.selected, d.people), note),
+          playDemo: () => playDemo($),
+          stopDemo: () => stopDemo($),
+        })
+      } catch (err) {
+        body = (
+          <Box flexDirection="column" gap={1}>
+            <Text dimColor>{`The Office could not draw (${err instanceof Error ? err.message : String(err)}); showing the Board.`}</Text>
+            {await classicBoard()}
+          </Box>
+        )
+      }
+    } else if (tab === 'work') {
+      const advice = await read($, adviceAtom)
+      body = drawWork(
+        kit,
+        {
+          width,
+          advice,
+          plan: await read($, todosAtom),
+          isPlanOn: await read($, planOnAtom),
+          subs: await read($, agentsAtom),
+          models: await read($, agentModelsAtom),
+          events: await read($, browserAtom),
+          agentTypes: AGENT_TYPES,
+        },
+        {
+          planFirst: () => (advice === null ? undefined : planFirst($, advice)),
+          orchestrate: () => setOrchestrate($, true),
+          dismiss: () => update($, adviceAtom, () => null),
+          togglePlan: () => update($, planOnAtom, v => !v),
+          deploy: type => deploy($, type),
+        },
+      )
+    } else if (tab === 'board') {
+      body = await classicBoard()
+    } else if (tab === 'skills') {
       body = drawSkills(
         kit,
         { suggested: await read($, recsAtom), all: await read($, skillsAtom), isAll: await read($, showAllAtom) },
