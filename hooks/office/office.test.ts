@@ -1,0 +1,117 @@
+import { expect, mock, test } from 'claude-code/testing'
+
+import { floorSig, nextFloor, selectionName, splitRow, svgSize, GAP_PX } from './office'
+import { buildPeople } from './people'
+import type { Item } from '../../types'
+
+const PANE = {
+  plugin: 'mission-control',
+  component: 'Pane',
+  requestId: 'mission-control',
+  props: { title: 'Mission Control', isFocused: false, bodyColumns: 120, placement: 'dock', scroll: { offset: 0, bodyRows: 60 }, maxRows: 60 },
+} as const
+
+type Found = { props: Record<string, unknown> }
+type Ui = {
+  drawn: () => Promise<unknown>
+  press: (a: { key: string }) => Promise<void>
+  find: (q: Record<string, unknown>) => Promise<Found | undefined>
+  findAll: (q: Record<string, unknown>) => Promise<Found[]>
+  unmount: () => Promise<void>
+}
+
+const item = (id: string, status: Item['status']): Item => ({
+  id,
+  title: `Item ${id}`,
+  goal: '',
+  files: [],
+  deps: [],
+  tier: 'sonnet',
+  size: 'S',
+  role: 'builder',
+  check: '',
+  status,
+  rework: 0,
+  notes: '',
+})
+
+test('Svg sizes carry both width and height, and the row splits 60/40 less the gap', () => {
+  expect(svgSize(900, 896, 376)).toEqual({ width: 900, height: 378 })
+  const r = splitRow(816)
+  expect(r.board + r.terminal).toBe(816 - GAP_PX)
+  expect(r.board).toBe(480)
+})
+
+test('the live floor only replans when the board changes', () => {
+  const items = [item('A1', 'doing')]
+  const people = buildPeople({ items })
+  const f1 = nextFloor(null, items, people, 100)
+  expect(f1.sig).toBe(floorSig(items, people))
+  expect(f1.seats.length).toBeGreaterThan(0)
+  expect(nextFloor(f1, items, people, 200)).toBe(f1)
+  const moved = [item('A1', 'review')]
+  const f2 = nextFloor(f1, moved, buildPeople({ items: moved }), 300)
+  expect(f2).not.toBe(f1)
+  expect(f2.at).toBe(300)
+  expect(f2.prevItems[0]?.status).toBe('doing')
+})
+
+test('the selection names a person or a note, and nothing that is gone', () => {
+  const items = [item('A1', 'todo')]
+  const people = buildPeople({ items })
+  expect(selectionName({ kind: 'note', id: 'A1' }, people, items)).toBe('A1 Item A1')
+  expect(selectionName({ kind: 'person', id: 'head' }, people, items)).toBe(people[0]?.name ?? '')
+  expect(selectionName({ kind: 'person', id: 'nobody' }, people, items)).toBe(null)
+  expect(selectionName(null, people, items)).toBe(null)
+})
+
+test('the Office mounts on the desktop with sized Svgs, plays the demo and picks a person', async ($, on) => {
+  const clock = mock.clock(on)
+  const ui = (await $.ui.mount({ ...PANE, surface: 'desktop' } as never)) as unknown as Ui
+  await ui.drawn()
+  await ui.press({ key: 'tab-office' })
+  await ui.drawn()
+  const svgs = await ui.findAll({ type: 'Svg' })
+  if (svgs.length !== 3) throw new Error(JSON.stringify((await ui.findAll({ type: 'Text' })).map(t => (t as unknown as { text: string }).text).slice(0, 8)))
+  expect(svgs.length).toBe(3)
+  for (const s of svgs) {
+    expect(typeof s.props.width).toBe('number')
+    expect(typeof s.props.height).toBe('number')
+  }
+  expect(await ui.find({ type: 'Button', key: 'office-play' })).toBeDefined()
+  await ui.press({ key: 'office-play' })
+  await ui.drawn()
+  expect(await ui.find({ type: 'Text', text: /DEMO · proposed/ })).toBeDefined()
+  // proposed: Approve and Reject show under the whiteboard
+  expect(await ui.find({ type: 'Button', key: 'approve-yes' })).toBeDefined()
+  await clock.advance(20000)
+  await ui.drawn()
+  expect(await ui.find({ type: 'Text', text: /DEMO · working/ })).toBeDefined()
+  await ui.press({ key: 'person-head' })
+  await ui.drawn()
+  expect(await ui.find({ type: 'Input', key: 'crt-steer' })).toBeDefined()
+  await ui.press({ key: 'office-stop' })
+  await ui.drawn()
+  expect(await ui.find({ type: 'Button', key: 'office-play' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('the terminal pane is unchanged: no Office tab', async ($, on) => {
+  mock.clock(on)
+  const ui = (await $.ui.mount({ ...PANE, surface: 'terminal' } as never)) as unknown as Ui
+  await ui.drawn()
+  expect(await ui.find({ type: 'Button', key: 'tab-office' })).toBe(undefined)
+  expect(await ui.find({ type: 'Button', key: 'tab-work' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('office.enabled false hides the Office on the desktop', async ($, on) => {
+  mock.clock(on)
+  // the test's hooks sit at the bottom (no settings beneath), so answer the settings outright
+  on('settings.read' as never, (async () => ({ value: { office: { enabled: false } } })) as never)
+  const ui = (await $.ui.mount({ ...PANE, surface: 'desktop' } as never)) as unknown as Ui
+  await ui.drawn()
+  expect(await ui.find({ type: 'Button', key: 'tab-office' })).toBe(undefined)
+  expect(await ui.find({ type: 'Button', key: 'tab-board' })).toBeDefined()
+  await ui.unmount()
+})

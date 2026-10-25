@@ -92,10 +92,22 @@ export type LedgerTask = {
     wallMs?: number
   }
 }
-export type Tab = 'work' | 'board' | 'skills' | 'ledger' | 'spike' | 'camera' | 'floor'
+export type Tab = 'office' | 'work' | 'board' | 'skills' | 'ledger' | 'spike' | 'camera' | 'floor'
 export type BoardView = 'plan' | 'shared'
 /** what the Office has picked: a person (Person.id) or a plan item's note (Item.id) */
 export type OfficeSel = { kind: 'person' | 'note'; id: string } | null
+/** the live floor the Office last drew: who sat where, the walks under way, and the plan just before the latest change.
+ *  seats, tracks and people hold hooks/office anim.ts Seat, Track and people.ts Person values (kept loose here). */
+export type OfficeFloor = {
+  sig: string
+  items: Item[]
+  people: unknown[]
+  seats: unknown[]
+  tracks: unknown[]
+  prevItems: Item[]
+  /** clock seconds of the latest change */
+  at: number
+}
 
 declare module 'claude-code' {
   interface PluginState {
@@ -121,6 +133,9 @@ declare module 'claude-code' {
       shared: Shared
       rules: Rules
       officeSel: OfficeSel
+      officeFloor: OfficeFloor | null
+      /** clock ms when the scripted demo started, null when it is not playing */
+      officeDemo: number | null
     }
   }
 }
