@@ -3,7 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import { FLOOR_H, FLOOR_W, ROOMS, PLACED, STATIONS } from './map'
 import { measureText } from './pixeltext'
 import { ROOM_TITLES } from './props/index'
-import { FLICKER_SECONDS, IDLE_SEATS, SIGN_FONT, compactRects, floorSvg, shareBodies } from './scene'
+import { FLICKER_SECONDS, IDLE_SEATS, SIGN_FONT, compactRects, floorSvg, shareBodies, still } from './scene'
 import { spriteDefs } from './sprites/index'
 import { STEP_PX, STEP_SECONDS, SPEED, buildTrack, clipTrack, cycleDef, planMoves, positionAt, settle, spansIn } from './anim'
 import type { Span, Track } from './anim'
@@ -39,9 +39,26 @@ test('all nine people are at rest with an idle loop, defining only the frames in
   expect(new Set(IDLE_SEATS.map(s => s.role)).size).toBe(9)
   // one frame each, plus the manager glancing aside
   expect((svg.match(/<symbol /g) ?? []).length).toBe(10)
-  expect((svg.match(/<use href="#sp-/g) ?? []).length).toBe(10)
+  // the looping ones are drawn twice: animated, and still for reduced motion
+  expect((svg.match(/<use href="#sp-/g) ?? []).length).toBe(20)
   expect((svg.match(/<animate(Transform)? /g) ?? []).length).toBe(1 + 8 + 2)
   for (const s of IDLE_SEATS) expect(STATIONS.some(t => t.id === s.station)).toBe(true)
+})
+
+test('reduced motion swaps the idle loops and the flicker for stills, inside the svg', () => {
+  const svg = floorSvg()
+  expect(svg.includes('@media (prefers-reduced-motion:reduce){.mo{display:none}.st{display:inline}}')).toBe(true)
+  expect(svg.includes('.st{display:none}')).toBe(true)
+  expect((svg.match(/<g class="st">/g) ?? []).length).toBe(9)
+  // the twin carries no animation: only the .mo copy and the flicker animate
+  const m = '<g><use href="#a" opacity="1"><animate attributeName="opacity" values="1;0" dur="1s"/></use><g><animateTransform type="translate" dur="1s"/></g></g>'
+  const both = still(m)
+  expect((both.split('<g class="st">')[1] as string).includes('<animate')).toBe(false)
+  expect((both.split('<g class="st">')[0] as string).includes('<animate')).toBe(true)
+  expect(still('<use href="#a"/>')).toBe('<use href="#a"/>')
+  expect((svg.match(/<animate(Transform)? /g) ?? []).length).toBe(11)
+  expect(svg.includes('<rect class="mo" x="16"')).toBe(true)
+  for (const clock of [0, 4.5]) expect(floorSvg({ clock }).length < 131072).toBe(true)
 })
 
 test('walkers replace their seat while walking, the floor stays under budget with everyone on the move, and settle after', () => {
