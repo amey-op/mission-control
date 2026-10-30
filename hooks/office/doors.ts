@@ -72,10 +72,12 @@ const sec = (n: number): string => `${Math.round(n * 1000) / 1000}s`
 
 /** Open-door art per door, hidden until its times: a `set` per opening (begin relative to the scene's start at
  *  `clock`, a negative begin when already open). Nothing is drawn for a door no walker passes. */
-export function doorsSvg(tracks: readonly Track[], clock: number): string {
+export function doorsSvg(tracks: readonly Track[], clock: number, band?: readonly [number, number]): string {
   const all = openings(tracks).filter(o => o.t1 > clock)
   let s = ''
   for (const d of DOORS) {
+    // a frame draws only the doors that fall inside it (art is about 34 px tall)
+    if (band && !(d.y < band[1] && d.y + 34 > band[0])) continue
     const mine = all.filter(o => o.door === d.id)
     if (!mine.length) continue
     s += `<g opacity="0">${d.open(d.x, d.y)}`

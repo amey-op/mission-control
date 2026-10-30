@@ -72,8 +72,8 @@ test('the Office mounts on the desktop with sized Svgs, plays the demo and picks
   await ui.press({ key: 'tab-office' })
   await ui.drawn()
   const svgs = await ui.findAll({ type: 'Svg' })
-  if (svgs.length !== 3) throw new Error(JSON.stringify((await ui.findAll({ type: 'Text' })).map(t => (t as unknown as { text: string }).text).slice(0, 8)))
-  expect(svgs.length).toBe(3)
+  if (svgs.length !== 4) throw new Error(JSON.stringify((await ui.findAll({ type: 'Text' })).map(t => (t as unknown as { text: string }).text).slice(0, 8)))
+  expect(svgs.length).toBe(4)
   for (const s of svgs) {
     expect(typeof s.props.width).toBe('number')
     expect(typeof s.props.height).toBe('number')
@@ -124,7 +124,7 @@ test('the Office with no plan and no demo draws the empty floor, no demo line, n
   await ui.drawn()
   await ui.press({ key: 'tab-office' })
   await ui.drawn()
-  expect((await ui.findAll({ type: 'Svg' })).length).toBe(3)
+  expect((await ui.findAll({ type: 'Svg' })).length).toBe(4)
   expect(await ui.find({ type: 'Button', key: 'office-play' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /DEMO/ })).toBe(undefined)
   expect(await ui.find({ type: 'Button', key: 'approve-yes' })).toBe(undefined)
@@ -152,7 +152,7 @@ test('the Office draws a real proposed board: sized Svgs, Approve shown, no demo
   await ui.press({ key: 'tab-office' })
   await ui.drawn()
   const svgs = await ui.findAll({ type: 'Svg' })
-  expect(svgs.length).toBe(3)
+  expect(svgs.length).toBe(4)
   for (const s of svgs) {
     expect(typeof s.props.width).toBe('number')
     expect(typeof s.props.height).toBe('number')

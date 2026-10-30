@@ -179,6 +179,8 @@ const doorY = (id: RoomId): number => roomOf(id).y + WALL_H + 4
 export const STATIONS: Station[] = [
   ...deskStations,
   station('whiteboard', 'whiteboard', 'work', 348, 120),
+  // where a worker stands to take their note: beside the manager, never on him
+  station('board.take', 'whiteboard', 'work', 316, 120),
   station('terminal', 'terminal', 'work', 340, CUBE_AISLES[1] as number),
   station('head', 'head', 'head', 112, 340, 'head.chair'),
   station('visitor', 'visitor', 'head', 112, 422, 'head.guest'),
@@ -226,7 +228,8 @@ export const LANES: Lane[] = [
   [104, 143, 104, 239],
   [184, 143, 184, 239],
   [WORK_LANE_X, doorY('work'), WORK_LANE_X, HALL_Y],
-  [WORK_LANE_X, 120, 348, 120],
+  [WORK_LANE_X, 120, 316, 120],
+  [316, 120, 348, 120],
   ...cubicleLanes(),
   // upper hallway, and the spine down the middle corridor to the break room door
   [204, HALL_Y, WORK_LANE_X, HALL_Y],

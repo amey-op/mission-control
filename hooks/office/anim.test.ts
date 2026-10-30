@@ -140,7 +140,8 @@ test('a redraw resumes a walk from the clock instead of restarting it', () => {
   expect(a.includes('begin="-1s"')).toBe(true)
   expect(b.includes('begin="-3.5s"')).toBe(true)
   expect(a.includes('begin="0s"')).toBe(false)
-  expect(a.replaceAll('begin="-1s"', '')).toBe(b.replaceAll('begin="-3.5s"', ''))
+  const noBegin = (svg: string): string => svg.replace(/ begin="[^"]*"/g, '')
+  expect(noBegin(a)).toBe(noBegin(b))
   // frames switch by opacity only
   expect(/visibility|display/.test(a)).toBe(false)
   expect(a.includes('attributeName="opacity"')).toBe(true)
@@ -155,10 +156,10 @@ test('dispatch, hand-off and rework move people without teleporting, even when t
   const b1: Board = { items: [item('A', { owner: 'a', ownerKind: 'agent' })], people: [head, worker('a', 'A')] }
   const p1 = planMoves(b0, b1, 0)
   const t1 = p1.tracks.find(t => t.id === 'agent:a') as Track
-  // the builder gets up from their desk, takes the note at the whiteboard and goes back to work
+  // the builder gets up from their desk, takes the note beside the manager (never on him) and goes back to work
   expect(t1.from).toBe('desk.0')
   expect(t1.to).toBe('desk.0')
-  expect(t1.spans.some(s => s.look === 'p:front' && s.a.x === st('whiteboard').x && s.a.y === st('whiteboard').y)).toBe(true)
+  expect(t1.spans.some(s => s.look === 'p:front' && s.a.x === st('board.take').x && s.a.y === st('board.take').y)).toBe(true)
 
   // hand-off while the first walk is still under way
   const b2: Board = { items: [item('A', { status: 'review', owner: 'a', reviewerAgent: 'r' })], people: [head, { ...worker('r', 'A', 'reviewer'), id: 'review:r' }], seats: p1.seats }

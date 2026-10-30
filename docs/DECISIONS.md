@@ -22,5 +22,8 @@ Short records of why things are the way they are, newest last.
 - **Silkscreen for small text.** Print fonts baked 1-bit at 7 to 9 px smear in a scene. Silkscreen at its native 8 px (or 16) stays legible; display fonts are kept for large titles.
 - **Redraw only on change.** A redraw reloads the picture's frame and restarts its animations, which shows as flicker. The Office draws at each change and once when its walks end, and passes the loop clock when it must redraw.
 - **Scene size is checked by the tests.** Each scene must stay within 131072 characters; the scene tests assert it with six walkers, and props placed more than once are drawn once in `<defs>`. `scripts/svgbudget.js` only prints a rough breakdown on a stand-in layout.
-- **Reduced motion gets stills.** Under the operating system's reduced-motion setting the looping idle animations show their first frame instead, and nothing else is removed.
+- **No reduced-motion copies.** SMIL cannot be paused by CSS, so a reduced-motion path meant drawing every animated person twice; that cost up to 12 KB and pushed the scene over its size limit, which made walks lose frames. It was removed.
+- **The floor is two stacked frames.** One picture could not hold four leg frames for everyone walking at once, so the floor is split at the seam under the work floor and each frame has its own size limit. A walker who crosses the seam is in both.
+- **Walks are never cut short.** The Office redraws at each change, not while people walk, so a walk is drawn whole and runs inside the frame.
+- **People appear seated at the end of their walk** (behind the desk, in front of the chair back) instead of staying on the walking layer, which is drawn over the furniture. Workers take their note beside the manager, not on him.
 - **Demo instead of a settings screen.** A scripted 60-second run ("Play demo") shows the whole life of a plan on demand, without a board or a model. Animation is otherwise always on.

@@ -25,7 +25,7 @@
 - In animations, toggle frames with `opacity`, not `visibility` (a child's `visibility` overrides a hidden parent, so legs showed under desks).
 - Small in-scene text uses Silkscreen at its native 8 px (or 16). Print fonts baked 1-bit at 7 to 9 px smear. Display fonts are for large titles only. Text colour must contrast with the wall behind it.
 - Clicks cannot attach to parts of an `Svg`; use real `Button`s next to it.
-- Animated idle loops need a still twin for reduced motion (see `hooks/office/scene.ts`).
+- The floor is two stacked `Svg` frames (`floorFrames` in `hooks/office/scene.ts`), each with its own size limit; a walker who crosses the seam is drawn in both. Redraw only when something changes: a redraw reloads the frame and restarts every animation, which shows as flicker.
 
 ## Tests
 - Pure Office logic has unit tests beside it (`*.test.ts`), including the floor map, doors, people, the demo and the animation timing.

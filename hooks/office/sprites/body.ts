@@ -14,15 +14,15 @@ type Pose = { view: View; dy: number; armL: Arm; armR: Arm; legs: Legs; folder?:
 
 const walkF = (folder: boolean, b: boolean): Pose[] => [
   { view: b ? 'back' : 'front', dy: 0, armL: folder ? (b ? 'tuck' : 'carry') : 'bwd', armR: folder ? (b ? 'tuck' : 'carry') : 'fwd', legs: 'liftR', folder },
-  { view: b ? 'back' : 'front', dy: -1, armL: folder ? (b ? 'tuck' : 'carry') : 'down', armR: folder ? (b ? 'tuck' : 'carry') : 'down', legs: 'stand', folder },
+  { view: b ? 'back' : 'front', dy: 0, armL: folder ? (b ? 'tuck' : 'carry') : 'down', armR: folder ? (b ? 'tuck' : 'carry') : 'down', legs: 'stand', folder },
   { view: b ? 'back' : 'front', dy: 0, armL: folder ? (b ? 'tuck' : 'carry') : 'fwd', armR: folder ? (b ? 'tuck' : 'carry') : 'bwd', legs: 'liftL', folder },
-  { view: b ? 'back' : 'front', dy: -1, armL: folder ? (b ? 'tuck' : 'carry') : 'down', armR: folder ? (b ? 'tuck' : 'carry') : 'down', legs: 'stand', folder },
+  { view: b ? 'back' : 'front', dy: 0, armL: folder ? (b ? 'tuck' : 'carry') : 'down', armR: folder ? (b ? 'tuck' : 'carry') : 'down', legs: 'stand', folder },
 ]
 const walkS = (folder: boolean): Pose[] => [
   { view: 'side', dy: 0, armL: 'down', armR: folder ? 'carry' : 'bwd', legs: 'strideA', folder },
-  { view: 'side', dy: -1, armL: 'down', armR: folder ? 'carry' : 'down', legs: 'passA', folder },
+  { view: 'side', dy: 0, armL: 'down', armR: folder ? 'carry' : 'down', legs: 'passA', folder },
   { view: 'side', dy: 0, armL: 'down', armR: folder ? 'carry' : 'fwd', legs: 'strideB', folder },
-  { view: 'side', dy: -1, armL: 'down', armR: folder ? 'carry' : 'down', legs: 'passB', folder },
+  { view: 'side', dy: 0, armL: 'down', armR: folder ? 'carry' : 'down', legs: 'passB', folder },
 ]
 const [wf0, wf1, wf2, wf3] = walkF(false, false) as [Pose, Pose, Pose, Pose]
 const [wb0, wb1, wb2, wb3] = walkF(false, true) as [Pose, Pose, Pose, Pose]
