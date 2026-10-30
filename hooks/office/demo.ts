@@ -18,9 +18,9 @@ export const STAGE_STARTS: readonly { stage: DemoStage; from: number }[] = [
   { stage: 'approved', from: 6 },
   { stage: 'dispatched', from: 12 },
   { stage: 'working', from: 16 },
-  { stage: 'handoff', from: 24 },
-  { stage: 'rework', from: 32 },
-  { stage: 'accepted', from: 40 },
+  { stage: 'handoff', from: 22 },
+  { stage: 'rework', from: 30 },
+  { stage: 'accepted', from: 46 },
   { stage: 'complete', from: 56 },
 ]
 
@@ -48,10 +48,10 @@ const DEFS: readonly Def[] = [
     phases: [
       { from: 0, status: 'todo' },
       { from: 12, status: 'doing', worker: 'wb' },
-      { from: 24, status: 'review', worker: 'wb', reviewer: 'rb' },
-      { from: 32, status: 'doing', rework: 1, worker: 'wb2', notes: 'Numbers do not match page 2.' },
-      { from: 40, status: 'review', rework: 1, worker: 'wb2', reviewer: 'rb' },
-      { from: 48, status: 'done', rework: 1, reviewer: 'rb', notes: 'Fixed and checked.' },
+      { from: 22, status: 'review', worker: 'wb', reviewer: 'rb' },
+      { from: 30, status: 'doing', rework: 1, worker: 'wb', notes: 'Numbers do not match page 2.' },
+      { from: 46, status: 'review', rework: 1, worker: 'wb', reviewer: 'rb' },
+      { from: 54, status: 'done', rework: 1, reviewer: 'rb', notes: 'Fixed and checked.' },
     ],
   },
   {
@@ -72,7 +72,7 @@ const DEFS: readonly Def[] = [
     phases: [
       { from: 0, status: 'todo' },
       { from: 28, status: 'doing', worker: 'wd' },
-      { from: 50, status: 'review', worker: 'wd', reviewer: 'rd' },
+      { from: 52, status: 'review', worker: 'wd', reviewer: 'rd' },
       { from: 55, status: 'done', reviewer: 'rd', notes: 'All links live.' },
     ],
   },
@@ -113,7 +113,7 @@ const itemsAt = (t: number): Item[] =>
       rework: p.rework ?? 0,
       notes: p.notes ?? '',
     }
-    if (p.worker && p.status === 'doing') {
+    if (p.worker && (p.status === 'doing' || p.status === 'review')) {
       it.owner = p.worker
       it.ownerKind = 'agent'
     }
@@ -163,17 +163,44 @@ export type DemoState = {
 
 const planStateAt = (t: number): PlanState => (t < 6 ? 'proposed' : t >= 56 ? 'done' : 'approved')
 
+type Step = { board: FloorBoard; plan: Plan }
+/** The floor after each change in turn, chained so a walk still under way at the next change is finished
+ *  first (a hand-off walk runs on into the rework). Filled lazily; every entry depends only on the script. */
+const CHAIN: Step[] = []
+const startBoard = (): FloorBoard => {
+  const items = itemsAt(0)
+  return { items, people: peopleAt(0, items) }
+}
+function stepAt(i: number): Step {
+  while (CHAIN.length <= i) {
+    const k = CHAIN.length
+    const c = CHANGES[k] as number
+    const items = itemsAt(c)
+    const people = peopleAt(c, items)
+    const last = CHAIN[k - 1]
+    const plan = planMoves(last?.board ?? startBoard(), { items, people }, c, last?.plan.tracks ?? [])
+    CHAIN.push({ board: { items, people, seats: plan.seats }, plan })
+  }
+  return CHAIN[i] as Step
+}
+
 /** The demo floor at `tSeconds` (clamped to 0..60). Same input, same output. */
 export function demoState(tSeconds: number): DemoState {
   const t = clamp(tSeconds)
   const items = itemsAt(t)
   const people = peopleAt(t, items)
   let at = 0
-  for (const c of CHANGES) if (c <= t) at = c
-  const before = Math.max(0, at - 0.01)
-  const pItems = itemsAt(before)
-  const prev: FloorBoard = { items: pItems, people: peopleAt(before, pItems) }
-  const moves = planMoves(prev, { items, people }, at)
+  let i = 0
+  CHANGES.forEach((c, k) => {
+    if (c <= t) {
+      at = c
+      i = k
+    }
+  })
+  const pItems = itemsAt(Math.max(0, at - 0.01))
+  const last = i > 0 ? stepAt(i - 1) : undefined
+  const prev: FloorBoard = last?.board ?? startBoard()
+  const moves = planMoves(prev, { items, people }, at, last?.plan.tracks ?? [])
   const done = items.filter(i => i.status === 'done').length
   return {
     t,

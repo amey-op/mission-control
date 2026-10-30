@@ -1,10 +1,10 @@
 import { expect, test } from 'claude-code/testing'
 
 import { DEMO_SECONDS, STAGE_STARTS, demoState } from './demo'
-import { stage, trackEnd } from './anim'
+import { positionAt, stage, trackEnd, trackFor } from './anim'
+import { MAX_WORKERS, STATION_BY_ID, roomAt } from './map'
 import { SVG_BUDGET, layout, whiteboardSvg } from './whiteboard'
 import { SVG_BUDGET as MDR_BUDGET, counts, mdrSvg, percent } from './mdr'
-import { MAX_WORKERS } from './map'
 
 const all = Array.from({ length: DEMO_SECONDS * 2 + 1 }, (_, i) => demoState(i / 2))
 
@@ -38,10 +38,10 @@ test('one rework goes back to doing, then is accepted with a stamp', () => {
   expect(back?.status).toBe('doing')
   expect(back?.rework).toBe(1)
   expect(all.flatMap(s => s.items).filter(i => i.rework > 0).every(i => i.id === 'B')).toBe(true)
-  const stamped = demoState(48.5)
+  const stamped = demoState(54.5)
   expect(stamped.items.find(i => i.id === 'B')?.status).toBe('done')
   expect(whiteboardSvg(stamped.items, stamped.whiteboard)).not.toBe(whiteboardSvg(stamped.items))
-  expect(demoState(32).moves.tracks.some(t => t.id.startsWith('agent:'))).toBe(true)
+  expect(demoState(32).moves.tracks.some(t => t.id === 'worker:B')).toBe(true)
 })
 
 test('states are valid for anim.ts', () => {
@@ -65,6 +65,32 @@ test('states are valid for whiteboard.ts and mdr.ts', () => {
     expect(Object.values(counts(s.items)).reduce((a, b) => a + b, 0)).toBe(4)
     expect(percent(s.items)).toBe(s.percent)
   }
+})
+
+test('the demo walks a worker into the reviewer room and one to the break room, as the same person', () => {
+  const rooms = new Map<string, Set<string>>()
+  for (let i = 0; i <= DEMO_SECONDS * 4; i++) {
+    const s = demoState(i / 4)
+    const c = s.t
+    for (const p of s.people) {
+      if (!p.id.startsWith('worker:')) continue
+      const tr = trackFor(p.id, s.moves.tracks, c)
+      const seat = s.moves.seats.find(x => x.id === p.id)
+      const at = tr ? positionAt(tr, c) : seat ? (STATION_BY_ID.get(seat.station) as { x: number; y: number }) : null
+      const room = at ? roomAt(at) : null
+      if (room) rooms.set(room, (rooms.get(room) ?? new Set()).add(p.id))
+    }
+  }
+  expect(rooms.get('reviewer')?.size ?? 0).toBeGreaterThan(0)
+  expect(rooms.get('break')?.has('worker:B')).toBe(true)
+  // B is one person from first dispatch to acceptance, and Ms. Casey is only ever one, seated in her room
+  expect([18, 26, 34, 42].every(t => demoState(t).people.filter(p => p.id === 'worker:B').length === 1)).toBe(true)
+  for (const s of all) {
+    const casey = s.people.filter(p => p.role === 'reviewer')
+    expect(casey.length).toBeLessThanOrEqual(1)
+    if (casey[0]) expect(s.moves.seats.find(x => x.id === casey[0]!.id)?.station).toBe('reviewer')
+  }
+  expect(demoState(26).moves.seats.find(x => x.id === 'worker:B')?.station).toBe('inbox')
 })
 
 test('same time, same state', () => {

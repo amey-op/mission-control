@@ -2,6 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import {
   IDLE_SEATS,
+  NOTES_SECONDS,
   PAUSE_SECONDS,
   SPEED,
   STAND_SECONDS,
@@ -194,6 +195,48 @@ test('dispatch, hand-off and rework move people without teleporting, even when t
     if (prev) expect(Math.abs(where.x - prev.x) + Math.abs(where.y - prev.y) <= SPEED * dt + 1e-6).toBe(true)
     last.set('builder', where)
   }
+})
+
+test('one worker hands the folder in, waits in the reviewer room, reads the notes in the break room, and goes back', () => {
+  const casey: Person = { id: 'reviewer', name: '', role: 'reviewer', activity: 'read', itemId: 'A', agentId: 'r' }
+  const me = (waiting: boolean): Person => ({ ...worker('a', 'A', 'writer'), id: 'worker:A', ...(waiting ? { waiting: true, activity: 'idle' as const } : {}) })
+  const doing = item('A', { role: 'writer', owner: 'a', ownerKind: 'agent' })
+  const b1: Board = { items: [doing], people: [head, me(false)] }
+  const s1 = stage(b1.people)
+  expect(s1.find(s => s.id === 'worker:A')?.station).toBe('desk.4')
+  // hand-off: carry the folder to the inbox and wait there, keeping the desk
+  const b2: Board = { items: [{ ...doing, status: 'review', reviewerAgent: 'r' }], people: [head, me(true), casey] }
+  const p2 = planMoves({ ...b1, seats: s1 }, b2, 0)
+  const seat2 = p2.seats.find(s => s.id === 'worker:A')
+  expect(seat2?.station).toBe('inbox')
+  expect(seat2?.desk).toBe('desk.4')
+  expect(p2.seats.find(s => s.id === 'reviewer')?.station).toBe('reviewer')
+  expect(p2.seats.filter(s => s.role === 'reviewer').length).toBe(1)
+  expect(p2.seats.some(s => s.station === 'desk.4')).toBe(false)
+  const hand = p2.tracks.find(t => t.id === 'worker:A') as Track
+  expect([hand.from, hand.to]).toEqual(['desk.4', 'inbox'])
+  expect(hand.spans.some(s => s.look.startsWith('c'))).toBe(true)
+  expect(p2.tracks.some(t => t.id === 'reviewer')).toBe(false)
+  // a second worker in review waits in the reviewer's room too
+  const two = stage([head, me(true), { ...worker('b', 'B'), id: 'worker:B', waiting: true }])
+  expect(two.find(s => s.id === 'worker:B')?.station).toBe('door.reviewer')
+  // rework: same person, by the break room to read the notes, then back to the same desk
+  const b3: Board = { items: [{ ...doing, rework: 1 }], people: [head, me(false)] }
+  const p3 = planMoves({ ...b2, seats: p2.seats }, b3, 3, p2.tracks)
+  const back = p3.tracks.filter(t => t.id === 'worker:A')
+  const rework = back[back.length - 1] as Track
+  expect(rework.start).toBe(trackEnd(hand))
+  expect([rework.from, rework.to]).toEqual(['inbox', 'desk.4'])
+  const read = rework.spans.find(s => Math.abs(s.t1 - s.t0 - NOTES_SECONDS) < 1e-9)
+  expect(read?.a).toEqual(st('break.0'))
+  expect(read?.look).toBe('p:carryF1')
+  expect(p3.seats.find(s => s.id === 'worker:A')?.station).toBe('desk.4')
+  // accepted: the worker walks from the inbox back to the desk and sits down as the idle writer
+  const b4: Board = { items: [{ ...doing, status: 'done', rework: 1 }], people: [head] }
+  const p4 = planMoves({ ...b2, seats: p2.seats }, b4, 100)
+  const home = p4.tracks.find(t => t.id === 'idle:writer') as Track
+  expect([home.from, home.to]).toEqual(['inbox', 'desk.4'])
+  expect(home.spans.some(s => s.look.startsWith('c'))).toBe(false)
 })
 
 test('a new extra worker comes in by the door and a leaving one walks out of it', () => {
