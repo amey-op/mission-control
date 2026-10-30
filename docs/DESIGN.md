@@ -51,21 +51,28 @@ The build is split into small items with dependencies, run by the orchestrator i
 | D2 | People registry | done |
 | D3 | Transcript reader | done |
 | C1 | Camera mock | done; angle approved |
-| T3 | Font baker and pixel text | next |
-| T4 | Sprite engine and characters | next |
-| T5 | Furniture and props for the four rooms | next |
-| T6 | SVG size-budget script | after T4, T5 |
-| L1, L2 | Floor map and scene renderer | after the art |
-| N1, N2 | Animation engine, tool props and bubbles | after the floor |
-| W1, W2 | Whiteboard and the five-bin progress terminal | after motion |
-| I1 to I3 | Selection, conversation panel, Approve and Reject | after motion |
-| X1, X3 | Office as the first desktop tab with a kill switch and fallback, README | last |
-| H1 to H3 | Performance, tests, acceptance | last |
+| T3 | Font baker and pixel text (Silkscreen for small text) | done |
+| T4 | Sprite engine and the nine characters | done |
+| T5 | Furniture and props for the four rooms | done |
+| T6 | SVG size-budget script | done |
+| L1, L2 | Floor map and scene renderer | done; redone in portrait (P1, P2) |
+| N1, N2 | Animation engine, tool bubbles and the carried folder | done |
+| W1, W2 | Whiteboard and the five-bin progress terminal | done |
+| I1 to I3 | Selection roster, CRT conversation panel, Approve and Reject | done |
+| D4, X1 | Scripted demo run and the Office tab (first desktop tab, kill switch, fallback) | done |
+| P1 to P4 | Portrait floor, fixed cast with real hand-off and rework walks, continuous walks with four leg frames | done (P4 awaiting merge) |
+| Q1 | Six desks instead of nine on the work floor | next |
+| Q2 | Doors that open and close as people come and go | next |
+| Q3 | Raised hand and stamp driven by the real board | next |
+| H1 | Performance with six people and twelve notes; reduced-motion path | after Q1 to Q3 |
+| H2 | Desktop mount tests, visual checks, full test run | after H1 |
+| X3 | Final README, design and decision docs, how to switch the Office off | after H2 |
+| H3 | Acceptance by the maintainer | last |
 
-Human gates: the art sheets and fonts, the empty floor, and a scripted run are each reviewed before the next stage starts.
+Human gates (all passed so far): camera angle, art sheets and fonts, the empty floor, and the scripted run. The last gate is acceptance (H3).
 
 ## Risks
-- Redraws may restart animations in the real pane (the phase offset is built in; not yet confirmed on screen).
+- A redraw reloads the picture's frame and restarts its animations, which shows as flicker. The Office therefore draws only at each change and once when its walks end.
 - The 131072-character limit per scene.
-- Art volume: nine characters with every frame is the main time risk.
+- Art volume: nine characters with every frame was the main time risk (done).
 - The theme copies a TV show's look; see the README note and keep it in `theme/`.
