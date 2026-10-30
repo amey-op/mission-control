@@ -9,11 +9,14 @@ import {
   GRAPH,
   HALL_Y,
   LANES,
+  LOWER_HALL_Y,
   MAX_WORKERS,
+  PASSAGES,
   PLACED,
   PLACED_BY_ID,
   ROOM_TOP,
   ROOMS,
+  SPINE_X,
   STATIONS,
   deskStation,
   floorRect,
@@ -43,9 +46,24 @@ test('map coordinates are integers and fit the floor', () => {
   for (const s of STATIONS) nums.push(s.x, s.y)
   for (const l of LANES) nums.push(...l)
   for (const n of nums) expect(Number.isInteger(n)).toBe(true)
-  for (const m of ROOMS) expect(inside(roomRect(m), { x: 0, y: 0, w: FLOOR_W, h: FLOOR_H })).toBe(true)
+  const floor = { x: 0, y: 0, w: FLOOR_W, h: FLOOR_H }
+  for (const m of ROOMS) expect(inside(roomRect(m), floor)).toBe(true)
   expect(CORRIDORS.length).toBe(3)
-  for (const c of CORRIDORS) expect(c.w > 0).toBe(true)
+  for (const c of CORRIDORS) expect(c.w > 0 && c.h > 0 && inside(c, floor)).toBe(true)
+  // rooms and corridors never overlap one another
+  const areas: Rect[] = [...ROOMS.map(roomRect), ...CORRIDORS]
+  for (let i = 0; i < areas.length; i++) for (let j = i + 1; j < areas.length; j++) expect(overlap(areas[i]!, areas[j]!)).toBe(false)
+})
+
+test('portrait: work floor on top, head and reviewer side by side, break room below', () => {
+  expect(FLOOR_H > FLOOR_W).toBe(true)
+  const [work, head, reviewer, brk] = ['work', 'head', 'reviewer', 'break'].map(room)
+  expect(work!.y < head!.y && head!.y === reviewer!.y && head!.x + head!.w < reviewer!.x).toBe(true)
+  expect(head!.y + head!.h < brk!.y && reviewer!.y + reviewer!.h < brk!.y).toBe(true)
+  expect(work!.y).toBe(ROOM_TOP)
+  expect(work!.y + work!.h <= HALL_Y && HALL_Y <= head!.y).toBe(true)
+  expect(head!.y + head!.h <= LOWER_HALL_Y && LOWER_HALL_Y <= brk!.y).toBe(true)
+  expect(head!.x + head!.w < SPINE_X && SPINE_X < reviewer!.x).toBe(true)
 })
 
 test('nine desks plus every other station kind exist', () => {
@@ -62,7 +80,7 @@ test('props are placed in their own room, by layer', () => {
   expect(new Set(PLACED.map(p => p.id)).size).toBe(PLACED.length)
   for (const p of PLACED) {
     const m = room(p.room)
-    if (p.layer === 'wall') expect(inside(p, { x: m.x, y: ROOM_TOP - 4, w: m.w, h: FLOOR_TOP - ROOM_TOP + 4 })).toBe(true)
+    if (p.layer === 'wall') expect(inside(p, { x: m.x, y: m.y - 4, w: m.w, h: FLOOR_TOP - ROOM_TOP + 4 })).toBe(true)
     else expect(inside(p, floorRect(m))).toBe(true)
     if (p.layer === 'onTop') {
       const parent = PLACED_BY_ID.get(p.on ?? '')
@@ -98,7 +116,7 @@ test('every station is reachable from every other, along lanes', () => {
       for (let i = 1; i < pts!.length; i++) expect(pts![i - 1]!.x === pts![i]!.x || pts![i - 1]!.y === pts![i]!.y).toBe(true)
     }
   expect(route('desk.0', 'nowhere')).toBe(null)
-  expect(route('door.work', 'door.work')).toEqual([{ x: 276, y: 52 }])
+  expect(route('door.work', 'door.work')).toEqual([{ x: 276, y: FLOOR_TOP + 4 }])
 })
 
 test('routes never cross furniture (the endpoints\' own chairs aside)', () => {
@@ -111,19 +129,51 @@ test('routes never cross furniture (the endpoints\' own chairs aside)', () => {
     }
 })
 
-test('lanes stay on one floor, except the hallway through the doorways', () => {
+test('routes never walk through a seated person', () => {
+  const seated = STATIONS.filter(s => s.seat)
+  for (const a of STATIONS)
+    for (const b of STATIONS) {
+      const pts = route(a.id, b.id)!
+      for (const s of seated) {
+        if (s.id === a.id || s.id === b.id) continue
+        for (let i = 1; i < pts.length; i++) {
+          const p = pts[i - 1]!
+          const q = pts[i]!
+          const on = s.x >= Math.min(p.x, q.x) && s.x <= Math.max(p.x, q.x) && s.y >= Math.min(p.y, q.y) && s.y <= Math.max(p.y, q.y)
+          expect(on).toBe(false)
+        }
+      }
+    }
+})
+
+test('lanes stay on floors and corridors, crossing walls only at the passages', () => {
+  const walk: Rect[] = [...ROOMS.map(floorRect), ...CORRIDORS, ...PASSAGES]
+  const ok = (x: number, y: number) => walk.some(r => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h)
   for (const [a, b] of GRAPH.edges) {
     const p = GRAPH.nodes[a]!
     const q = GRAPH.nodes[b]!
-    if (p.y === HALL_Y && q.y === HALL_Y) continue
-    const m = ROOMS.find(r => inside({ x: Math.min(p.x, q.x), y: Math.min(p.y, q.y), w: Math.abs(p.x - q.x), h: Math.abs(p.y - q.y) }, floorRect(r)))
-    expect(m !== undefined).toBe(true)
+    const n = Math.abs(p.x - q.x) + Math.abs(p.y - q.y)
+    for (let i = 0; i <= n; i++) {
+      const x = p.x + Math.sign(q.x - p.x) * i
+      const y = p.y + Math.sign(q.y - p.y) * i
+      expect(ok(x, y)).toBe(true)
+    }
   }
+  // every passage is actually walked through
+  for (const g of PASSAGES)
+    expect(LANES.some(([x1, y1, x2, y2]) => x1 === x2 && x1 > g.x && x1 < g.x + g.w && Math.min(y1, y2) <= g.y && Math.max(y1, y2) >= g.y + g.h)).toBe(true)
 })
 
-test('routes are shortest-ish and cross rooms on the hallway', () => {
-  const pts = route('desk.0', 'reviewer')!
-  expect(pts.some(p => p.y === HALL_Y)).toBe(true)
+test('hand-offs and breaks walk the real corridors', () => {
+  // a worker taking work to the reviewer leaves the work floor along the upper hallway
+  const toReviewer = route('desk.0', 'reviewer')!
+  const viaHall = (pts: Point[], y: number) => pts.some((p, i) => i > 0 && Math.min(p.y, pts[i - 1]!.y) <= y && Math.max(p.y, pts[i - 1]!.y) >= y)
+  expect(viaHall(toReviewer, HALL_Y)).toBe(true)
+  // the break room is reached down the spine between the head's office and the reviewer's room
+  const toBreak = route('desk.4', 'break.0')!
+  expect(toBreak.some(p => p.x === SPINE_X)).toBe(true)
+  expect(viaHall(toBreak, LOWER_HALL_Y)).toBe(true)
+  expect(route('reviewer', 'head')!.every(p => p.y >= HALL_Y)).toBe(true)
   const near = routeLength(route('desk.0', 'desk.1')!)
   const far = routeLength(route('desk.0', 'break.1')!)
   expect(near < far).toBe(true)
