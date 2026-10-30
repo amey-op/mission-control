@@ -1,5 +1,5 @@
 // Head's office: wood veneer desk, tufted leather chair, shelves, rug, lamp and a framed picture.
-import { C, INK, SHADOW_D, box, darken, door, lighten, mix, r, shadow } from './kit'
+import { C, INK, SHADOW_D, box, darken, door, doorOpen, lighten, mix, r, shadow } from './kit'
 import type { Prop } from './kit'
 
 /** The head's desk: veneer top with a blotter, a panelled front with a kneehole and drawers. 72x40. */
@@ -110,6 +110,8 @@ export function pictureFrame(x: number, y: number): string {
 
 /** Head's office door, dark veneer. 24x34. */
 export const headDoor = (x: number, y: number): string => door(x, y, C.veneerLit, C.wood)
+/** The same door standing open. 24x34. */
+export const headDoorOpen = (x: number, y: number): string => doorOpen(x, y, C.veneerLit, C.wood)
 
 export const HEAD_PROPS: Prop[] = [
   { id: 'head.desk', room: 'head', name: 'Head desk', w: 72, h: 40, draw: headDesk },

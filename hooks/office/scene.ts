@@ -9,6 +9,7 @@ import { pixelText } from './pixeltext'
 import { ALL_PROPS, ROOM_SURFACES, ROOM_TITLES } from './props/index'
 import type { RoomId } from './props/index'
 import { INK, darken, r } from './props/kit'
+import { doorsSvg } from './doors'
 import { spriteDefs } from './sprites/index'
 import type { Frame } from './sprites/index'
 import { FOLDER_ID, IDLE_SEATS, clipTrack, cycleDef, folderDef, folderUse, cyclesOfTrack, framesOfSeat, framesOfTrack, seatSvg, trackEnd, trackFor, trackSvg } from './anim'
@@ -316,6 +317,7 @@ export function floorSvg(opts: SceneOpts = {}): string {
       `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${FLOOR_W} ${FLOOR_H}" width="${FLOOR_W * 2}" height="${FLOOR_H * 2}" shape-rendering="crispEdges" style="image-rendering:pixelated">` +
       defs +
       st.body +
+      doorsSvg(tracks, clock) +
       people +
       walks +
       flicker(clock) +

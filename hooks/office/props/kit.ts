@@ -72,6 +72,24 @@ export const C = {
   linoShade: FLOOR.linoleumShade,
 } as const
 
+/** The same door standing open, hinged on the left: frame around a dark doorway, the leaf edge-on at the hinge, a
+ *  slice of floor light on the sill. Fills the same 24x34 as `door`, so it can be shown over it. */
+export function doorOpen(x: number, y: number, leaf: string, frame: string): string {
+  return (
+    box(x, y, 24, 34, frame) +
+    r(x + 2, y + 2, 20, 32, darken(frame, 0.6)) +
+    r(x + 8, y + 2, 14, 30, darken(frame, 0.75)) +
+    r(x + 9, y + 3, 12, 1, darken(leaf, 0.5)) +
+    r(x + 2, y + 2, 6, 32, leaf) +
+    r(x + 2, y + 2, 1, 32, lighten(leaf, 0.2)) +
+    r(x + 7, y + 2, 1, 32, darken(leaf, 0.35)) +
+    r(x + 3, y + 6, 3, 10, darken(leaf, 0.15)) +
+    r(x + 3, y + 20, 3, 10, darken(leaf, 0.15)) +
+    r(x + 2, y + 32, 20, 2, SHADOW_D) +
+    r(x + 8, y + 30, 14, 2, lighten(frame, 0.3))
+  )
+}
+
 /** Panelled door seen from the front: frame, leaf, inset panels, handle. 24x34. */
 export function door(x: number, y: number, leaf: string, frame: string): string {
   return (
