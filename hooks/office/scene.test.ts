@@ -3,8 +3,10 @@ import { expect, test } from 'claude-code/testing'
 import { FLOOR_H, FLOOR_W, ROOMS, PLACED, STATIONS } from './map'
 import { measureText } from './pixeltext'
 import { ROOM_TITLES } from './props/index'
-import { FLICKER_SECONDS, IDLE_SEATS, SIGN_FONT, compactRects, floorSvg } from './scene'
-import { planMoves } from './anim'
+import { FLICKER_SECONDS, IDLE_SEATS, SIGN_FONT, compactRects, floorSvg, shareBodies } from './scene'
+import { spriteDefs } from './sprites/index'
+import { STEP_PX, STEP_SECONDS, SPEED, buildTrack, clipTrack, cycleDef, planMoves, positionAt, settle, spansIn } from './anim'
+import type { Span, Track } from './anim'
 import type { Person } from './people'
 import type { Item } from '../../types'
 
@@ -103,4 +105,128 @@ test('plain rects compact into one path per colour run, keeping paint order', ()
     '<path fill="#111" d="M1 2h3v4h-3zM5 6h7v8h-7z"/><path fill="#222" d="M0 0h1v1h-1z"/><g/><path fill="#111" d="M1 2h3v4h-3z"/>',
   )
   expect(compactRects('<rect x="1" y="2" width="3" height="4" fill="#111" opacity="0"/>')).toBe('<rect x="1" y="2" width="3" height="4" fill="#111" opacity="0"/>')
+})
+
+const SIX = ['builder', 'researcher', 'marketer', 'designer', 'writer', 'analyst'] as const
+const sixWalk = () => {
+  const plan = planMoves({ items: [], people: [] }, { items: [], people: [] }, 0)
+  const tracks = SIX.map((role, i) => buildTrack(`idle:${role}`, role, 0, `desk.${i}`, [{ station: 'inbox', carry: true }, { station: 'break.0', pause: 3 }, { station: `desk.${i}` }], 'back'))
+  return { seats: plan.seats, tracks }
+}
+
+
+const strip = (svg: string) => svg.replace(/ begin="[^"]*"/g, '')
+/** Roles that have every one of the four frames of some walk cycle defined in the scene. */
+const fullCycles = (svg: string) =>
+  SIX.filter(role => ['walk', 'carry'].some(w => 'FSB'.split('').some(d => [0, 1, 2, 3].every(n => svg.includes(`id="sp-${role}-${w}${d}${n}"`)))))
+
+test('six people walking at once keep all four walk frames and stay under budget, at every point of the walk', () => {
+  const { seats, tracks } = sixWalk()
+  for (let clock = 0; clock < 14; clock += 0.5) {
+    const svg = floorSvg({ clock, seats, tracks })
+    expect(svg.length < 131072).toBe(true)
+    expect(/NaN|undefined|visibility/.test(svg)).toBe(false)
+    // everyone who walks in the next half second has all four frames of a walk, however crowded the floor is
+    const walking = SIX.filter((_, i) => spansIn(tracks[i] as Track, [clock, clock + 0.5]).some(x => !x.look.startsWith('p:')))
+    expect(walking.length > 0).toBe(true)
+    for (const role of walking) {
+      expect(fullCycles(svg).includes(role)).toBe(true)
+      expect(svg.includes(`<g id="wc-${role}-`)).toBe(true)
+    }
+  }
+})
+
+test('the leg frame advances by distance walked: one frame per STEP_PX at SPEED', () => {
+  expect(Math.abs(STEP_SECONDS * SPEED - STEP_PX) < 1e-9).toBe(true)
+  const cycle = cycleDef('builder', 'S', 0)
+  expect(cycle.includes(`dur="${STEP_SECONDS * 4}s"`)).toBe(true)
+  expect((cycle.match(/<use /g) ?? []).length).toBe(4)
+  expect(cycle.includes('keyTimes="0;0.25;0.5"')).toBe(true)
+  // a walk of N pixels shows N / STEP_PX frames, whatever the speed of the pane
+  const t = buildTrack('x', 'builder', 0, 'desk.0', [{ station: 'inbox' }], 'back')
+  for (const s of t.spans) {
+    if (s.look.startsWith('p:')) continue
+    const px = Math.abs(s.b.x - s.a.x) + Math.abs(s.b.y - s.a.y)
+    expect(Math.abs((s.t1 - s.t0) / STEP_SECONDS - px / STEP_PX) < 1e-9).toBe(true)
+  }
+})
+
+test('a redraw at the same clock is the same markup, and at a later clock only the animation phases move', () => {
+  const { seats, tracks } = sixWalk()
+  expect(floorSvg({ clock: 2.5, seats, tracks })).toBe(floorSvg({ clock: 2.5, seats, tracks }))
+  const one = planMoves({ items: [], people: [] }, { items: [], people: [] }, 0)
+  const solo = [tracks[0] as (typeof tracks)[number]]
+  const a = floorSvg({ clock: 1, seats: one.seats, tracks: solo })
+  const b = floorSvg({ clock: 1.5, seats: one.seats, tracks: solo })
+  expect(a).not.toBe(b)
+  // one walker is drawn whole, so nothing but begin times differ between redraws
+  expect(strip(a)).toBe(strip(b))
+  // the walk keeps its place on the pane clock: its begin moves back by exactly what the clock moved on
+  const begin = (svg: string) => Number(/<animateTransform[^>]* begin="(-?[\d.]+)s"/.exec(svg)?.[1])
+  expect(Math.abs(begin(a) - begin(b) - 0.5) < 1e-9).toBe(true)
+})
+
+test('the flicker and the idle loops resume from a fractional clock, not only whole seconds', () => {
+  expect(floorSvg({ clock: 4.5 }).includes('begin="-4.5s"')).toBe(true)
+  expect(floorSvg({ clock: 4.5 + FLICKER_SECONDS }).includes('begin="-4.5s"')).toBe(true)
+})
+
+test('a crowded scene clips each walk to what is coming up, and the clip starts where the walker is', () => {
+  const { tracks } = sixWalk()
+  const t = tracks[2] as (typeof tracks)[number]
+  const win = [1, 1.75] as const
+  const c = clipTrack(t, win)
+  expect(c.spans.length < t.spans.length).toBe(true)
+  expect(c.start).toBe(1)
+  expect(c.dur > 0.75).toBe(true)
+  const at = positionAt(t, 1)
+  expect(Math.abs((c.spans[0] as Span).a.x - at.x) < 1e-9 && Math.abs((c.spans[0] as Span).a.y - at.y) < 1e-9).toBe(true)
+  // clipped or not, the person is in the same place a moment later
+  const later = positionAt(c, 1.5)
+  const was = positionAt(t, 1.5)
+  expect(Math.abs(later.x - was.x) + Math.abs(later.y - was.y) < 1e-6).toBe(true)
+  // a walk that reaches its end inside the window is whole
+  expect(clipTrack(t, [0, 1000])).toBe(t)
+  // brief stretches take the look of the walk around them, and times and places never change
+  const s = settle(t.spans)
+  expect(s.length).toBe(t.spans.length)
+  expect(s.every((x, i) => x.t0 === (t.spans[i] as Span).t0 && x.t1 === (t.spans[i] as Span).t1)).toBe(true)
+  expect(spansIn(t).length).toBe(t.spans.length)
+})
+
+/** The pixels a symbol paints, in paint order, with `<use>` of another symbol drawn first as it is in the markup. */
+const raster = (defs: string, id: string): string[] => {
+  const grid = Array<string>(24 * 32).fill('')
+  const paint = (sym: string) => {
+    const body = new RegExp(`<symbol id="${id0(sym)}"[^>]*>(.*?)</symbol>`).exec(defs)?.[1] ?? ''
+    for (const m of body.matchAll(/<use href="#([^"]+)"\/>|<path fill="([^"]*)" d="([^"]*)"\/>/g)) {
+      if (m[1]) paint(m[1])
+      else
+        for (const sub of (m[3] as string).match(/M[^M]*/g) ?? []) {
+          const q = /^M(\d+) (\d+)h(\d+)v(\d+)/.exec(sub) as RegExpExecArray
+          const [x, y, w, h] = [Number(q[1]), Number(q[2]), Number(q[3]), Number(q[4])]
+          for (let j = y; j < y + h; j++) for (let k = x; k < x + w; k++) grid[j * 24 + k] = m[2] as string
+        }
+    }
+  }
+  const id0 = (x: string) => x
+  paint(id)
+  return grid
+}
+
+test('sharing the body of a walk draws every frame pixel for pixel as before, and smaller', () => {
+  let before = 0
+  let after = 0
+  for (const role of ['builder', 'researcher', 'marketer', 'designer', 'writer', 'analyst'] as const)
+    for (const kind of ['walk', 'carry'])
+      for (const d of 'FSB') {
+        const frames = [0, 1, 2, 3].map(n => `${kind}${d}${n}`) as never[]
+        const plain = spriteDefs([role], frames)
+        const shared = shareBodies(plain)
+        before += plain.length
+        after += shared.length
+        for (const f of frames) expect(raster(shared, `sp-${role}-${f}`)).toEqual(raster(plain, `sp-${role}-${f}`))
+        for (const f of frames) expect(raster(shared, `sp-${role}-${f}`)).toEqual(raster(plain, `sp-${role}-${f}`))
+      }
+  expect(after < before * 0.8).toBe(true)
 })

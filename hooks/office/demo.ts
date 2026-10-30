@@ -122,9 +122,9 @@ const itemsAt = (t: number): Item[] =>
     return it
   })
 
-/** One tool call per busy agent, changing every two seconds, so workers type with different tools in turn. */
+/** One tool call per busy agent, changing every eight seconds: a tool change redraws the picture, so it is kept rare. */
 const callsAt = (t: number, items: readonly Item[]): ToolCall[] => {
-  const tick = Math.floor(t / 2)
+  const tick = Math.floor(t / 8)
   const out: ToolCall[] = []
   items.forEach((it, i) => {
     if (it.owner && it.status === 'doing' && t >= 16) out.push({ tool: TOOLS[(tick + i) % TOOLS.length] as string, agentId: it.owner })

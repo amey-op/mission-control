@@ -16,8 +16,10 @@ import type { Item, Role } from '../../types'
 /** Walking speed in floor pixels per second: a brisk walk, so a hand-off and a rework round trip fit in the
  *  time a review takes (crossing the portrait floor is about five seconds). */
 export const SPEED = 96
-/** How long each of the four walk frames shows. */
-export const STEP_SECONDS = 0.15
+/** Floor pixels walked per leg frame: the four walk frames advance by distance, so the legs keep pace with SPEED. */
+export const STEP_PX = 12
+/** How long each of the four walk frames shows: the time to walk STEP_PX. */
+export const STEP_SECONDS = STEP_PX / SPEED
 /** Standing up before a walk, and turning to sit after it. */
 export const STAND_SECONDS = 0.4
 /** Stop at the whiteboard, the inbox or the break room. */
@@ -135,7 +137,7 @@ export type Dir = 'L' | 'R' | 'U' | 'D'
  *  walk direction (with `c` when carrying, e.g. `cR`) or `p:<frame>` for a still pose. */
 export type Span = { t0: number; t1: number; a: Point; b: Point; look: string }
 /** One walk. `end` is the pose held on arrival, or null when the person leaves through a door. */
-export type Track = { id: string; role: Role; start: number; dur: number; spans: Span[]; end: Frame | null; from: string; to: string }
+export type Track = { id: string; role: Role; start: number; dur: number; spans: Span[]; end: Frame | null; from: string; to: string; hold?: string }
 
 /** Which way a straight stretch faces: side frames for left and right, back frames going up, front frames coming down. */
 export function facing(a: Point, b: Point): Dir {
@@ -323,6 +325,10 @@ export const framesOfLook = (look: string, detail: Detail = 4): readonly Frame[]
   return c ? pick(c, detail) : [look.slice(2) as Frame]
 }
 
+/** The frames of a walk cycle at the given detail. */
+export const framesOfCycle = (cycle: string, detail: Detail = 4): readonly Frame[] =>
+  framesOfLook(cycle.replace(/[SBF]$/, m => ({ S: 'R', B: 'U', F: 'D' })[m] as string), detail)
+
 /** A <use> with an opacity base value and an animation inside. */
 const animUse = (role: Role, frame: Frame, flip: boolean, opacity: number, anim: string): string =>
   spriteUse(role, frame, 0, 0, flip).replace(' x="0" y="0"', '').slice(0, -2) + ` opacity="${opacity}">${anim}</use>`
@@ -334,12 +340,19 @@ function steps(keys: [number, number][], dur: number, begin: string, extra: stri
   return `<animate attributeName="opacity" values="${out.map(k => k[1]).join(';')}" keyTimes="${out.map(k => num(k[0] / dur)).join(';')}" calcMode="discrete" dur="${sec(dur)}" begin="${begin}"${extra}/>`
 }
 
+/** The folder a carrier holds up, drawn once in <defs> (id wc-folder) and reused by every carrying walker. */
+export const FOLDER_ID = 'wc-folder'
+export const folderDef = (): string => `<g id="${FOLDER_ID}">${bubble('folder', 0, 0)}</g>`
+/** The folder as trackSvg draws it over a walker's head, and the same thing as a reference to folderDef. */
+const folderAt = (): string => bubble('folder', SPRITE_W / 2 - 6, -BUBBLE_H)
+export const folderUse = (svg: string): string => svg.split(folderAt()).join(`<use href="#${FOLDER_ID}" x="${SPRITE_W / 2 - 6}" y="${-BUBBLE_H}"/>`)
+
 export const cycleId = (role: Role, cycle: string): string => `wc-${role}-${cycle}`
 
 /** One walk cycle as a reusable group for <defs>: its frames take turns by opacity, looping forever, with the
  *  phase taken from the clock so a redraw does not restart the step. Every walker of that role and way uses it. */
 export function cycleDef(role: Role, cycle: string, clock: number, detail: Detail = 4): string {
-  const frames = framesOfLook(cycle.replace(/[SBF]$/, m => ({ S: 'R', B: 'U', F: 'D' })[m] as string), detail)
+  const frames = framesOfCycle(cycle, detail)
   if (frames.length === 1) return `<g id="${cycleId(role, cycle)}">${spriteUse(role, frames[0] as Frame, 0, 0).replace(' x="0" y="0"', '')}</g>`
   const step = (STEP_SECONDS * 4) / frames.length
   const dur = step * frames.length
@@ -361,7 +374,7 @@ export function trackSvg(t: Track, clock: number): string {
   const times = [0, ...t.spans.map(s => s.t1)]
   const pts = [first.a, ...t.spans.map(s => s.b)]
   let s = `<g transform="translate(${off(first.a)})"><animateTransform attributeName="transform" type="translate" values="${pts.map(off).join(';')}" keyTimes="${times.map(x => num(x / dur)).join(';')}" dur="${sec(dur)}" begin="${begin}" fill="freeze"/>`
-  const endLook = t.end ? `p:${t.end}` : ''
+  const endLook = t.end ? `p:${t.end}` : (t.hold ?? '')
   const looks = [...new Set([...t.spans.map(x => x.look), ...(endLook ? [endLook] : [])])]
   for (const look of looks) {
     const keys: [number, number][] = t.spans.map(x => [x.t0, x.look === look ? 1 : 0])
@@ -376,8 +389,8 @@ export function trackSvg(t: Track, clock: number): string {
   const carry = t.spans.some(x => x.look.startsWith('c') || x.look === 'p:carryF1')
   if (carry) {
     const keys: [number, number][] = t.spans.map(x => [x.t0, x.look.startsWith('c') || x.look === 'p:carryF1' ? 1 : 0])
-    keys.push([dur, 0])
-    s += `<g opacity="${(keys[0] as [number, number])[1]}">${steps(keys, dur, begin, ' fill="freeze"')}${bubble('folder', SPRITE_W / 2 - 6, -BUBBLE_H)}</g>`
+    keys.push([dur, t.hold !== undefined && (t.hold.startsWith('c') || t.hold === 'p:carryF1') ? 1 : 0])
+    s += `<g opacity="${(keys[0] as [number, number])[1]}">${steps(keys, dur, begin, ' fill="freeze"')}${folderAt()}</g>`
   }
   return s + '</g>'
 }
@@ -413,18 +426,86 @@ export function framesOfSeat(seat: Seat): Frame[] {
   return [seat.frame]
 }
 
-/** Every frame a track draws at the given detail. */
-export function framesOfTrack(t: Track, detail: Detail = 4): Frame[] {
+/** A stretch of the pane clock, in seconds: from and to. */
+export type Window = readonly [number, number]
+
+/** A walking stretch shorter than this (a jog round a chair) is drawn facing the way the walk was already going. */
+export const BRIEF_SECONDS = 0.3
+
+/** The spans of a track with its brief walking stretches given the look of the one before (the one after, for a
+ *  walk that begins with one), so a crowded scene does not carry a whole walk cycle for a fraction of a second. */
+export function settle(spans: readonly Span[]): Span[] {
+  const brief = (s: Span) => !s.look.startsWith('p:') && s.t1 - s.t0 < BRIEF_SECONDS
+  const out = spans.map(s => ({ ...s }))
+  const same = (a: Span, b: Span) => !b.look.startsWith('p:') && b.look.startsWith('c') === a.look.startsWith('c')
+  out.forEach((s, i) => {
+    if (!brief(s)) return
+    const prev = out[i - 1]
+    const next = spans.slice(i + 1).find(n => !brief(n) && same(s, n))
+    const from = prev && same(s, prev) ? prev : next
+    if (from) s.look = from.look
+  })
+  return out
+}
+
+/** The spans a track draws inside the clock window (all of them, as planned, without one): those that overlap
+ *  it, and the first one for a walk that has not begun. */
+export function spansIn(t: Track, win?: Window): Span[] {
+  if (!win) return t.spans
+  const all = settle(t.spans)
+  const x0 = win[0] - t.start
+  const x1 = win[1] - t.start
+  const hit = all.filter(s => s.t1 > x0 && s.t0 < x1)
+  return hit.length ? hit : [all[x0 < 0 ? 0 : all.length - 1] as Span]
+}
+
+/**
+ * The part of a walk that is still ahead inside the clock window, as a shorter track starting at `win[0]` from
+ * where the person is by then, to the end of the last span that touches the window. A clipped walk holds its last
+ * look (`hold`) when it runs out, until the next redraw replaces it; one that reaches its end is returned whole.
+ */
+export function clipTrack(t: Track, win: Window): Track {
+  const x0 = win[0] - t.start
+  const spans = spansIn(t, win)
+  const last = spans[spans.length - 1] as Span
+  const reach = last.t1 === t.dur
+  if (x0 <= 0 && reach) return t
+  const cut = Math.max(0, x0)
+  const shift = Math.max(cut, (spans[0] as Span).t0)
+  const out = spans.map((s, i) => {
+    const f = i === 0 && cut > s.t0 ? (cut - s.t0) / (s.t1 - s.t0) : 0
+    const a = f ? { x: s.a.x + (s.b.x - s.a.x) * f, y: s.a.y + (s.b.y - s.a.y) * f } : s.a
+    return { t0: Math.max(s.t0, cut) - shift, t1: s.t1 - shift, a, b: s.b, look: s.look }
+  })
+  const dur = Math.max(1e-6, (last.t1 - shift))
+  const c: Track = { ...t, start: t.start + shift, dur, spans: out }
+  if (!reach) {
+    c.end = null
+    c.hold = last.look
+  }
+  return c
+}
+
+/** Every frame a track draws at the given detail (within the clock window, when given). */
+export function framesOfTrack(t: Track, detail: Detail = 4, win?: Window): Frame[] {
   const out = new Set<Frame>()
-  for (const s of t.spans) for (const f of framesOfLook(s.look, detail)) out.add(f)
-  if (t.end) out.add(t.end)
+  for (const s of spansIn(t, win)) for (const f of framesOfLook(s.look, detail)) out.add(f)
+  if (t.end && (!win || win[1] - t.start >= t.dur - 1e-9)) out.add(t.end)
   return [...out]
 }
 
-/** The walk cycles a track uses. */
-export function cyclesOfTrack(t: Track): string[] {
+/** The still poses a track holds (within the clock window, when given), with the one it ends in. */
+export function posesOfTrack(t: Track, win?: Window): Frame[] {
+  const out = new Set<Frame>()
+  for (const s of spansIn(t, win)) if (s.look.startsWith('p:')) out.add(s.look.slice(2) as Frame)
+  if (t.end && (!win || win[1] - t.start >= t.dur - 1e-9)) out.add(t.end)
+  return [...out]
+}
+
+/** The walk cycles a track uses (within the clock window, when given). */
+export function cyclesOfTrack(t: Track, win?: Window): string[] {
   const out = new Set<string>()
-  for (const s of t.spans) {
+  for (const s of spansIn(t, win)) {
     const c = cycleOf(s.look)
     if (c) out.add(c)
   }
