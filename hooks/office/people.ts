@@ -1,4 +1,4 @@
-import type { AgentRow, Item, Role } from '../../types'
+import type { AgentRow, Item, PlanState, Role } from '../../types'
 
 export type Activity = 'search' | 'web' | 'bash' | 'edit' | 'read' | 'idle'
 
@@ -14,6 +14,8 @@ export type Person = {
   agentId?: string
   /** the item is with the reviewer: the worker has handed in the folder and waits in the reviewer's room */
   waiting?: boolean
+  /** a sign over the head: the raised hand (the board needs the human) or the review stamp (the item was just accepted) */
+  signal?: 'hand' | 'stamp'
 }
 
 /** One tool call seen in the session; calls without agentId come from the main chat. */
@@ -61,7 +63,14 @@ export type PeopleInput = {
   items: readonly Item[]
   agents?: readonly AgentRow[]
   calls?: readonly ToolCall[]
+  /** the plan's state; a proposed plan waits for the human */
+  planState?: PlanState
+  /** ids of items accepted just now: their worker shows the stamp for this frame */
+  accepted?: readonly string[]
 }
+
+/** An item awaits the human when it is in Review with no reviewer agent on it and no agent behind it. */
+export const awaitsHuman = (it: Item): boolean => it.status === 'review' && !it.reviewerAgent && it.ownerKind !== 'agent'
 
 /**
  * The people on the floor: the harness (head) first, then in item order one worker per agent-owned item in
@@ -70,8 +79,9 @@ export type PeopleInput = {
  * rework; in Review they wait in the reviewer's room. Every reviewer agent is folded into the one Ms. Casey.
  * Duplicates of a role get a number (first plain, then 2, 3, ...).
  */
-export function buildPeople({ items, agents = [], calls = [] }: PeopleInput): Person[] {
+export function buildPeople({ items, agents = [], calls = [], planState, accepted = [] }: PeopleInput): Person[] {
   const out: Person[] = [{ id: 'head', name: CHARACTERS.head, role: 'head', activity: latest(calls, new Set([undefined])) }]
+  if (planState === 'proposed' || items.some(awaitsHuman)) (out[0] as Person).signal = 'hand'
   const held = new Set<string>()
   const reviewers = new Set<string | undefined>()
   let casey: Person | undefined
@@ -97,6 +107,10 @@ export function buildPeople({ items, agents = [], calls = [] }: PeopleInput): Pe
       }
       if (it.status === 'review') p.waiting = true
       out.push(p)
+    }
+    if (owner && it.status === 'done' && accepted.includes(it.id)) {
+      held.add(owner)
+      out.push({ id: `worker:${it.id}`, name: '', role: it.role ?? 'builder', activity: 'idle', itemId: it.id, agentId: owner, signal: 'stamp' })
     }
     if (it.reviewerAgent && it.status === 'review') addCasey(it.reviewerAgent, it.id)
   }

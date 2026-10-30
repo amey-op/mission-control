@@ -105,3 +105,19 @@ test('running subagents without an item still appear once', () => {
   expect(p.map(x => x.id)).toEqual(['head', 'worker:A', 'agent:x'])
   expect(p[2]!.name).toBe('Petey K.')
 })
+
+test('the head raises a hand while the plan is proposed or an item awaits the human', () => {
+  expect(buildPeople({ items: [], planState: 'proposed' })[0]!.signal).toBe('hand')
+  expect(buildPeople({ items: [], planState: 'approved' })[0]!.signal).toBeUndefined()
+  const waiting = { ...mk('A'), status: 'review', ownerKind: 'chat' } as Item
+  expect(buildPeople({ items: [waiting], planState: 'approved' })[0]!.signal).toBe('hand')
+  const reviewed = { ...waiting, reviewerAgent: 'r1' } as Item
+  expect(buildPeople({ items: [reviewed] })[0]!.signal).toBeUndefined()
+})
+
+test('a worker shows the stamp only for an item accepted now', () => {
+  const done = { ...mk('A'), status: 'done', owner: 'a1', ownerKind: 'agent' } as Item
+  expect(buildPeople({ items: [done] }).some(p => p.id === 'worker:A')).toBe(false)
+  const w = buildPeople({ items: [done], accepted: ['A'] }).find(p => p.id === 'worker:A')
+  expect(w?.signal).toBe('stamp')
+})
