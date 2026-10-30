@@ -3,7 +3,7 @@
 // the markup stays far under the 131072 character budget. Idle people sit at their stations, and a soft
 // fluorescent flicker loops by SMIL (no script), resuming from `clock` seconds when the scene is redrawn.
 // People come from anim.ts: seats with idle loops, and walk tracks drawn over the furniture.
-import { FLOOR_H, FLOOR_W, CORRIDORS, HALL_Y, PLACED, PLACED_BY_ID, ROOMS, ROOM_BOTTOM, ROOM_TOP, STATION_BY_ID, floorRect } from './map'
+import { FLOOR_H, FLOOR_W, CORRIDORS, HALL_Y, PASSAGES, PLACED, PLACED_BY_ID, ROOMS, ROOM_BOTTOM, ROOM_TOP, SPINE_X, STATION_BY_ID, floorRect } from './map'
 import type { Placed } from './map'
 import { pixelText } from './pixeltext'
 import { ALL_PROPS, ROOM_SURFACES, ROOM_TITLES } from './props/index'
@@ -34,9 +34,9 @@ export { IDLE_SEATS }
 /** Where each room's sign goes (top-left of the text), clear of doors and wall hangings. */
 const SIGNS: Record<RoomId, { x: number; y: number }> = {
   work: { x: 28, y: ROOM_TOP + 8 },
-  head: { x: 426, y: ROOM_TOP + 8 },
-  reviewer: { x: 598, y: ROOM_TOP + 8 },
-  break: { x: 758, y: ROOM_TOP + 8 },
+  head: { x: 24, y: 368 + 8 },
+  reviewer: { x: 296, y: 368 + 8 },
+  break: { x: 24, y: 568 + 8 },
 }
 export const SIGN_FONT = { font: 'silkscreen', size: 8 } as const
 /** dark letters on the light walls, light letters on the dark ones, so every sign reads */
@@ -68,25 +68,26 @@ function floors(): string {
 function shell(): string {
   const hall = darken('#DFEDEE', 0.35)
   let s = r(0, 0, FLOOR_W, FLOOR_H, '#0a0f0d')
-  for (const c of CORRIDORS) {
-    s += r(c.x, c.y, c.w, c.h, darken(hall, 0.25))
-    // the doorway where the hallway crosses: a lit strip through the side walls
-    s += r(c.x, HALL_Y - 12, c.w, 24, hall)
-  }
-  // outer walls: ink lines down each room edge, with a gap at the hallway doorways
+  for (const c of CORRIDORS) s += r(c.x, c.y, c.w, c.h, darken(hall, 0.25))
+  // the lit strip where the hallways cross the doorways
+  s += r(16, HALL_Y - 12, 448, 24, hall) + r(SPINE_X - 8, 344, 16, 224, hall)
+  // outer walls: ink lines down each room edge and along its foot, with gaps where a lane walks through
   for (const m of ROOMS) {
-    for (const ex of [m.x - 1, m.x + m.w]) {
-      s += r(ex, ROOM_TOP, 1, HALL_Y - 12 - ROOM_TOP, INK)
-      s += r(ex, HALL_Y + 12, 1, ROOM_BOTTOM - HALL_Y - 12, INK)
+    const foot = m.y + m.h
+    for (const ex of [m.x - 1, m.x + m.w]) s += r(ex, m.y, 1, m.h, INK)
+    let x = m.x - 1
+    for (const g of PASSAGES.filter(p => p.y + p.h > foot - 8 && p.y < foot + 1 && p.x >= m.x && p.x < m.x + m.w).sort((a, b) => a.x - b.x)) {
+      s += r(x, foot, g.x - x, 1, INK)
+      x = g.x + g.w
     }
-    s += r(m.x - 1, ROOM_BOTTOM, m.w + 2, 1, INK)
+    s += r(x, foot, m.x + m.w + 1 - x, 1, INK)
   }
   return s
 }
 
 function walls(): string {
   let s = ''
-  for (const m of ROOMS) s += ROOM_SURFACES[m.id].wall(m.x, ROOM_TOP, m.w)
+  for (const m of ROOMS) s += ROOM_SURFACES[m.id].wall(m.x, m.y, m.w)
   return s
 }
 
@@ -158,7 +159,7 @@ function flicker(clock: number): string {
   const values = '0;0.04;0;0;0.07;0.02;0;0.05;0;0'
   const times = '0;0.08;0.12;0.4;0.43;0.47;0.6;0.82;0.86;1'
   return (
-    `<rect x="${ROOMS[0]!.x}" y="${ROOM_TOP}" width="${ROOMS[ROOMS.length - 1]!.x + ROOMS[ROOMS.length - 1]!.w - ROOMS[0]!.x}" height="${ROOM_BOTTOM - ROOM_TOP}" fill="#f4fff8" opacity="0" pointer-events="none">` +
+    `<rect x="16" y="${ROOM_TOP}" width="${FLOOR_W - 32}" height="${ROOM_BOTTOM - ROOM_TOP}" fill="#f4fff8" opacity="0" pointer-events="none">` +
     `<animate attributeName="opacity" values="${values}" keyTimes="${times}" dur="${FLICKER_SECONDS}s" begin="${begin}" repeatCount="indefinite"/></rect>`
   )
 }
