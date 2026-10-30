@@ -115,3 +115,51 @@ test('office.enabled false hides the Office on the desktop', async ($, on) => {
   expect(await ui.find({ type: 'Button', key: 'tab-board' })).toBeDefined()
   await ui.unmount()
 })
+
+const BAND = { plugin: 'mission-control', component: 'AbovePrompt', props: { hasSurvey: false, isWorking: false, maxRows: 6 } } as const
+
+test('the Office with no plan and no demo draws the empty floor, no demo line, no approve buttons', async ($, on) => {
+  mock.clock(on)
+  const ui = (await $.ui.mount({ ...PANE, surface: 'desktop' } as never)) as unknown as Ui
+  await ui.drawn()
+  await ui.press({ key: 'tab-office' })
+  await ui.drawn()
+  expect((await ui.findAll({ type: 'Svg' })).length).toBe(3)
+  expect(await ui.find({ type: 'Button', key: 'office-play' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /DEMO/ })).toBe(undefined)
+  expect(await ui.find({ type: 'Button', key: 'approve-yes' })).toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: /could not draw/ })).toBe(undefined)
+  await ui.unmount()
+})
+
+test('the Office draws a real proposed board: sized Svgs, Approve shown, no demo line', async ($, on) => {
+  mock.clock(on)
+  on('ui.toast' as never, (() => ({ value: null })) as never)
+  on('fs.exists' as never, (() => ({ value: true })) as never)
+  on('session.cwd' as never, (() => ({ value: 'C:/proj' })) as never)
+  on('ui.open' as never, (() => ({ value: { isPlaced: true } })) as never)
+  const band = (await $.ui.mount({ ...BAND, surface: 'terminal' } as never)) as unknown as Ui
+  await band.press({ key: 'orch' })
+  const plan = await ($.tool as unknown as { call: (a: Record<string, unknown>) => Promise<{ result?: string; deny?: string }> }).call({
+    tool: 'mcp__mission-control__propose_plan',
+    goal: 'Add a button',
+    workdir: 'C:/proj',
+    items: [{ id: 'A1', title: 'Find usages', goal: 'grep', files: ['a.ts'], tier: 'haiku', size: 'S', check: 'list' }],
+  })
+  expect(plan.result).toContain('Plan shown')
+  const ui = (await $.ui.mount({ ...PANE, surface: 'desktop' } as never)) as unknown as Ui
+  await ui.drawn()
+  await ui.press({ key: 'tab-office' })
+  await ui.drawn()
+  const svgs = await ui.findAll({ type: 'Svg' })
+  expect(svgs.length).toBe(3)
+  for (const s of svgs) {
+    expect(typeof s.props.width).toBe('number')
+    expect(typeof s.props.height).toBe('number')
+  }
+  expect(await ui.find({ type: 'Button', key: 'approve-yes' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /DEMO/ })).toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: /could not draw/ })).toBe(undefined)
+  await ui.unmount()
+  await band.unmount()
+})
