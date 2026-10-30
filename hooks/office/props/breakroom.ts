@@ -1,5 +1,5 @@
 // Break room: deliberately bare. One table, two hard chairs, a door and a floor lamp.
-import { C, INK, box, darken, door, lighten, r, shadow } from './kit'
+import { C, INK, box, darken, door, doorOpen, lighten, r, shadow } from './kit'
 import type { Prop } from './kit'
 
 /** Plain laminate table, top and front. 40x26. */
@@ -29,6 +29,8 @@ export function floorLamp(x: number, y: number): string {
 
 /** Break room door. 24x34. */
 export const breakDoor = (x: number, y: number): string => door(x, y, C.creamShade, C.creamDeep)
+/** The same door standing open. 24x34. */
+export const breakDoorOpen = (x: number, y: number): string => doorOpen(x, y, C.creamShade, C.creamDeep)
 
 export const BREAK_PROPS: Prop[] = [
   { id: 'break.table', room: 'break', name: 'Table', w: 40, h: 26, draw: breakTable },

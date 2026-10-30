@@ -1,5 +1,5 @@
 // Reviewer's room: plants, mid-century chairs, a small table, the inbox tray and the accept stamp.
-import { C, INK, box, darken, door, lighten, mix, r, shadow } from './kit'
+import { C, INK, box, darken, door, doorOpen, lighten, mix, r, shadow } from './kit'
 import type { Prop } from './kit'
 
 /** Tall leafy plant in a terracotta pot. 22x38. */
@@ -75,6 +75,8 @@ export function reviewDesk(x: number, y: number): string {
 
 /** Reviewer's room door. 24x34. */
 export const reviewerDoor = (x: number, y: number): string => door(x, y, mix(C.green, '#ffffff', 0.3), C.green)
+/** The same door standing open. 24x34. */
+export const reviewerDoorOpen = (x: number, y: number): string => doorOpen(x, y, mix(C.green, '#ffffff', 0.3), C.green)
 
 export const REVIEWER_PROPS: Prop[] = [
   { id: 'reviewer.plantTall', room: 'reviewer', name: 'Tall plant', w: 22, h: 38, draw: plantTall },

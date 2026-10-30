@@ -1,5 +1,5 @@
 // Work floor: cubicles, desks, cream CRTs, chairs, whiteboard and the progress terminal.
-import { C, INK, SHADOW, SHADOW_D, box, darken, door, lighten, r, shadow } from './kit'
+import { C, INK, SHADOW, SHADOW_D, box, darken, door, doorOpen, lighten, r, shadow } from './kit'
 import type { Prop } from './kit'
 
 /** Cream CRT facing the camera. 18x19. */
@@ -139,6 +139,8 @@ export function wasteBin(x: number, y: number): string {
 
 /** Work floor door in the mint wall. 24x34. */
 export const workDoor = (x: number, y: number): string => door(x, y, '#9fb3b8', C.part)
+/** The same door standing open. 24x34. */
+export const workDoorOpen = (x: number, y: number): string => doorOpen(x, y, '#9fb3b8', C.part)
 
 export const WORK_PROPS: Prop[] = [
   { id: 'work.crt', room: 'work', name: 'CRT, screen on', w: 18, h: 19, draw: (x, y) => crt(x, y, true) },
