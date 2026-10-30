@@ -9,27 +9,27 @@ export type Point = { x: number; y: number }
 export type Rect = { x: number; y: number; w: number; h: number }
 
 export const FLOOR_W = 480
-export const FLOOR_H = 704
+export const FLOOR_H = 608
 /** top of the work floor, the topmost room (its back wall strip starts here) */
 export const ROOM_TOP = 16
 /** first walkable row of the work floor, just under its back wall */
 export const FLOOR_TOP = ROOM_TOP + WALL_H
 /** bottom of the lowest room (the break room) */
-export const ROOM_BOTTOM = 688
+export const ROOM_BOTTOM = 592
 /** the upper hallway lane, in the corridor under the work floor */
-export const HALL_Y = 356
+export const HALL_Y = 260
 /** the lower corridor's centre line, above the break room (the spine crosses it) */
-export const LOWER_HALL_Y = 556
+export const LOWER_HALL_Y = 460
 /** the spine lane down the middle corridor, from the upper hallway to the break room door */
 export const SPINE_X = 240
 
 /** A room: (x, y) is its top-left corner, back wall included. */
 export type Room = { id: RoomId; x: number; y: number; w: number; h: number }
 export const ROOMS: Room[] = [
-  { id: 'work', x: 16, y: ROOM_TOP, w: 448, h: 328 },
-  { id: 'head', x: 16, y: 368, w: 216, h: 176 },
-  { id: 'reviewer', x: 248, y: 368, w: 216, h: 176 },
-  { id: 'break', x: 16, y: 568, w: 448, h: ROOM_BOTTOM - 568 },
+  { id: 'work', x: 16, y: ROOM_TOP, w: 448, h: 232 },
+  { id: 'head', x: 16, y: 272, w: 216, h: 176 },
+  { id: 'reviewer', x: 248, y: 272, w: 216, h: 176 },
+  { id: 'break', x: 16, y: 472, w: 448, h: ROOM_BOTTOM - 472 },
 ]
 const ROOM_BY_ID = new Map(ROOMS.map(m => [m.id, m]))
 const roomOf = (id: RoomId): Room => ROOM_BY_ID.get(id) as Room
@@ -40,17 +40,17 @@ export const roomRect = (m: Room): Rect => ({ x: m.x, y: m.y, w: m.w, h: m.h })
 export const floorRect = (m: Room): Rect => ({ x: m.x, y: m.y + WALL_H, w: m.w, h: m.h - WALL_H })
 /** Corridors: under the work floor, between the head's office and the reviewer's room, above the break room. */
 export const CORRIDORS: Rect[] = [
-  { x: 16, y: 344, w: 448, h: 24 },
-  { x: 232, y: 368, w: 16, h: 176 },
-  { x: 16, y: 544, w: 448, h: 24 },
+  { x: 16, y: 248, w: 448, h: 24 },
+  { x: 232, y: 272, w: 16, h: 176 },
+  { x: 16, y: 448, w: 448, h: 24 },
 ]
 /** Gaps in the walls that a lane walks through: the work floor's front wall, then the back-wall doors of
  *  the head's office, the reviewer's room and the break room. */
 export const PASSAGES: Rect[] = [
-  { x: 264, y: 340, w: 24, h: 8 },
-  { x: 192, y: 368, w: 24, h: WALL_H },
-  { x: 264, y: 368, w: 24, h: WALL_H },
-  { x: 228, y: 568, w: 24, h: WALL_H },
+  { x: 264, y: 244, w: 24, h: 8 },
+  { x: 192, y: 272, w: 24, h: WALL_H },
+  { x: 264, y: 272, w: 24, h: WALL_H },
+  { x: 228, y: 472, w: 24, h: WALL_H },
 ]
 /** Centre of each passage, where a lane crosses the wall. */
 export const DOORWAYS: Point[] = PASSAGES.map(p => ({ x: p.x + p.w / 2, y: p.y + p.h / 2 }))
@@ -77,11 +77,11 @@ function place(id: string, prop: string, x: number, y: number, layer: Layer, on?
   return out
 }
 
-/** Cubicle grid on the work floor: 3 columns by 3 rows, one cell per worker. */
+/** Cubicle grid on the work floor: 3 columns by 2 rows, one cell per worker. */
 export const CUBE_COLS = [24, 104, 184]
-export const CUBE_ROWS = [56, 152, 248]
+export const CUBE_ROWS = [56, 152]
 /** aisle under each cubicle row */
-export const CUBE_AISLES = [143, 239, 335]
+export const CUBE_AISLES = [143, 239]
 /** a seated worker's feet, below the cubicle origin: on the front edge of the chair */
 const SEAT_DY = 80
 export const MAX_WORKERS = CUBE_COLS.length * CUBE_ROWS.length
@@ -118,34 +118,34 @@ export const PLACED: Placed[] = [
   ...cubicles(),
   place('whiteboard', 'work.whiteboard', 300, 60, 'furniture'),
   place('terminal', 'work.terminal', 312, 180, 'furniture'),
-  place('cabinet', 'work.cabinet', 436, 300, 'furniture'),
-  place('bin', 'work.bin', 420, 316, 'furniture'),
+  place('cabinet', 'work.cabinet', 436, 204, 'furniture'),
+  place('bin', 'work.bin', 420, 220, 'furniture'),
   place('clock', 'work.clock', 136, 24, 'wall'),
   place('door.work', 'work.door', 264, wallY('work'), 'wall'),
   // head's office
-  place('head.shelf', 'head.shelf', 24, 404, 'furniture'),
-  place('head.chair', 'head.chair', 99, 420, 'furniture'),
-  place('head.desk', 'head.desk', 76, 452, 'furniture'),
-  place('head.lamp', 'head.lamp', 82, 454, 'onTop', 'head.desk'),
-  place('head.nameplate', 'head.nameplate', 116, 484, 'onTop', 'head.desk'),
-  place('head.rug', 'head.rug', 72, 496, 'floor'),
-  place('head.guest', 'head.guest', 104, 504, 'furniture'),
+  place('head.shelf', 'head.shelf', 24, 308, 'furniture'),
+  place('head.chair', 'head.chair', 99, 324, 'furniture'),
+  place('head.desk', 'head.desk', 76, 356, 'furniture'),
+  place('head.lamp', 'head.lamp', 82, 358, 'onTop', 'head.desk'),
+  place('head.nameplate', 'head.nameplate', 116, 388, 'onTop', 'head.desk'),
+  place('head.rug', 'head.rug', 72, 400, 'floor'),
+  place('head.guest', 'head.guest', 104, 408, 'furniture'),
   place('head.picture', 'head.picture', 100, wallY('head') + 6, 'wall'),
   place('door.head', 'head.door', 192, wallY('head'), 'wall'),
   // reviewer's room
-  place('reviewer.plantTall', 'reviewer.plantTall', 432, 404, 'furniture'),
-  place('reviewer.chair', 'reviewer.chair', 344, 420, 'furniture'),
-  place('reviewer.desk', 'reviewer.desk', 334, 448, 'furniture'),
-  place('reviewer.tray', 'reviewer.tray', 338, 452, 'onTop', 'reviewer.desk'),
-  place('reviewer.stamp', 'reviewer.stamp', 360, 458, 'onTop', 'reviewer.desk'),
-  place('reviewer.table', 'reviewer.table', 256, 500, 'furniture'),
-  place('reviewer.plantSmall', 'reviewer.plantSmall', 440, 520, 'furniture'),
+  place('reviewer.plantTall', 'reviewer.plantTall', 432, 308, 'furniture'),
+  place('reviewer.chair', 'reviewer.chair', 344, 324, 'furniture'),
+  place('reviewer.desk', 'reviewer.desk', 334, 352, 'furniture'),
+  place('reviewer.tray', 'reviewer.tray', 338, 356, 'onTop', 'reviewer.desk'),
+  place('reviewer.stamp', 'reviewer.stamp', 360, 362, 'onTop', 'reviewer.desk'),
+  place('reviewer.table', 'reviewer.table', 256, 404, 'furniture'),
+  place('reviewer.plantSmall', 'reviewer.plantSmall', 440, 424, 'furniture'),
   place('door.reviewer', 'reviewer.door', 264, wallY('reviewer'), 'wall'),
   // break room
-  place('break.table', 'break.table', 220, 636, 'furniture'),
-  place('break.chair.0', 'break.chair', 200, 638, 'furniture'),
-  place('break.chair.1', 'break.chair', 264, 638, 'furniture'),
-  place('break.lamp', 'break.lamp', 440, 640, 'furniture'),
+  place('break.table', 'break.table', 220, 540, 'furniture'),
+  place('break.chair.0', 'break.chair', 200, 542, 'furniture'),
+  place('break.chair.1', 'break.chair', 264, 542, 'furniture'),
+  place('break.lamp', 'break.lamp', 440, 544, 'furniture'),
   place('door.break', 'break.door', 228, wallY('break'), 'wall'),
 ]
 
@@ -180,12 +180,12 @@ export const STATIONS: Station[] = [
   ...deskStations,
   station('whiteboard', 'whiteboard', 'work', 348, 120),
   station('terminal', 'terminal', 'work', 340, CUBE_AISLES[1] as number),
-  station('head', 'head', 'head', 112, 436, 'head.chair'),
-  station('visitor', 'visitor', 'head', 112, 518, 'head.guest'),
-  station('reviewer', 'reviewer', 'reviewer', 356, 432, 'reviewer.chair'),
-  station('inbox', 'inbox', 'reviewer', 356, 496),
-  station('break.0', 'break', 'break', 208, 652, 'break.chair.0'),
-  station('break.1', 'break', 'break', 272, 652, 'break.chair.1'),
+  station('head', 'head', 'head', 112, 340, 'head.chair'),
+  station('visitor', 'visitor', 'head', 112, 422, 'head.guest'),
+  station('reviewer', 'reviewer', 'reviewer', 356, 336, 'reviewer.chair'),
+  station('inbox', 'inbox', 'reviewer', 356, 400),
+  station('break.0', 'break', 'break', 208, 556, 'break.chair.0'),
+  station('break.1', 'break', 'break', 272, 556, 'break.chair.1'),
   station('door.work', 'door', 'work', WORK_LANE_X, doorY('work')),
   station('door.head', 'door', 'head', 204, doorY('head')),
   station('door.reviewer', 'door', 'reviewer', 276, doorY('reviewer')),
@@ -194,7 +194,7 @@ export const STATIONS: Station[] = [
 
 export const STATION_BY_ID: Map<string, Station> = new Map(STATIONS.map(s => [s.id, s]))
 
-/** The desk station for worker slot i (0..8). */
+/** The desk station for worker slot i (0..5). */
 export function deskStation(i: number): Station {
   const s = STATION_BY_ID.get(`desk.${i}`)
   if (!s) throw new Error(`no desk ${i}; the floor seats ${MAX_WORKERS}`)
@@ -216,16 +216,15 @@ function cubicleLanes(): Lane[] {
 }
 
 /** the break room aisle, between the back wall and the table */
-const BREAK_AISLE_Y = 620
+const BREAK_AISLE_Y = 524
 
 export const LANES: Lane[] = [
   // work floor: row aisles, lanes between cubicle columns, the east lane by the whiteboard and terminal
   [24, 143, WORK_LANE_X, 143],
   [24, 239, 340, 239],
-  [24, 335, WORK_LANE_X, 335],
-  [24, 143, 24, 335],
-  [104, 143, 104, 335],
-  [184, 143, 184, 335],
+  [24, 143, 24, 239],
+  [104, 143, 104, 239],
+  [184, 143, 184, 239],
   [WORK_LANE_X, doorY('work'), WORK_LANE_X, HALL_Y],
   [WORK_LANE_X, 120, 348, 120],
   ...cubicleLanes(),
@@ -234,19 +233,19 @@ export const LANES: Lane[] = [
   [SPINE_X, HALL_Y, SPINE_X, doorY('break')],
   // head's office: in through the door, then across to the head's chair and the visitor's chair
   [204, HALL_Y, 204, doorY('head')],
-  [204, doorY('head'), 204, 518],
-  [112, 436, 204, 436],
-  [112, 518, 204, 518],
+  [204, doorY('head'), 204, 422],
+  [112, 340, 204, 340],
+  [112, 422, 204, 422],
   // reviewer's room: in through the door, across to the reviewer's chair and the inbox
   [276, HALL_Y, 276, doorY('reviewer')],
-  [276, doorY('reviewer'), 276, 496],
-  [276, 432, 356, 432],
-  [276, 496, 356, 496],
+  [276, doorY('reviewer'), 276, 400],
+  [276, 336, 356, 336],
+  [276, 400, 356, 400],
   // break room: in through the door, along the aisle above the table, down into either chair
   [SPINE_X, doorY('break'), SPINE_X, BREAK_AISLE_Y],
   [208, BREAK_AISLE_Y, 272, BREAK_AISLE_Y],
-  [208, BREAK_AISLE_Y, 208, 652],
-  [272, BREAK_AISLE_Y, 272, 652],
+  [208, BREAK_AISLE_Y, 208, 556],
+  [272, BREAK_AISLE_Y, 272, 556],
 ]
 
 const key = (p: Point): string => `${p.x},${p.y}`

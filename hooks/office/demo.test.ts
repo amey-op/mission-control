@@ -47,7 +47,7 @@ test('one rework goes back to doing, then is accepted with a stamp', () => {
 test('states are valid for anim.ts', () => {
   for (const s of all) {
     expect(s.people[0]?.id).toBe('head')
-    expect(s.people.length).toBeLessThanOrEqual(MAX_WORKERS)
+    expect(s.people.filter(p => !['head', 'manager', 'reviewer'].includes(p.role)).length).toBeLessThanOrEqual(MAX_WORKERS)
     expect(new Set(s.people.map(p => p.id)).size).toBe(s.people.length)
     expect(stage(s.people).length).toBeGreaterThanOrEqual(s.people.length)
     for (const p of s.people) if (p.itemId) expect(s.items.some(i => i.id === p.itemId)).toBe(true)
