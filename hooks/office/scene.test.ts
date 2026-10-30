@@ -70,8 +70,10 @@ test('walkers replace their seat while walking, the floor stays under budget wit
   for (const f of ['walkS0', 'walkS1', 'walkS2', 'walkS3']) expect(solo.includes(`id="sp-builder-${f}"`)).toBe(true)
   // the seated builder is in the picture too, hidden until the walk ends, so they sit behind the desk and the chair back; the walker leaves then
   expect(solo.includes('#sp-builder-back"')).toBe(true)
-  expect(solo.includes('<g opacity="0"><set attributeName="opacity" to="1"')).toBe(true)
-  expect(solo.includes('<set attributeName="opacity" to="0"')).toBe(true)
+  expect(solo.includes('<g opacity="0"><animate attributeName="opacity" values="0;1"')).toBe(true)
+  expect(solo.includes('<animate attributeName="opacity" values="1;0" keyTimes="0;1" calcMode="discrete" dur="0.01s"')).toBe(true)
+  // the app's frame runs animate and animateTransform; a set element did not show up there, so none is used
+  expect(solo.includes('<set ')).toBe(false)
   expect((done.match(/<use href="#sp-/g) ?? []).length >= plan.seats.length).toBe(true)
 })
 

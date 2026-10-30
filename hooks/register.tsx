@@ -59,7 +59,6 @@ import type { OfficeData } from './office/office'
 import { CHANGES, DEMO_SECONDS, demoState } from './office/demo'
 import { buildPeople } from './office/people'
 import type { Person } from './office/people'
-import { trackEnd } from './office/anim'
 import type { Seat, Track } from './office/anim'
 import { parseTranscript } from './office/transcript'
 import { C } from './theme'
@@ -751,23 +750,13 @@ async function officeEnabled($: EngineInterface): Promise<boolean> {
   }
 }
 
-/** When the walks of a floor are over (its change time when nobody walks). */
-const settleAt = (tracks: readonly Track[], at: number): number => tracks.reduce((m, t) => Math.max(m, trackEnd(t)), at)
-
-/** The clock a picture is drawn as of: the change while anyone walks (the walks run by themselves inside the frame),
- *  the end of the walks once settled. The markup is the same in between, so the frame is never reloaded for nothing,
- *  which is what showed as flicker when it was redrawn every half second. */
-const walkClock = (now: number, at: number, end: number): number => (now >= end ? end : at)
-
 async function playDemo($: EngineInterface) {
   const start = await $.clock.now()
   await update($, officeDemoAtom, () => start)
   // redraw at every change of the script, then end the run a little after the last stage
-  // redraw at every change and once more when its walks are over
-  for (const c of CHANGES) {
-    const settle = settleAt(demoState(c + 0.001).moves.tracks as Track[], c)
-    for (const at of new Set<number>([c, settle])) $.clock.after(Math.round(at * 1000) + 50, () => $.ui.invalidate('ui.render'))
-  }
+  // redraw only when the script changes something: a redraw reloads the picture's frame. Everything that follows a
+  // change (the walks, the doors, people sitting down at the end) is already in the picture as animation.
+  for (const c of CHANGES) $.clock.after(Math.round(c * 1000) + 50, () => $.ui.invalidate('ui.render'))
   $.clock.after(DEMO_SECONDS * 1000 + 4000, () => void stopDemo($, start))
 }
 
@@ -825,9 +814,7 @@ async function refreshFloor($: EngineInterface) {
   const { items, people } = await officeBoard($)
   const prev = await read($, officeFloorAtom)
   const now = Math.floor((await $.clock.now()) / 1000)
-  let floor = nextFloor(prev, items, people, now)
-  // once the walks are over the floor is redrawn once more, with people settled at their desks
-  if (floor.settled !== true && now >= settleAt(floor.tracks as Track[], floor.at)) floor = { ...floor, settled: true }
+  const floor = nextFloor(prev, items, people, now)
   if (floor !== prev) await update($, officeFloorAtom, () => floor)
 }
 
@@ -839,9 +826,9 @@ async function officeData($: EngineInterface, px: number): Promise<OfficeData> {
   if (demoStart !== null) {
     const d = demoState((nowMs - demoStart) / 1000)
     const name = selectionName(selected, d.people, d.items)
-    // the markup must not change while nothing changes, or the frame reloads and the animations restart
-    const end = settleAt(d.moves.tracks as Track[], d.at)
-    const clock = walkClock(d.t, d.at, end)
+    // drawn as of the change, never as of "now": the markup must not change while nothing changes, or the frame
+    // reloads and the animations restart. The walks, doors and sitting down at the end are all inside the picture.
+    const clock = d.at
     return {
       px,
       clock,
@@ -860,9 +847,8 @@ async function officeData($: EngineInterface, px: number): Promise<OfficeData> {
   const { board, isShared, items, people } = await officeBoard($)
   // pure: the stored floor is only read here; refreshFloor (on a clock tick) writes it
   const floor = nextFloor(await read($, officeFloorAtom), items, people, Math.floor(nowMs / 1000))
-  // as in the demo: as of the change while anyone walks, as of the end of the walks once settled
-  const end = settleAt(floor.tracks as Track[], floor.at)
-  const clock = floor.settled === true ? end : walkClock(nowMs / 1000, floor.at, end)
+  // as in the demo: drawn as of the change
+  const clock = floor.at
   const name = selectionName(selected, people, items)
   const who = selectedPerson(selected, people)
   return {
