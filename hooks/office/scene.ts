@@ -158,10 +158,11 @@ function sceneItems(seats: readonly Seat[], tracks: readonly Track[], clock: num
     if (!st) throw new Error(`no station ${seat.station}`)
     if (!seatIn(seat, reg)) return
     let markup = seatSvg(seat, st.x, st.y, clock, i * 1.7)
+    // (animate, not set: the app's frame runs animate and animateTransform; set did not show up there)
     // someone still walking appears here, at the right depth (behind the desk, in front of the chair back), the moment their last walk ends
     if (trackFor(seat.id, tracks, clock)) {
       const end = tracks.filter(t => t.id === seat.id).reduce((m, t) => Math.max(m, trackEnd(t)), 0)
-      markup = `<g opacity="0"><set attributeName="opacity" to="1" begin="${Math.round((end - clock) * 1000) / 1000}s" fill="freeze"/>${markup}</g>`
+      markup = `<g opacity="0"><animate attributeName="opacity" values="0;1" keyTimes="0;1" calcMode="discrete" dur="0.01s" begin="${Math.round((end - clock) * 1000) / 1000}s" fill="freeze"/>${markup}</g>`
     }
     const chair = st.seat ? PLACED_BY_ID.get(st.seat) : undefined
     // at a cubicle the worker faces the screen, back to us, so the chair back is drawn over them

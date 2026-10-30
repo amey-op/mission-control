@@ -43,7 +43,7 @@ The raised hand and the stamp come from the shared board's state, not from guess
 - Each scene is an interactive `Svg` of at most 131072 characters (the floor is two stacked frames, split under the work floor, so each has its own limit), drawn at a whole-number scale; the frame is given both a width and a height from the pane's size, since a frame missing either keeps the browser's small default. The scene tests enforce the limit.
 - Animation is done by SMIL inside the markup (the sandboxed frame allows no script). Frames toggle `opacity`, not `visibility`.
 - Text in a scene uses Silkscreen at its native 8 px (or 16). Display fonts are for large titles only.
-- The pane never redraws to animate. A redraw reloads the picture's frame and restarts its animations, which shows as flicker, so the Office draws only at each change and once when its walks end. A redraw passes the current loop clock so animations resume rather than restart.
+- The pane never redraws to animate. A redraw reloads the picture's frame and restarts its animations, which shows as flicker, so the Office draws only at each real change. The walks, the doors and people sitting down at the end of their walk are animation inside that picture (`animate` and `animateTransform` only; the app's frame did not show `set`).
 - Clicks cannot attach to parts of an `Svg`. Selection uses a roster of real buttons next to the picture (`hooks/office/hotspots.tsx`; the invisible-overlay variant is not feasible because the plugin cannot learn the drawn size).
 - Who is on the floor comes from `hooks/office/people.ts`, derived from plan items and running subagents.
 - **Play demo** replaces the live floor with a scripted 60-second run (`hooks/office/demo.ts`) without touching the real board.

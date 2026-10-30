@@ -81,7 +81,7 @@ export function doorsSvg(tracks: readonly Track[], clock: number, band?: readonl
     const mine = all.filter(o => o.door === d.id)
     if (!mine.length) continue
     s += `<g opacity="0">${d.open(d.x, d.y)}`
-    for (const o of mine) s += `<set attributeName="opacity" to="1" begin="${sec(o.t0 - clock)}" dur="${sec(o.t1 - o.t0)}"/>`
+    for (const o of mine) s += `<animate attributeName="opacity" values="1;1" keyTimes="0;1" calcMode="discrete" begin="${sec(o.t0 - clock)}" dur="${sec(o.t1 - o.t0)}"/>`
     s += '</g>'
   }
   return s

@@ -375,7 +375,7 @@ export function trackSvg(t: Track, clock: number): string {
   const pts = [first.a, ...t.spans.map(s => s.b)]
   let s = `<g transform="translate(${off(first.a)})"><animateTransform attributeName="transform" type="translate" values="${pts.map(off).join(';')}" keyTimes="${times.map(x => num(x / dur)).join(';')}" dur="${sec(dur)}" begin="${begin}" fill="freeze"/>` +
     // the walker leaves the picture when the walk is over: whoever sits at the end is drawn by the scene at the right depth, behind the desk and the chair
-    `<set attributeName="opacity" to="0" begin="${sec(t.start + t.dur - clock)}" fill="freeze"/>`
+    `<animate attributeName="opacity" values="1;0" keyTimes="0;1" calcMode="discrete" dur="0.01s" begin="${sec(t.start + t.dur - clock)}" fill="freeze"/>`
   const endLook = t.end ? `p:${t.end}` : (t.hold ?? '')
   const looks = [...new Set([...t.spans.map(x => x.look), ...(endLook ? [endLook] : [])])]
   for (const look of looks) {
