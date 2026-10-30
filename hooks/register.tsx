@@ -54,7 +54,7 @@ import { drawBoard } from './ui/board'
 import { drawLedger } from './ui/ledger'
 import { drawSkills } from './ui/skills'
 import { drawWork } from './ui/work'
-import { demoMessages, drawOffice, nextFloor, selectedPerson, selectionName } from './office/office'
+import { demoMessages, drawBoardTab, drawOffice, nextFloor, selectedPerson, selectionName } from './office/office'
 import type { OfficeData } from './office/office'
 import { CHANGES, DEMO_SECONDS, demoState } from './office/demo'
 import { buildPeople } from './office/people'
@@ -1308,7 +1308,7 @@ export const register: Register = on => {
     // the Office is desktop only and can be switched off; the old groundwork tabs (floor, spike, camera) open it too
     const isOffice = e.surface === 'desktop' && (await officeEnabled($))
     const wantsOffice = stored === 'office' || stored === 'floor' || stored === 'spike' || stored === 'camera'
-    const tab: Tab = wantsOffice ? (isOffice ? 'office' : 'work') : stored
+    const tab: Tab = stored === 'whiteboard' ? (isOffice ? 'whiteboard' : 'work') : wantsOffice ? (isOffice ? 'office' : 'work') : stored
     const width = Math.max(32, e.props.bodyColumns - 2)
     // an interactive Svg is a frame that needs BOTH width and height (absent, it keeps the browser's small default).
     // The pane only reports columns, so estimate its pixel width from them.
@@ -1333,7 +1333,7 @@ export const register: Register = on => {
         <Box columnGap={2}>
           {(
             [
-              ...(isOffice ? ([['office', 'Office']] as const) : []),
+              ...(isOffice ? ([['office', 'Office'], ['whiteboard', 'Whiteboard']] as const) : []),
               ['work', 'Work'],
               ['board', 'Board'],
               ['skills', 'Skills'],
@@ -1415,6 +1415,21 @@ export const register: Register = on => {
             {await classicBoard()}
           </Box>
         )
+      }
+    } else if (tab === 'whiteboard' && e.surface === 'desktop') {
+      // the plan's whiteboard and the refinement terminal, on their own tab so the floor can use the whole pane
+      try {
+        const d = await officeData($, px)
+        body = drawBoardTab($.ui.resolve(e), d, {
+          select: sel => update($, officeSelAtom, () => sel),
+          approve: () => approvePlan($),
+          reject: () => rejectPlan($),
+          steer: note => steerOffice($, selectedPerson(d.selected, d.people), note),
+          playDemo: () => playDemo($),
+          stopDemo: () => stopDemo($),
+        })
+      } catch (err) {
+        body = <Text dimColor>{`The whiteboard could not draw (${err instanceof Error ? err.message : String(err)}).`}</Text>
       }
     } else if (tab === 'work') {
       const advice = await read($, adviceAtom)

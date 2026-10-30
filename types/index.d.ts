@@ -92,7 +92,7 @@ export type LedgerTask = {
     wallMs?: number
   }
 }
-export type Tab = 'office' | 'work' | 'board' | 'skills' | 'ledger' | 'spike' | 'camera' | 'floor'
+export type Tab = 'office' | 'work' | 'board' | 'skills' | 'ledger' | 'spike' | 'camera' | 'floor' | 'whiteboard'
 export type BoardView = 'plan' | 'shared'
 /** what the Office has picked: a person (Person.id) or a plan item's note (Item.id) */
 export type OfficeSel = { kind: 'person' | 'note'; id: string } | null
