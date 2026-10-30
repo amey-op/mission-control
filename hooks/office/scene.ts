@@ -118,6 +118,13 @@ const REPEATED: Set<string> = (() => {
 const propDefs = (): string =>
   [...REPEATED].map(id => `<g id="pr-${id}">${(DRAW.get(id) as (typeof ALL_PROPS)[number]).draw(0, 0)}</g>`).join('')
 
+/** Under reduced motion the animated idle loops give way to a twin with the animations stripped (the first frame). */
+const STILL_CSS = '.st{display:none}@media (prefers-reduced-motion:reduce){.mo{display:none}.st{display:inline}}'
+const ANIMS = /<animate(?:Transform)? [^>]*\/>/g
+export function still(markup: string): string {
+  return markup.includes('<animate') ? `<g class="mo">${markup}</g><g class="st">${markup.replace(ANIMS, '')}</g>` : markup
+}
+
 function sceneItems(seats: readonly Seat[], tracks: readonly Track[], clock: number): Item[] {
   const items: Item[] = []
   let order = 0
@@ -140,7 +147,7 @@ function sceneItems(seats: readonly Seat[], tracks: readonly Track[], clock: num
     const st = STATION_BY_ID.get(seat.station)
     if (!st) throw new Error(`no station ${seat.station}`)
     if (trackFor(seat.id, tracks, clock)) return
-    const markup = seatSvg(seat, st.x, st.y, clock, i * 1.7)
+    const markup = still(seatSvg(seat, st.x, st.y, clock, i * 1.7))
     const chair = st.seat ? PLACED_BY_ID.get(st.seat) : undefined
     // at a cubicle the worker faces the screen, back to us, so the chair back is drawn over them
     add(chair ? bottomOf(chair) + (seat.frame === 'back' ? -0.25 : 0.25) : st.y, markup)
@@ -160,7 +167,7 @@ function flicker(clock: number): string {
   const values = '0;0.04;0;0;0.07;0.02;0;0.05;0;0'
   const times = '0;0.08;0.12;0.4;0.43;0.47;0.6;0.82;0.86;1'
   return (
-    `<rect x="16" y="${ROOM_TOP}" width="${FLOOR_W - 32}" height="${ROOM_BOTTOM - ROOM_TOP}" fill="#f4fff8" opacity="0" pointer-events="none">` +
+    `<rect class="mo" x="16" y="${ROOM_TOP}" width="${FLOOR_W - 32}" height="${ROOM_BOTTOM - ROOM_TOP}" fill="#f4fff8" opacity="0" pointer-events="none">` +
     `<animate attributeName="opacity" values="${values}" keyTimes="${times}" dur="${FLICKER_SECONDS}s" begin="${begin}" repeatCount="indefinite"/></rect>`
   )
 }
@@ -315,6 +322,7 @@ export function floorSvg(opts: SceneOpts = {}): string {
     const defs = '<defs>' + st.defs + shareBodies([...frames].map(([role, fs]) => spriteDefs([role], [...fs])).join('')) + cycleDefs + '</defs>'
     svg = tightPaths(
       `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${FLOOR_W} ${FLOOR_H}" width="${FLOOR_W * 2}" height="${FLOOR_H * 2}" shape-rendering="crispEdges" style="image-rendering:pixelated">` +
+      `<style>${STILL_CSS}</style>` +
       defs +
       st.body +
       doorsSvg(tracks, clock) +
