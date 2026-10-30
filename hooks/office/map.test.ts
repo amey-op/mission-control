@@ -66,10 +66,10 @@ test('portrait: work floor on top, head and reviewer side by side, break room be
   expect(head!.x + head!.w < SPINE_X && SPINE_X < reviewer!.x).toBe(true)
 })
 
-test('nine desks plus every other station kind exist', () => {
-  expect(MAX_WORKERS).toBe(9)
-  for (let i = 0; i < 9; i++) expect(deskStation(i).kind).toBe('desk')
-  expect(() => deskStation(9)).toThrow()
+test('six desks plus every other station kind exist', () => {
+  expect(MAX_WORKERS).toBe(6)
+  for (let i = 0; i < 6; i++) expect(deskStation(i).kind).toBe('desk')
+  expect(() => deskStation(6)).toThrow()
   const kinds = new Set(STATIONS.map(s => s.kind))
   for (const k of ['head', 'visitor', 'reviewer', 'inbox', 'break', 'whiteboard', 'terminal', 'door']) expect(kinds.has(k as never)).toBe(true)
   for (const id of ['work', 'head', 'reviewer', 'break']) expect(STATIONS.some(s => s.kind === 'door' && s.room === id)).toBe(true)

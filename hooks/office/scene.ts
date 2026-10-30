@@ -34,9 +34,9 @@ export { IDLE_SEATS }
 /** Where each room's sign goes (top-left of the text), clear of doors and wall hangings. */
 const SIGNS: Record<RoomId, { x: number; y: number }> = {
   work: { x: 28, y: ROOM_TOP + 8 },
-  head: { x: 24, y: 368 + 8 },
-  reviewer: { x: 296, y: 368 + 8 },
-  break: { x: 24, y: 568 + 8 },
+  head: { x: 24, y: 272 + 8 },
+  reviewer: { x: 296, y: 272 + 8 },
+  break: { x: 24, y: 472 + 8 },
 }
 export const SIGN_FONT = { font: 'silkscreen', size: 8 } as const
 /** dark letters on the light walls, light letters on the dark ones, so every sign reads */
@@ -70,7 +70,7 @@ function shell(): string {
   let s = r(0, 0, FLOOR_W, FLOOR_H, '#0a0f0d')
   for (const c of CORRIDORS) s += r(c.x, c.y, c.w, c.h, darken(hall, 0.25))
   // the lit strip where the hallways cross the doorways
-  s += r(16, HALL_Y - 12, 448, 24, hall) + r(SPINE_X - 8, 344, 16, 224, hall)
+  s += r(16, HALL_Y - 12, 448, 24, hall) + r(SPINE_X - 8, 248, 16, 224, hall)
   // outer walls: ink lines down each room edge and along its foot, with gaps where a lane walks through
   for (const m of ROOMS) {
     const foot = m.y + m.h
@@ -107,7 +107,7 @@ const bottomOf = (p: Placed): number => p.y + p.h
 
 type Item = { key: number; order: number; markup: string }
 
-/** Props placed more than once are drawn once in <defs> and reused, which keeps nine cubicles cheap. */
+/** Props placed more than once are drawn once in <defs> and reused, which keeps six cubicles cheap. */
 const REPEATED: Set<string> = (() => {
   const count = new Map<string, number>()
   for (const p of PLACED) count.set(p.prop, (count.get(p.prop) ?? 0) + 1)
