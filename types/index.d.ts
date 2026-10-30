@@ -107,6 +107,8 @@ export type OfficeFloor = {
   prevItems: Item[]
   /** clock seconds of the latest change */
   at: number
+  /** set by the clock tick once the walks of that change are over, so the floor is drawn once more at rest */
+  settled?: boolean
 }
 
 declare module 'claude-code' {

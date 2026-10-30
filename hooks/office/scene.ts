@@ -11,8 +11,8 @@ import type { RoomId } from './props/index'
 import { INK, darken, r } from './props/kit'
 import { spriteDefs } from './sprites/index'
 import type { Frame } from './sprites/index'
-import { IDLE_SEATS, cycleDef, cyclesOfTrack, framesOfSeat, framesOfTrack, seatSvg, trackEnd, trackFor, trackSvg } from './anim'
-import type { Detail, Seat, Track } from './anim'
+import { FOLDER_ID, IDLE_SEATS, clipTrack, cycleDef, folderDef, folderUse, cyclesOfTrack, framesOfSeat, framesOfTrack, seatSvg, trackEnd, trackFor, trackSvg } from './anim'
+import type { Detail, Seat, Track, Window } from './anim'
 import type { Role } from '../../types'
 
 /** Length of the flicker loop in seconds. */
@@ -155,7 +155,7 @@ function walkers(seats: readonly Seat[], tracks: readonly Track[], clock: number
 
 /** Soft fluorescent flicker: a faint white wash over the rooms that pulses irregularly. */
 function flicker(clock: number): string {
-  const begin = `-${Math.max(0, Math.floor(clock)) % FLICKER_SECONDS}s`
+  const begin = `-${Math.round((Math.max(0, clock) % FLICKER_SECONDS) * 1000) / 1000}s`
   const values = '0;0.04;0;0;0.07;0.02;0;0.05;0;0'
   const times = '0;0.08;0.12;0.4;0.43;0.47;0.6;0.82;0.86;1'
   return (
@@ -183,6 +183,77 @@ export function compactRects(svg: string): string {
   })
 }
 
+/** Every plain rectangle subpath (`M9 1h6v1h-6z`) written shorter: the way back along the top is an absolute
+ *  `H`, and the fill closes the shape itself (`M9 1h6v1H9`), about a fifth off the path data, which is most of
+ *  the scene. */
+export function tightPaths(svg: string): string {
+  // a symbol inherits crisp edges from the root svg, so it need not say so again
+  svg = svg.replace(/(<symbol [^>]*?) shape-rendering="crispEdges"/g, '$1')
+  return svg.replace(/ d="([^"]*)"/g, (_, d: string) => ` d="${d.replace(/M(\d+) (\d+)h(\d+)v(\d+)h-\3z/g, 'M$1 $2h$3v$4H$1')}"`)
+}
+
+/** The frames of a walk come in two pairs (0 with 2, 1 with 3) that differ only in the legs. The pixels a pair has in
+ *  common are written once as a symbol of their own; each frame draws it first (`<use>`) and then only the pixels
+ *  that differ, so the walk keeps all four frames at about two thirds of the size, drawn exactly as before. */
+export function shareBodies(defs: string): string {
+  const W = 24
+  type Sym = { id: string; head: string; px: (string | undefined)[]; text: string }
+  const groups = new Map<string, Sym[]>()
+  const out = defs.replace(/<symbol id="sp-[a-z]+-(?:walk|carry)[FSB][0-3]"[^>]*>(?:<path [^>]*\/>)*<\/symbol>/g, text => {
+    const m = /^<symbol id="(sp-[a-z]+-(?:walk|carry)[FSB])([0-3])"([^>]*)>/.exec(text) as RegExpExecArray
+    const px: (string | undefined)[] = Array(W * 32).fill(undefined)
+    let ok = true
+    for (const p of text.matchAll(/<path fill="([^"]*)" d="([^"]*)"\/>/g))
+      for (const sub of (p[2] as string).match(/M[^M]*/g) ?? []) {
+        const q = /^M(\d+) (\d+)h(\d+)v(\d+)(?:h-\3z|H\1|z)$/.exec(sub)
+        if (!q) ok = false
+        else for (let y = +(q[2] as string); y < +(q[2] as string) + +(q[4] as string); y++) for (let x = +(q[1] as string); x < +(q[1] as string) + +(q[3] as string); x++) px[y * W + x] = p[1]
+      }
+    if (!ok) return text
+    const key = `${m[1]}${Number(m[2]) % 2 ? 'o' : 'e'}`
+    const g = groups.get(key) ?? []
+    g.push({ id: String(m[1]) + String(m[2]), head: m[3] as string, px, text })
+    groups.set(key, g)
+    return `\u0001${m[1]}${m[2]}\u0001`
+  })
+  /** The given pixels as one path per colour, runs merged down into rectangles. */
+  const paths = (px: readonly (string | undefined)[]): string => {
+    const by = new Map<string, string>()
+    const open = new Map<string, { x: number; y: number; w: number; h: number }>()
+    const done: { c: string; x: number; y: number; w: number; h: number }[] = []
+    for (let y = 0; y <= 32; y++) {
+      const seen = new Set<string>()
+      for (let x = 0; x < W && y < 32; ) {
+        const c = px[y * W + x]
+        if (!c) { x++; continue }
+        let w = 1
+        while (x + w < W && px[y * W + x + w] === c) w++
+        const k = `${c}|${x}|${w}`
+        seen.add(k)
+        const o = open.get(k)
+        if (o) o.h++
+        else open.set(k, { x, y, w, h: 1 })
+        x += w
+      }
+      for (const [k, o] of open) if (!seen.has(k)) { done.push({ c: k.split('|')[0] as string, ...o }); open.delete(k) }
+    }
+    for (const d of done) by.set(d.c, (by.get(d.c) ?? '') + `M${d.x} ${d.y}h${d.w}v${d.h}H${d.x}`)
+    return [...by].map(([c, d]) => `<path fill="${c}" d="${d}"/>`).join('')
+  }
+  const done = new Map<string, string>()
+  let shared = ''
+  for (const [key, g] of groups) {
+    const first = g[0] as Sym
+    const same = first.px.map((c, i) => (c && g.every(x => x.px[i] === c) ? c : undefined))
+    const body = paths(same)
+    const worth = g.length > 1 && body.length > 120 * (g.length - 1)
+    for (const x of g)
+      done.set(x.id, worth ? `<symbol id="${x.id}"${x.head}><use href="#${key}"/>${paths(x.px.map((c, i) => (same[i] ? undefined : c)))}</symbol>` : x.text)
+    if (worth) shared += `<symbol id="${key}"${first.head}>${body}</symbol>`
+  }
+  return shared + out.replace(/\u0001([^\u0001]+)\u0001/g, (_, id: string) => done.get(id) as string)
+}
+
 let STATIC: { defs: string; body: string } | undefined
 /** The parts of the floor that never change, compacted once. */
 function staticParts(): { defs: string; body: string } {
@@ -190,8 +261,22 @@ function staticParts(): { defs: string; body: string } {
   return STATIC
 }
 
-/** Walk detail levels tried in turn until the scene fits the budget. */
-const DETAILS: Detail[] = [4, 2, 1, 0]
+/** What a crowded scene gives up, in turn, until it fits the budget. The four walk frames are kept first: the
+ *  frames and cycles defined shrink to the stretch of the walk coming up (`look` seconds ahead, a few redraws,
+ *  which come twice a second while anyone walks), and only then do cycles lose frames. */
+const FITS: { look: number; detail: Detail }[] = [
+  { look: Infinity, detail: 4 },
+  { look: 3, detail: 4 },
+  { look: 1.5, detail: 4 },
+  { look: 1, detail: 4 },
+  { look: 0.75, detail: 4 },
+  { look: 0.6, detail: 4 },
+  { look: 0.52, detail: 4 },
+  { look: 0.5, detail: 4 },
+  { look: 0.75, detail: 2 },
+  { look: 0.75, detail: 1 },
+  { look: 0.75, detail: 0 },
+]
 /** The Svg character budget per scene. */
 export const SVG_BUDGET = 131072
 
@@ -205,9 +290,10 @@ export function floorSvg(opts: SceneOpts = {}): string {
   const items = sceneItems(seats, tracks, clock).sort((a, b) => a.key - b.key || a.order - b.order)
   const people = compactRects(items.map(i => i.markup).join(''))
   const walking = walkers(seats, tracks, clock)
-  const walks = walking.map(t => trackSvg(t, clock)).join('')
   let svg = ''
-  for (const detail of DETAILS) {
+  for (const { look, detail } of FITS) {
+    const win: Window | undefined = look === Infinity ? undefined : [clock, clock + look]
+    const walks = walking.map(t => trackSvg(win ? clipTrack(t, win) : t, clock)).map(folderUse).join('')
     const frames = new Map<Role, Set<Frame>>()
     const need = (role: Role, fs: readonly Frame[]) => {
       const set = frames.get(role) ?? new Set<Frame>()
@@ -215,24 +301,26 @@ export function floorSvg(opts: SceneOpts = {}): string {
       frames.set(role, set)
     }
     for (const s of seats) if (!trackFor(s.id, tracks, clock)) need(s.role, framesOfSeat(s))
-    for (const t of walking) need(t.role, framesOfTrack(t, detail))
+    for (const t of walking) need(t.role, framesOfTrack(t, detail, win))
     const cycles = new Set<string>()
     let cycleDefs = ''
     for (const t of walking)
-      for (const c of cyclesOfTrack(t)) {
+      for (const c of cyclesOfTrack(t, win)) {
         if (cycles.has(t.role + c)) continue
         cycles.add(t.role + c)
         cycleDefs += cycleDef(t.role, c, clock, detail)
       }
-    const defs = '<defs>' + st.defs + [...frames].map(([role, fs]) => spriteDefs([role], [...fs])).join('') + cycleDefs + '</defs>'
-    svg =
+    if (walks.includes(`#${FOLDER_ID}"`)) cycleDefs += compactRects(folderDef())
+    const defs = '<defs>' + st.defs + shareBodies([...frames].map(([role, fs]) => spriteDefs([role], [...fs])).join('')) + cycleDefs + '</defs>'
+    svg = tightPaths(
       `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${FLOOR_W} ${FLOOR_H}" width="${FLOOR_W * 2}" height="${FLOOR_H * 2}" shape-rendering="crispEdges" style="image-rendering:pixelated">` +
       defs +
       st.body +
       people +
       walks +
       flicker(clock) +
-      '</svg>'
+      '</svg>',
+    )
     if (svg.length < SVG_BUDGET) break
   }
   return svg

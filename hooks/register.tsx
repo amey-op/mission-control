@@ -59,6 +59,7 @@ import type { OfficeData } from './office/office'
 import { CHANGES, DEMO_SECONDS, demoState } from './office/demo'
 import { buildPeople } from './office/people'
 import type { Person } from './office/people'
+import { trackEnd } from './office/anim'
 import type { Seat, Track } from './office/anim'
 import { parseTranscript } from './office/transcript'
 import { C } from './theme'
@@ -750,11 +751,25 @@ async function officeEnabled($: EngineInterface): Promise<boolean> {
   }
 }
 
+/** When the walks of a floor are over (its change time when nobody walks). */
+const settleAt = (tracks: readonly Track[], at: number): number => tracks.reduce((m, t) => Math.max(m, trackEnd(t)), at)
+
+/** While people walk the picture is redrawn this often (seconds); its clock is rounded down to it, so two draws
+ *  inside one step give the same markup and the frame is not reloaded for nothing. */
+const FRAME_S = 0.5
+const walkClock = (now: number, at: number, end: number): number => (now >= end ? end : Math.max(at, Math.floor(now / FRAME_S) * FRAME_S))
+
 async function playDemo($: EngineInterface) {
   const start = await $.clock.now()
   await update($, officeDemoAtom, () => start)
   // redraw at every change of the script, then end the run a little after the last stage
-  for (const c of CHANGES) $.clock.after(Math.round(c * 1000) + 50, () => $.ui.invalidate('ui.render'))
+  // redraw at every change, every half second while anyone walks, and once more when the walks are over
+  for (const c of CHANGES) {
+    const settle = settleAt(demoState(c + 0.001).moves.tracks as Track[], c)
+    const times = new Set<number>([c, settle])
+    for (let t = c + FRAME_S; t < settle; t += FRAME_S) times.add(t)
+    for (const at of times) $.clock.after(Math.round(at * 1000) + 50, () => $.ui.invalidate('ui.render'))
+  }
   $.clock.after(DEMO_SECONDS * 1000 + 4000, () => void stopDemo($, start))
 }
 
@@ -799,8 +814,13 @@ async function refreshFloor($: EngineInterface) {
   if ((await read($, officeDemoAtom)) !== null) return
   const { items, people } = await officeBoard($)
   const prev = await read($, officeFloorAtom)
-  const floor = nextFloor(prev, items, people, Math.floor((await $.clock.now()) / 1000))
+  const now = Math.floor((await $.clock.now()) / 1000)
+  let floor = nextFloor(prev, items, people, now)
+  // once the walks are over the floor is redrawn once more, with people settled at their desks
+  if (floor.settled !== true && now >= settleAt(floor.tracks as Track[], floor.at)) floor = { ...floor, settled: true }
   if (floor !== prev) await update($, officeFloorAtom, () => floor)
+  // while anyone walks, redraw so the walk is continuous (each draw is as of this half second)
+  if (floor.settled !== true) await $.ui.invalidate('ui.render')
 }
 
 /** Everything the Office draws, from the scripted demo while it plays, else from the real board. */
@@ -811,25 +831,31 @@ async function officeData($: EngineInterface, px: number): Promise<OfficeData> {
   if (demoStart !== null) {
     const d = demoState((nowMs - demoStart) / 1000)
     const name = selectionName(selected, d.people, d.items)
+    // the markup must not change while nothing changes, or the frame reloads and the animations restart: while
+    // anyone walks draw as of this half second, once the walks are over as of their end (settled)
+    const end = settleAt(d.moves.tracks as Track[], d.at)
+    const clock = walkClock(d.t, d.at, end)
     return {
       px,
-      clock: d.t,
+      clock,
       goal: d.goal,
       state: d.planState,
       items: d.items,
       people: d.people,
       seats: d.moves.seats,
       tracks: d.moves.tracks,
-      moves: d.whiteboard,
+      moves: { ...d.whiteboard, clock },
       selected,
       crt: name === null ? null : { name, messages: demoMessages(selected, d.people, d.items) },
       demo: { stage: d.stage, t: d.t },
     }
   }
   const { board, isShared, items, people } = await officeBoard($)
-  const clock = Math.floor(nowMs / 1000)
   // pure: the stored floor is only read here; refreshFloor (on a clock tick) writes it
-  const floor = nextFloor(await read($, officeFloorAtom), items, people, clock)
+  const floor = nextFloor(await read($, officeFloorAtom), items, people, Math.floor(nowMs / 1000))
+  // as in the demo: this half second while anyone walks, as of the end of the walks once settled
+  const end = settleAt(floor.tracks as Track[], floor.at)
+  const clock = floor.settled === true ? end : walkClock(nowMs / 1000, floor.at, end)
   const name = selectionName(selected, people, items)
   const who = selectedPerson(selected, people)
   return {
@@ -894,7 +920,7 @@ export const register: Register = on => {
 
     void scanSkills($)
     $.clock.every(2000, () => void refreshAgents($))
-    $.clock.every(1000, () => void refreshFloor($))
+    $.clock.every(FRAME_S * 1000, () => void refreshFloor($))
     $.clock.every(3000, () => void pollShared($))
     void openPane($)
     try {
