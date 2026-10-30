@@ -17,7 +17,7 @@ The Office turns an orchestrated run into a small pixel-art workplace seen from 
 
 - **Six desks**: the work floor has room for six workers at once (`MAX_WORKERS` is the grid size). A seventh worker would take the visitor seat in the head's office, since no desk is left.
 - **Doors**: each of the four doors has a closed leaf at rest and open-door art drawn over it by the scene. A door swings open just before a walker reaches it and closes shortly after they pass.
-- **No settings screen**: character names are always shown. Animation is always on, except that the operating system's reduced-motion setting swaps the looping idle animations for still frames.
+- **No settings screen**: character names are always shown. Animation is always on.
 - **Off switch**: `office.enabled: false` in `~/.claude/settings.json` removes the Office tab. See the README.
 - Zero extra model calls. The only added tokens are a one-line role persona in each worker brief.
 
@@ -40,7 +40,7 @@ Nine roles map to nine characters: head, manager, researcher, marketer, designer
 The raised hand and the stamp come from the shared board's state, not from guesses about timing. Walks are continuous: a worker's route is planned from the desk, the doors and the rooms it crosses.
 
 ## How it is drawn
-- Each scene is one interactive `Svg` of at most 131072 characters, drawn at a whole-number scale; the frame is given both a width and a height from the pane's size, since a frame missing either keeps the browser's small default. The scene tests enforce the limit.
+- Each scene is an interactive `Svg` of at most 131072 characters (the floor is two stacked frames, split under the work floor, so each has its own limit), drawn at a whole-number scale; the frame is given both a width and a height from the pane's size, since a frame missing either keeps the browser's small default. The scene tests enforce the limit.
 - Animation is done by SMIL inside the markup (the sandboxed frame allows no script). Frames toggle `opacity`, not `visibility`.
 - Text in a scene uses Silkscreen at its native 8 px (or 16). Display fonts are for large titles only.
 - The pane never redraws to animate. A redraw reloads the picture's frame and restarts its animations, which shows as flicker, so the Office draws only at each change and once when its walks end. A redraw passes the current loop clock so animations resume rather than restart.
@@ -74,7 +74,7 @@ The build was split into small items with dependencies, run by the orchestrator 
 | Q1 | Six desks instead of nine on the work floor | done |
 | Q2 | Doors that open and close as people come and go | done |
 | Q3 | Raised hand and stamp driven by the real board | done |
-| H1 | Performance with six people and twelve notes; reduced-motion path | done |
+| H1 | Performance with six people and twelve notes (the reduced-motion path was dropped; it cost too much size) | done |
 | H2 | Desktop mount tests (empty board and a real proposed board), visual checks, full test run | done |
 | X3 | Final README, design and decision docs, how to switch the Office off | done |
 | H3 | Acceptance by the maintainer | pending |

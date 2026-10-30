@@ -8,10 +8,10 @@ import { drawCrt } from './crt'
 import { DEMO_SECONDS } from './demo'
 import type { DemoStage } from './demo'
 import { drawHit } from './hit'
-import { FLOOR_H, FLOOR_W } from './map'
+import { FLOOR_W } from './map'
 import { mdrSvg, HEIGHT as MDR_H, WIDTH as MDR_W } from './mdr'
 import type { Person } from './people'
-import { floorSvg } from './scene'
+import { FRAME_REGIONS, floorFrames } from './scene'
 import type { TranscriptMessage } from './transcript'
 import { layout, whiteboardSvg } from './whiteboard'
 import type { Moves } from './whiteboard'
@@ -133,20 +133,25 @@ export function drawOffice(kit: OfficeKit, d: OfficeData, a: OfficeActions): JSX
   const { Box, Svg } = kit
   const row = splitRow(d.px)
   const wb = layout(d.items)
-  const floor = floorSvg({ clock: d.clock, seats: d.seats, tracks: d.tracks })
+  // the floor is two stacked frames (each with its own size budget), drawn with no gap so they read as one picture
+  const floor = floorFrames({ clock: d.clock, seats: d.seats, tracks: d.tracks })
   const board = whiteboardSvg(d.items, d.moves)
   const terminal = mdrSvg(d.goal || 'NO PLAN', d.items)
   const approve = drawApprove(kit, { state: d.state, goal: d.goal, itemCount: d.items.length }, { approve: a.approve, reject: a.reject })
   return (
     <Box flexDirection="column" gap={1} key="office">
       {drawDemoBar(kit, d, a)}
-      <Svg
-        key="office-floor"
-        source={floor}
-        alt="The office floor: four rooms with people at their desks and walking between them"
-        {...svgSize(d.px, FLOOR_W, FLOOR_H)}
-        isInteractive
-      />
+      <Box key="office-floor" flexDirection="column">
+        {FRAME_REGIONS.map((reg, i) => (
+          <Svg
+            key={`office-floor-${i}`}
+            source={floor[i] as string}
+            alt={i === 0 ? 'The office floor, upper part: the work floor with people at their desks' : 'The office floor, lower part: the head office, the reviewer room and the break room'}
+            {...svgSize(d.px, FLOOR_W, reg.y1 - reg.y0)}
+            isInteractive
+          />
+        ))}
+      </Box>
       <Box key="office-row" columnGap={2}>
         <Box key="office-wb" flexDirection="column" gap={1}>
           <Svg key="office-whiteboard" source={board} alt="The whiteboard: the plan's notes in To do, Doing, Review and Done" {...svgSize(row.board, wb.width, wb.height)} isInteractive />

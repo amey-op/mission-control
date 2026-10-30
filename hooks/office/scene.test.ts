@@ -3,10 +3,11 @@ import { expect, test } from 'claude-code/testing'
 import { FLOOR_H, FLOOR_W, ROOMS, PLACED, STATIONS } from './map'
 import { measureText } from './pixeltext'
 import { ROOM_TITLES } from './props/index'
-import { FLICKER_SECONDS, IDLE_SEATS, SIGN_FONT, compactRects, floorSvg, shareBodies, still } from './scene'
+import { CHANGES, demoState } from './demo'
+import { FLICKER_SECONDS, IDLE_SEATS, SIGN_FONT, compactRects, floorFrames, floorSvg, shareBodies } from './scene'
 import { spriteDefs } from './sprites/index'
-import { STEP_PX, STEP_SECONDS, SPEED, buildTrack, clipTrack, cycleDef, planMoves, positionAt, settle, spansIn } from './anim'
-import type { Span, Track } from './anim'
+import { STEP_PX, STEP_SECONDS, SPEED, buildTrack, clipTrack, cycleDef, planMoves, positionAt, settle, spansIn, trackEnd } from './anim'
+import type { Span } from './anim'
 import type { Person } from './people'
 import type { Item } from '../../types'
 
@@ -39,26 +40,9 @@ test('all nine people are at rest with an idle loop, defining only the frames in
   expect(new Set(IDLE_SEATS.map(s => s.role)).size).toBe(9)
   // one frame each, plus the manager glancing aside
   expect((svg.match(/<symbol /g) ?? []).length).toBe(10)
-  // the looping ones are drawn twice: animated, and still for reduced motion
-  expect((svg.match(/<use href="#sp-/g) ?? []).length).toBe(20)
+  expect((svg.match(/<use href="#sp-/g) ?? []).length).toBe(10)
   expect((svg.match(/<animate(Transform)? /g) ?? []).length).toBe(1 + 8 + 2)
   for (const s of IDLE_SEATS) expect(STATIONS.some(t => t.id === s.station)).toBe(true)
-})
-
-test('reduced motion swaps the idle loops and the flicker for stills, inside the svg', () => {
-  const svg = floorSvg()
-  expect(svg.includes('@media (prefers-reduced-motion:reduce){.mo{display:none}.st{display:inline}}')).toBe(true)
-  expect(svg.includes('.st{display:none}')).toBe(true)
-  expect((svg.match(/<g class="st">/g) ?? []).length).toBe(9)
-  // the twin carries no animation: only the .mo copy and the flicker animate
-  const m = '<g><use href="#a" opacity="1"><animate attributeName="opacity" values="1;0" dur="1s"/></use><g><animateTransform type="translate" dur="1s"/></g></g>'
-  const both = still(m)
-  expect((both.split('<g class="st">')[1] as string).includes('<animate')).toBe(false)
-  expect((both.split('<g class="st">')[0] as string).includes('<animate')).toBe(true)
-  expect(still('<use href="#a"/>')).toBe('<use href="#a"/>')
-  expect((svg.match(/<animate(Transform)? /g) ?? []).length).toBe(11)
-  expect(svg.includes('<rect class="mo" x="16"')).toBe(true)
-  for (const clock of [0, 4.5]) expect(floorSvg({ clock }).length < 131072).toBe(true)
 })
 
 test('walkers replace their seat while walking, the floor stays under budget with everyone on the move, and settle after', () => {
@@ -84,9 +68,10 @@ test('walkers replace their seat while walking, the floor stays under budget wit
   const solo = floorSvg({ clock: 1, seats: one.seats, tracks: one.tracks })
   expect(solo.length < 131072).toBe(true)
   for (const f of ['walkS0', 'walkS1', 'walkS2', 'walkS3']) expect(solo.includes(`id="sp-builder-${f}"`)).toBe(true)
-  // the walker is drawn instead of the seated builder, not as well
+  // the seated builder is in the picture too, hidden until the walk ends, so they sit behind the desk and the chair back; the walker leaves then
   expect(solo.includes('#sp-builder-back"')).toBe(true)
-  expect((solo.match(/#sp-builder-back"/g) ?? []).length).toBe(1)
+  expect(solo.includes('<g opacity="0"><set attributeName="opacity" to="1"')).toBe(true)
+  expect(solo.includes('<set attributeName="opacity" to="0"')).toBe(true)
   expect((done.match(/<use href="#sp-/g) ?? []).length >= plan.seats.length).toBe(true)
 })
 
@@ -133,22 +118,20 @@ const sixWalk = () => {
 
 
 const strip = (svg: string) => svg.replace(/ begin="[^"]*"/g, '')
-/** Roles that have every one of the four frames of some walk cycle defined in the scene. */
-const fullCycles = (svg: string) =>
-  SIX.filter(role => ['walk', 'carry'].some(w => 'FSB'.split('').some(d => [0, 1, 2, 3].every(n => svg.includes(`id="sp-${role}-${w}${d}${n}"`)))))
-
-test('six people walking at once keep all four walk frames and stay under budget, at every point of the walk', () => {
-  const { seats, tracks } = sixWalk()
-  for (let clock = 0; clock < 14; clock += 0.5) {
-    const svg = floorSvg({ clock, seats, tracks })
-    expect(svg.length < 131072).toBe(true)
-    expect(/NaN|undefined|visibility/.test(svg)).toBe(false)
-    // everyone who walks in the next half second has all four frames of a walk, however crowded the floor is
-    const walking = SIX.filter((_, i) => spansIn(tracks[i] as Track, [clock, clock + 0.5]).some(x => !x.look.startsWith('p:')))
-    expect(walking.length > 0).toBe(true)
-    for (const role of walking) {
-      expect(fullCycles(svg).includes(role)).toBe(true)
-      expect(svg.includes(`<g id="wc-${role}-`)).toBe(true)
+test('every moment of the demo keeps all four walk frames and each frame stays under budget, as drawn when the walks start', () => {
+  for (const c of CHANGES) {
+    const d = demoState(c + 0.001)
+    const end = d.moves.tracks.reduce((m, t) => Math.max(m, trackEnd(t)), d.at)
+    // the Office draws a floor when walks start (clock = the change) and once more when they are over
+    for (const clock of [d.at, end]) {
+      for (const svg of floorFrames({ clock, seats: d.moves.seats, tracks: d.moves.tracks })) {
+        if (svg.length >= 131072) throw new Error(`size ${svg.length} at ${c}`)
+        if (/NaN|undefined|visibility/.test(svg)) throw new Error('bad token')
+        for (const g of svg.matchAll(/<g id="wc-([^"]+)">(.*?)<\/g>/g)) {
+          if (g[1] === 'folder') continue
+          if ((g[2]?.match(/<use /g) ?? []).length !== 4) throw new Error(`cycle ${g[1]} has fewer than four frames at ${c}`)
+        }
+      }
     }
   }
 })

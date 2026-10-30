@@ -16,6 +16,19 @@ import { FOLDER_ID, IDLE_SEATS, clipTrack, cycleDef, folderDef, folderUse, cycle
 import type { Detail, Seat, Track, Window } from './anim'
 import type { Role } from '../../types'
 
+/** A horizontal slice of the floor drawn as one Svg of its own: each frame has its own size budget, which is what
+ *  lets six people walk at once with all four leg frames. The frames are stacked in the pane with no gap. */
+export type Region = { y0: number; y1: number }
+const FULL: Region = { y0: 0, y1: FLOOR_H }
+/** The work floor with the hallway under it, then the three rooms below. */
+export const FRAME_SPLIT = 272
+export const FRAME_REGIONS: readonly Region[] = [
+  { y0: 0, y1: FRAME_SPLIT },
+  { y0: FRAME_SPLIT, y1: FLOOR_H },
+]
+const hits = (y0: number, y1: number, g: Region): boolean => y0 < g.y1 && y1 > g.y0
+const roomsIn = (g: Region): Set<RoomId> => new Set(ROOMS.filter(m => hits(m.y, m.y + m.h, g)).map(m => m.id))
+
 /** Length of the flicker loop in seconds. */
 export const FLICKER_SECONDS = 9
 
@@ -54,10 +67,11 @@ const TILES: Record<RoomId, { w: number; h: number }> = {
 const rect = (x: number, y: number, w: number, h: number, extra: string): string =>
   `<rect x="${x}" y="${y}" width="${w}" height="${h}" ${extra}/>`
 
-function floors(): string {
+function floors(rooms: Set<RoomId>): string {
   let defs = ''
   let body = ''
   for (const m of ROOMS) {
+    if (!rooms.has(m.id)) continue
     const t = TILES[m.id]
     const f = floorRect(m)
     defs += `<pattern id="fl-${m.id}" x="${f.x}" y="${f.y}" width="${t.w}" height="${t.h}" patternUnits="userSpaceOnUse">${ROOM_SURFACES[m.id].floor(0, 0, t.w, t.h)}</pattern>`
@@ -66,7 +80,7 @@ function floors(): string {
   return `<defs>${defs}</defs>${body}`
 }
 
-function shell(): string {
+function shell(rooms: Set<RoomId>): string {
   const hall = darken('#DFEDEE', 0.35)
   let s = r(0, 0, FLOOR_W, FLOOR_H, '#0a0f0d')
   for (const c of CORRIDORS) s += r(c.x, c.y, c.w, c.h, darken(hall, 0.25))
@@ -74,6 +88,7 @@ function shell(): string {
   s += r(16, HALL_Y - 12, 448, 24, hall) + r(SPINE_X - 8, 248, 16, 224, hall)
   // outer walls: ink lines down each room edge and along its foot, with gaps where a lane walks through
   for (const m of ROOMS) {
+    if (!rooms.has(m.id)) continue
     const foot = m.y + m.h
     for (const ex of [m.x - 1, m.x + m.w]) s += r(ex, m.y, 1, m.h, INK)
     let x = m.x - 1
@@ -86,15 +101,16 @@ function shell(): string {
   return s
 }
 
-function walls(): string {
+function walls(rooms: Set<RoomId>): string {
   let s = ''
-  for (const m of ROOMS) s += ROOM_SURFACES[m.id].wall(m.x, m.y, m.w)
+  for (const m of ROOMS) if (rooms.has(m.id)) s += ROOM_SURFACES[m.id].wall(m.x, m.y, m.w)
   return s
 }
 
-function signs(): string {
+function signs(rooms: Set<RoomId>): string {
   let s = ''
   for (const m of ROOMS) {
+    if (!rooms.has(m.id)) continue
     const p = SIGNS[m.id]
     s += pixelText(ROOM_TITLES[m.id].toUpperCase(), { ...SIGN_FONT, x: p.x, y: p.y, fill: SIGN_INK[m.id] })
   }
@@ -115,17 +131,10 @@ const REPEATED: Set<string> = (() => {
   return new Set([...count].filter(([, n]) => n > 1).map(([id]) => id))
 })()
 
-const propDefs = (): string =>
-  [...REPEATED].map(id => `<g id="pr-${id}">${(DRAW.get(id) as (typeof ALL_PROPS)[number]).draw(0, 0)}</g>`).join('')
+const propDefs = (rooms: Set<RoomId>): string =>
+  [...REPEATED].filter(id => PLACED.some(p => p.prop === id && rooms.has(p.room))).map(id => `<g id="pr-${id}">${(DRAW.get(id) as (typeof ALL_PROPS)[number]).draw(0, 0)}</g>`).join('')
 
-/** Under reduced motion the animated idle loops give way to a twin with the animations stripped (the first frame). */
-const STILL_CSS = '.st{display:none}@media (prefers-reduced-motion:reduce){.mo{display:none}.st{display:inline}}'
-const ANIMS = /<animate(?:Transform)? [^>]*\/>/g
-export function still(markup: string): string {
-  return markup.includes('<animate') ? `<g class="mo">${markup}</g><g class="st">${markup.replace(ANIMS, '')}</g>` : markup
-}
-
-function sceneItems(seats: readonly Seat[], tracks: readonly Track[], clock: number): Item[] {
+function sceneItems(seats: readonly Seat[], tracks: readonly Track[], clock: number, rooms: Set<RoomId>, reg: Region): Item[] {
   const items: Item[] = []
   let order = 0
   const add = (key: number, markup: string) => items.push({ key, order: order++, markup })
@@ -134,6 +143,7 @@ function sceneItems(seats: readonly Seat[], tracks: readonly Track[], clock: num
       ? `<use href="#pr-${p.prop}" x="${p.x}" y="${p.y}"/>`
       : (DRAW.get(p.prop) as (typeof ALL_PROPS)[number]).draw(p.x, p.y)
   for (const p of PLACED) {
+    if (!rooms.has(p.room)) continue
     if (p.layer === 'floor') add(-2, draw(p))
     else if (p.layer === 'wall') add(-1, draw(p))
     else if (p.layer === 'furniture') add(bottomOf(p), draw(p))
@@ -146,14 +156,27 @@ function sceneItems(seats: readonly Seat[], tracks: readonly Track[], clock: num
   seats.forEach((seat, i) => {
     const st = STATION_BY_ID.get(seat.station)
     if (!st) throw new Error(`no station ${seat.station}`)
-    if (trackFor(seat.id, tracks, clock)) return
-    const markup = still(seatSvg(seat, st.x, st.y, clock, i * 1.7))
+    if (!seatIn(seat, reg)) return
+    let markup = seatSvg(seat, st.x, st.y, clock, i * 1.7)
+    // someone still walking appears here, at the right depth (behind the desk, in front of the chair back), the moment their last walk ends
+    if (trackFor(seat.id, tracks, clock)) {
+      const end = tracks.filter(t => t.id === seat.id).reduce((m, t) => Math.max(m, trackEnd(t)), 0)
+      markup = `<g opacity="0"><set attributeName="opacity" to="1" begin="${Math.round((end - clock) * 1000) / 1000}s" fill="freeze"/>${markup}</g>`
+    }
     const chair = st.seat ? PLACED_BY_ID.get(st.seat) : undefined
     // at a cubicle the worker faces the screen, back to us, so the chair back is drawn over them
     add(chair ? bottomOf(chair) + (seat.frame === 'back' ? -0.25 : 0.25) : st.y, markup)
   })
   return items
 }
+
+/** A resting person belongs to a frame when their sprite (32 px tall, feet at the station) overlaps it. */
+const seatIn = (seat: Seat, reg: Region): boolean => {
+  const st = STATION_BY_ID.get(seat.station)
+  return !!st && hits(st.y - 32, st.y + 2, reg)
+}
+/** A walk belongs to a frame when any stretch of it (sprite included) overlaps it; one that crosses the seam is in both. */
+const trackIn = (t: Track, reg: Region): boolean => t.spans.some(sp => hits(Math.min(sp.a.y, sp.b.y) - 32, Math.max(sp.a.y, sp.b.y) + 2, reg))
 
 /** The walks to draw now: per person, the earliest unfinished one; walkers go over the furniture. */
 function walkers(seats: readonly Seat[], tracks: readonly Track[], clock: number): Track[] {
@@ -162,12 +185,12 @@ function walkers(seats: readonly Seat[], tracks: readonly Track[], clock: number
 }
 
 /** Soft fluorescent flicker: a faint white wash over the rooms that pulses irregularly. */
-function flicker(clock: number): string {
+function flicker(clock: number, reg: Region): string {
   const begin = `-${Math.round((Math.max(0, clock) % FLICKER_SECONDS) * 1000) / 1000}s`
   const values = '0;0.04;0;0;0.07;0.02;0;0.05;0;0'
   const times = '0;0.08;0.12;0.4;0.43;0.47;0.6;0.82;0.86;1'
   return (
-    `<rect class="mo" x="16" y="${ROOM_TOP}" width="${FLOOR_W - 32}" height="${ROOM_BOTTOM - ROOM_TOP}" fill="#f4fff8" opacity="0" pointer-events="none">` +
+    `<rect x="16" y="${Math.max(ROOM_TOP, reg.y0)}" width="${FLOOR_W - 32}" height="${Math.min(ROOM_BOTTOM, reg.y1) - Math.max(ROOM_TOP, reg.y0)}" fill="#f4fff8" opacity="0" pointer-events="none">` +
     `<animate attributeName="opacity" values="${values}" keyTimes="${times}" dur="${FLICKER_SECONDS}s" begin="${begin}" repeatCount="indefinite"/></rect>`
   )
 }
@@ -218,7 +241,8 @@ export function shareBodies(defs: string): string {
         else for (let y = +(q[2] as string); y < +(q[2] as string) + +(q[4] as string); y++) for (let x = +(q[1] as string); x < +(q[1] as string) + +(q[3] as string); x++) px[y * W + x] = p[1]
       }
     if (!ok) return text
-    const key = `${m[1]}${Number(m[2]) % 2 ? 'o' : 'e'}`
+    // all four frames of a walk share one body (no bob, so only arms and legs differ)
+    const key = String(m[1])
     const g = groups.get(key) ?? []
     g.push({ id: String(m[1]) + String(m[2]), head: m[3] as string, px, text })
     groups.set(key, g)
@@ -262,42 +286,41 @@ export function shareBodies(defs: string): string {
   return shared + out.replace(/\u0001([^\u0001]+)\u0001/g, (_, id: string) => done.get(id) as string)
 }
 
-let STATIC: { defs: string; body: string } | undefined
-/** The parts of the floor that never change, compacted once. */
-function staticParts(): { defs: string; body: string } {
-  if (!STATIC) STATIC = { defs: compactRects(propDefs()), body: compactRects(shell() + floors() + walls() + signs()) }
-  return STATIC
+const STATIC = new Map<string, { defs: string; body: string }>()
+/** The parts of a frame that never change, compacted once. */
+function staticParts(reg: Region): { defs: string; body: string } {
+  const key = `${reg.y0}-${reg.y1}`
+  let v = STATIC.get(key)
+  if (!v) {
+    const rooms = roomsIn(reg)
+    STATIC.set(key, (v = { defs: compactRects(propDefs(rooms)), body: compactRects(shell(rooms) + floors(rooms) + walls(rooms) + signs(rooms)) }))
+  }
+  return v
 }
 
-/** What a crowded scene gives up, in turn, until it fits the budget. The four walk frames are kept first: the
- *  frames and cycles defined shrink to the stretch of the walk coming up (`look` seconds ahead, a few redraws,
- *  which come twice a second while anyone walks), and only then do cycles lose frames. */
+/** What a crowded scene gives up, in turn, until it fits the budget: walk frames only. Walks are never cut short:
+ *  the picture is redrawn only at changes, so a walk clipped to "the next half second" would leave people standing
+ *  still mid-route until the next change. */
 const FITS: { look: number; detail: Detail }[] = [
   { look: Infinity, detail: 4 },
-  { look: 3, detail: 4 },
-  { look: 1.5, detail: 4 },
-  { look: 1, detail: 4 },
-  { look: 0.75, detail: 4 },
-  { look: 0.6, detail: 4 },
-  { look: 0.52, detail: 4 },
-  { look: 0.5, detail: 4 },
-  { look: 0.75, detail: 2 },
-  { look: 0.75, detail: 1 },
-  { look: 0.75, detail: 0 },
+  { look: Infinity, detail: 2 },
+  { look: Infinity, detail: 1 },
+  { look: Infinity, detail: 0 },
 ]
 /** The Svg character budget per scene. */
 export const SVG_BUDGET = 131072
 
 /** The floor: rooms, corridors, props, signs, the people at rest with their idle loops, and anyone walking,
  *  as one Svg source string. When many walk at once, walk cycles drop frames rather than break the budget. */
-export function floorSvg(opts: SceneOpts = {}): string {
+function buildFrame(opts: SceneOpts, reg: Region): string {
   const clock = opts.clock ?? 0
   const seats = opts.seats ?? IDLE_SEATS
   const tracks = opts.tracks ?? []
-  const st = staticParts()
-  const items = sceneItems(seats, tracks, clock).sort((a, b) => a.key - b.key || a.order - b.order)
+  const rooms = roomsIn(reg)
+  const st = staticParts(reg)
+  const items = sceneItems(seats, tracks, clock, rooms, reg).sort((a, b) => a.key - b.key || a.order - b.order)
   const people = compactRects(items.map(i => i.markup).join(''))
-  const walking = walkers(seats, tracks, clock)
+  const walking = walkers(seats, tracks, clock).filter(t => trackIn(t, reg))
   let svg = ''
   for (const { look, detail } of FITS) {
     const win: Window | undefined = look === Infinity ? undefined : [clock, clock + look]
@@ -308,7 +331,7 @@ export function floorSvg(opts: SceneOpts = {}): string {
       for (const f of fs) set.add(f)
       frames.set(role, set)
     }
-    for (const s of seats) if (!trackFor(s.id, tracks, clock)) need(s.role, framesOfSeat(s))
+    for (const s of seats) if (!trackFor(s.id, tracks, clock) && seatIn(s, reg)) need(s.role, framesOfSeat(s))
     for (const t of walking) need(t.role, framesOfTrack(t, detail, win))
     const cycles = new Set<string>()
     let cycleDefs = ''
@@ -321,17 +344,26 @@ export function floorSvg(opts: SceneOpts = {}): string {
     if (walks.includes(`#${FOLDER_ID}"`)) cycleDefs += compactRects(folderDef())
     const defs = '<defs>' + st.defs + shareBodies([...frames].map(([role, fs]) => spriteDefs([role], [...fs])).join('')) + cycleDefs + '</defs>'
     svg = tightPaths(
-      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${FLOOR_W} ${FLOOR_H}" width="${FLOOR_W * 2}" height="${FLOOR_H * 2}" shape-rendering="crispEdges" style="image-rendering:pixelated">` +
-      `<style>${STILL_CSS}</style>` +
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 ${reg.y0} ${FLOOR_W} ${reg.y1 - reg.y0}" width="${FLOOR_W * 2}" height="${(reg.y1 - reg.y0) * 2}" shape-rendering="crispEdges" style="image-rendering:pixelated">` +
       defs +
       st.body +
-      doorsSvg(tracks, clock) +
+      doorsSvg(tracks, clock, [reg.y0, reg.y1]) +
       people +
       walks +
-      flicker(clock) +
+      flicker(clock, reg) +
       '</svg>',
     )
     if (svg.length < SVG_BUDGET) break
   }
   return svg
+}
+
+/** The whole floor as one Svg (tests and measuring; with many walkers it sheds walk frames to fit). */
+export function floorSvg(opts: SceneOpts = {}): string {
+  return buildFrame(opts, FULL)
+}
+
+/** The floor as the stacked frames the Office draws: each has its own size budget. */
+export function floorFrames(opts: SceneOpts = {}): string[] {
+  return FRAME_REGIONS.map(reg => buildFrame(opts, reg))
 }

@@ -2,7 +2,7 @@
 
 A [Claude Code](https://claude.com/claude-code) plugin that adds a live control surface to a session, and a pixel-art **Office** view where each agent is a character who sits at a desk, walks between rooms and hands work to a reviewer.
 
-> **Status: the Office is built** (wave 8: six desks, doors, a board-driven raised hand and stamp, reduced motion, mount tests). The last step is the maintainer's acceptance. See [docs/DESIGN.md](docs/DESIGN.md) for the plan and [docs/DECISIONS.md](docs/DECISIONS.md) for the reasons behind it.
+> **Status: the Office is built** (wave 8: six desks, doors, a board-driven raised hand and stamp, mount tests). The last step is the maintainer's acceptance. See [docs/DESIGN.md](docs/DESIGN.md) for the plan and [docs/DECISIONS.md](docs/DECISIONS.md) for the reasons behind it.
 
 ## What it does
 
@@ -19,7 +19,7 @@ A [Claude Code](https://claude.com/claude-code) plugin that adds a live control 
 
 ### The Office tab
 
-The Office draws a portrait floor in a three-quarter top-down view, in four rooms:
+The Office draws a portrait floor (as two stacked pictures that read as one, so each has its own size limit) in a three-quarter top-down view, in four rooms:
 
 - **Work floor**: six desks in two rows of three, with a whiteboard of plan notes and a five-bin progress terminal.
 - **Head's office**: the lead (your main chat), shown when it works or needs you.
@@ -28,7 +28,7 @@ The Office draws a portrait floor in a three-quarter top-down view, in four room
 
 Orchestrator events become movement. A plan appears as faded notes with Approve and Reject. A dispatch sends a worker to a desk. A hand-off carries a folder to the reviewer. An accepted item gets a stamp and moves to Done, and the progress bar rises. Doors open as people pass and close after them. Selecting a person uses the roster of buttons beside the picture; the speech panel shows that person's conversation.
 
-Under the operating system's reduced-motion setting, the looping idle animations give way to still frames. Otherwise animation is always on.
+Animation is always on.
 
 **Play demo** and **Stop demo** in the Office tab run a scripted 60-second sequence through the whole life of a plan, without touching the real board. Use it to see the Office before any work is running.
 

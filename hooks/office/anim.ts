@@ -262,7 +262,7 @@ export function planMoves(old: Board, next: Board, now: number, active: readonly
     const rework = newItem.get(id0)?.rework ?? 0
     const sentBack = !fresh && n !== undefined && is?.status === 'doing' && rework > (was?.rework ?? 0)
     if (sentBack || (fresh && rework > 0 && rework >= (oldItem.get(id0)?.rework ?? 0))) stops.push(notes())
-    if (fresh && STATION_BY_ID.get(n.station)?.kind === 'desk') stops.push({ station: 'whiteboard' })
+    if (fresh && STATION_BY_ID.get(n.station)?.kind === 'desk') stops.push({ station: 'board.take' })
     const from = o?.station ?? 'door.work'
     const to = n?.station ?? 'door.work'
     if (!stops.length && from === to) continue
@@ -373,7 +373,9 @@ export function trackSvg(t: Track, clock: number): string {
   const first = t.spans[0] as Span
   const times = [0, ...t.spans.map(s => s.t1)]
   const pts = [first.a, ...t.spans.map(s => s.b)]
-  let s = `<g transform="translate(${off(first.a)})"><animateTransform attributeName="transform" type="translate" values="${pts.map(off).join(';')}" keyTimes="${times.map(x => num(x / dur)).join(';')}" dur="${sec(dur)}" begin="${begin}" fill="freeze"/>`
+  let s = `<g transform="translate(${off(first.a)})"><animateTransform attributeName="transform" type="translate" values="${pts.map(off).join(';')}" keyTimes="${times.map(x => num(x / dur)).join(';')}" dur="${sec(dur)}" begin="${begin}" fill="freeze"/>` +
+    // the walker leaves the picture when the walk is over: whoever sits at the end is drawn by the scene at the right depth, behind the desk and the chair
+    `<set attributeName="opacity" to="0" begin="${sec(t.start + t.dur - clock)}" fill="freeze"/>`
   const endLook = t.end ? `p:${t.end}` : (t.hold ?? '')
   const looks = [...new Set([...t.spans.map(x => x.look), ...(endLook ? [endLook] : [])])]
   for (const look of looks) {
