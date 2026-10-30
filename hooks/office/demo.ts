@@ -117,6 +117,14 @@ const itemsAt = (t: number): Item[] =>
       it.owner = p.worker
       it.ownerKind = 'agent'
     }
+    if (p.status === 'done') {
+      // an accepted item keeps the worker that did it, as on a real board, so the stamp has someone to show on
+      const w = [...d.phases].reverse().find(q => q.from <= t && q.worker)?.worker
+      if (w) {
+        it.owner = w
+        it.ownerKind = 'agent'
+      }
+    }
     if (p.reviewer && (p.status === 'review' || p.status === 'done')) it.reviewerAgent = p.reviewer
     if (p.notes && p.status === 'done') it.reviewNotes = p.notes
     return it
@@ -134,7 +142,11 @@ const callsAt = (t: number, items: readonly Item[]): ToolCall[] => {
 }
 
 function peopleAt(t: number, items: readonly Item[]): Person[] {
-  const people = buildPeople({ items, calls: callsAt(t, items) })
+  // the stamp shows from the moment an item is accepted until the next change of the floor
+  let last = 0
+  for (const c of CHANGES) if (c <= t) last = c
+  const accepted = DEFS.filter(d => phaseAt(d, t).status === 'done' && phaseAt(d, t).from === last).map(d => d.id)
+  const people = buildPeople({ items, calls: callsAt(t, items), planState: planStateAt(t), accepted })
   // the manager is at the whiteboard from the proposal until the run is accepted
   const manager: Person = { id: 'manager', name: 'Seth Milchick', role: 'manager', activity: 'idle' }
   return t < 56 ? [...people.slice(0, 1), manager, ...people.slice(1)] : people

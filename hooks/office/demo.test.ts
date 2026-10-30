@@ -96,3 +96,10 @@ test('the demo walks a worker into the reviewer room and one to the break room, 
 test('same time, same state', () => {
   expect(demoState(37.5)).toEqual(demoState(37.5))
 })
+
+test('the head raises a hand while the plan awaits approval, and a worker shows the stamp when an item is accepted', () => {
+  expect(demoState(2).people.find(p => p.role === 'head')?.signal).toBe('hand')
+  expect(demoState(20).people.find(p => p.role === 'head')?.signal).toBe(undefined)
+  expect(demoState(47).people.some(p => p.signal === 'stamp')).toBe(true)
+  expect(demoState(20).people.some(p => p.signal === 'stamp')).toBe(false)
+})

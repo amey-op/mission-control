@@ -65,7 +65,7 @@ function seatAt(p: Person, station: string): Seat {
         ? { id: p.id, role: p.role, station, frame: 'type0', loop: busy ? 'type' : 'bob' }
         : { id: p.id, role: p.role, station, frame: 'front', loop: 'look' }
   if (p.itemId !== undefined) s.itemId = p.itemId
-  const b = bubbleFor(p.activity)
+  const b: BubbleKind | undefined = p.signal ?? bubbleFor(p.activity)
   if (b) s.bubble = b
   return s
 }

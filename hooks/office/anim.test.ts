@@ -253,3 +253,9 @@ test('a new extra worker comes in by the door and a leaving one walks out of it'
   expect(lookAt(out, trackEnd(out) + 1)).toBe('')
   expect(trackSvg(out, 100).endsWith('</g></g>')).toBe(true)
 })
+
+test('a signal on a person becomes the seat bubble, ahead of the tool bubble', () => {
+  const seats = stage([{ ...head, signal: 'hand' }, { ...worker('a', 'A'), signal: 'stamp', activity: 'bash' }])
+  expect(seats.find(s => s.id === 'head')?.bubble).toBe('hand')
+  expect(seats.find(s => s.id === 'agent:a')?.bubble).toBe('stamp')
+})

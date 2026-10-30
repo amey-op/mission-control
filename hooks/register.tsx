@@ -803,7 +803,19 @@ async function officeBoard($: EngineInterface) {
   const isShared = (await read($, boardViewAtom)) === 'shared' && shared.name !== null
   const items = isShared ? replayEvents(shared.events) : (board?.items ?? [])
   const now = await read($, nowAtom)
-  const people = buildPeople({ items, agents: await read($, agentsAtom), calls: now === null || now.isDone ? [] : [{ tool: now.tool }] })
+  // the stamp shows for items accepted in the last few seconds, or since the floor was last drawn
+  const prevFloor = await read($, officeFloorAtom)
+  const nowMs = await $.clock.now()
+  const accepted = items
+    .filter(i => i.status === 'done' && ((i.endedAt ?? 0) > nowMs - 6000 || prevFloor?.items.some(p => p.id === i.id && p.status !== 'done') === true))
+    .map(i => i.id)
+  const people = buildPeople({
+    items,
+    agents: await read($, agentsAtom),
+    calls: now === null || now.isDone ? [] : [{ tool: now.tool }],
+    ...(isShared || board === null ? {} : { planState: board.state }),
+    accepted,
+  })
   return { board, isShared, items, people }
 }
 
