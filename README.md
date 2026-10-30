@@ -1,10 +1,10 @@
 # Mission Control: Office
 
-A [Claude Code](https://claude.com/claude-code) plugin that adds a live control surface to a session, and, in progress, a pixel-art **Office** view where each agent is a character who sits, walks and hands work to a reviewer.
+A [Claude Code](https://claude.com/claude-code) plugin that adds a live control surface to a session, and a pixel-art **Office** view where each agent is a character who sits at a desk, walks between rooms and hands work to a reviewer.
 
-> **Status: work in progress.** The control surface (v0.4) is finished and tested. The Office view is being built in waves; what exists today is the groundwork: a camera mock, a people registry, a palette, and the click and drawing experiments. See [docs/DESIGN.md](docs/DESIGN.md) for the plan and what is done.
+> **Status: the Office is built** (wave 8: six desks, doors, a board-driven raised hand and stamp, reduced motion, mount tests). The last step is the maintainer's acceptance. See [docs/DESIGN.md](docs/DESIGN.md) for the plan and [docs/DECISIONS.md](docs/DECISIONS.md) for the reasons behind it.
 
-## What it does today
+## What it does
 
 | Part | What you get |
 |---|---|
@@ -15,7 +15,32 @@ A [Claude Code](https://claude.com/claude-code) plugin that adds a live control 
 | **Ledger** | Cost, tokens and time per task, with an orchestrated-versus-inline comparison. |
 | **Skills** | Click-to-insert skills and skills.sh discovery. |
 | **Git rule** | Choose what the orchestrator may do with git, including one branch and pull request per accepted item. |
-| **Office groundwork** (desktop tabs) | "Office spike" and "Camera mock": pixel rooms drawn as interactive SVG, with people sitting and walking. |
+| **Office** (desktop only) | A new **Office** tab in the pane. See below. |
+
+### The Office tab
+
+The Office draws a portrait floor in a three-quarter top-down view, in four rooms:
+
+- **Work floor**: six desks in two rows of three, with a whiteboard of plan notes and a five-bin progress terminal.
+- **Head's office**: the lead (your main chat), shown when it works or needs you.
+- **Reviewer's room**: where items are handed off for review.
+- **Break room**: where items go for rework, with the review notes.
+
+Orchestrator events become movement. A plan appears as faded notes with Approve and Reject. A dispatch sends a worker to a desk. A hand-off carries a folder to the reviewer. An accepted item gets a stamp and moves to Done, and the progress bar rises. Doors open as people pass and close after them. Selecting a person uses the roster of buttons beside the picture; the speech panel shows that person's conversation.
+
+Under the operating system's reduced-motion setting, the looping idle animations give way to still frames. Otherwise animation is always on.
+
+**Play demo** and **Stop demo** in the Office tab run a scripted 60-second sequence through the whole life of a plan, without touching the real board. Use it to see the Office before any work is running.
+
+### Switching the Office off
+
+Add this to `~/.claude/settings.json`:
+
+```json
+"office": { "enabled": false }
+```
+
+With this set, the Office tab is not offered, and a pane that was last on the Office (or on the old groundwork tabs) opens on the Work tab instead. Any other value, or no setting, leaves the Office on. The Office is never shown in the terminal, whatever the setting.
 
 ## Install
 
@@ -33,16 +58,20 @@ claude plugin validate .
 npx -y -p typescript tsc -p . --noEmit --noUnusedLocals
 ```
 
-All three must pass before a pull request is merged. See [CONTRIBUTING.md](CONTRIBUTING.md).
+The first three must pass before a pull request is merged. The scene tests enforce the 131072-character limit per scene; `scripts/svgbudget.js` prints a rough size breakdown on a stand-in layout and is not a gate. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ```
 .claude-plugin/plugin.json   plugin manifest
-hooks/register.tsx           entry: hooks, tools, pane and band
+hooks/register.tsx           entry: hooks, tools, pane, band, Office switch and demo
 hooks/board.ts, lib.ts       pure logic (plans, schedule, shared board, ledger)
 hooks/ui/                    pane and band drawing
-hooks/office/                the Office: spike, camera mock, people, hotspots
-theme/                       palette and reference notes for the Severance look
-scripts/                     small tools (transcript reader)
+hooks/office/                the Office: floor map, scene, people, animation, doors,
+                             whiteboard, progress, hotspots, demo, tests
+hooks/office/props/          furniture and door art
+hooks/office/sprites/        the nine characters
+theme/                       palette, cast, fonts and reference notes for the Severance look
+scripts/                     svgbudget.js (scene size), fontbake.js (font glyphs),
+                             tail-transcript.js (transcript reader)
 types/index.d.ts             mod state types
 docs/                        design, decisions
 ```

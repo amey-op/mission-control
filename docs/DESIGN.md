@@ -1,24 +1,28 @@
 # Design: the Office view
 
-The Office turns an orchestrated run into a small pixel-art workplace seen from slightly above, in the style of a classic top-down office floor. Each agent is a person; the plan is a whiteboard of sticky notes; hand-offs and rework are people walking between rooms.
+The Office turns an orchestrated run into a small pixel-art workplace seen from slightly above. Each agent is a person; the plan is a whiteboard of sticky notes; hand-offs and rework are people walking between rooms, and doors open as they pass.
 
 ## Scope
 - Pixel art only. Desktop only (the interactive `Svg` element does not exist in the terminal); the terminal keeps the existing tabs.
+- **Portrait floor**: the work floor across the top, the head's office and the reviewer's room side by side below it, the break room beside them. The floor map is 480 px wide (`hooks/office/map.ts`).
 - **One camera**: three-quarter top-down. Flat floors, each room's back wall drawn as a front-facing strip, furniture showing its top and front, people mostly front-facing. No isometric view, no zoom modes.
 - **Four rooms, only rooms where something happens**:
 
 | Room | Used when |
 |---|---|
-| Work floor (cubicles, CRTs, whiteboard, progress terminal) | an item is dispatched, worked on, or idle |
+| Work floor (six desks in two rows of three, CRTs, whiteboard, progress terminal) | an item is dispatched, worked on, or idle |
 | Head's office | the lead (your main chat) works, or needs you |
 | Reviewer's room | an item is handed off for review |
 | Break room | an item goes back for rework; the review notes are shown there |
 
-- No settings screen: animation is always on and character names are always shown.
+- **Six desks**: the work floor has room for six workers at once (`MAX_WORKERS` is the grid size). A seventh worker would take the visitor seat in the head's office, since no desk is left.
+- **Doors**: each of the four doors has a closed leaf at rest and open-door art drawn over it by the scene. A door swings open just before a walker reaches it and closes shortly after they pass.
+- **No settings screen**: character names are always shown. Animation is always on, except that the operating system's reduced-motion setting swaps the looping idle animations for still frames.
+- **Off switch**: `office.enabled: false` in `~/.claude/settings.json` removes the Office tab. See the README.
 - Zero extra model calls. The only added tokens are a one-line role persona in each worker brief.
 
 ## Cast
-Nine roles map to nine characters: head, manager, researcher, marketer, designer, builder, analyst, writer, reviewer. Sprites are 24 by 32 pixels, drawn for the camera angle (front view, with side and back views only where walking needs them): a 4-frame walk, a typing pose, a pointing pose, a carrying pose and an alert pose. Likeness comes from hair, silhouette, outfit and badge, not faces. Reference notes live in `theme/REFERENCES.md`; sampled colours in `theme/palette.ts`.
+Nine roles map to nine characters: head, manager, researcher, marketer, designer, builder, analyst, writer, reviewer. Sprites are 24 by 32 pixels, drawn for the camera angle (front view, with side and back views only where walking needs them): a 4-frame walk with four leg frames, a typing pose, a pointing pose, a carrying pose and an alert pose. Likeness comes from hair, silhouette, outfit and badge, not faces. Reference notes live in `theme/REFERENCES.md`; sampled colours in `theme/palette.ts`.
 
 ## How orchestrator events show up
 | Event | In the Office |
@@ -27,19 +31,25 @@ Nine roles map to nine characters: head, manager, researcher, marketer, designer
 | dispatch | the manager points; the worker takes a note and walks to a desk |
 | working | typing pose and a bubble for the tool in use |
 | hand-off | the worker carries a folder to the reviewer's room |
-| accepted | a stamp; the note moves to Done; the progress bar rises |
+| accepted | a stamp, driven by the real board; the note moves to Done; the progress bar rises |
 | rework | the worker goes to the break room |
-| needs you | the head raises a hand |
+| needs you | the head raises a hand, driven by the real board |
 | run complete | the terminal shows 100% and the cost summary |
 | idle | people stay at their desks with a small idle loop |
 
+The raised hand and the stamp come from the shared board's state, not from guesses about timing. Walks are continuous: a worker's route is planned from the desk, the doors and the rooms it crosses.
+
 ## How it is drawn
-- Each scene is one interactive `Svg` of at most 131072 characters, with animation done by SMIL inside the markup (the sandboxed frame allows no script). The pane never redraws to animate; a redraw passes the current loop clock so animations resume rather than restart.
-- Clicks cannot attach to parts of an `Svg`. Selection uses a roster of real buttons next to the picture (`hooks/office/hotspots.tsx`; the invisible-overlay variant is only partly feasible because the plugin cannot learn the drawn size).
+- Each scene is one interactive `Svg` of at most 131072 characters, drawn at a whole-number scale; the frame is given both a width and a height from the pane's size, since a frame missing either keeps the browser's small default. The scene tests enforce the limit.
+- Animation is done by SMIL inside the markup (the sandboxed frame allows no script). Frames toggle `opacity`, not `visibility`.
+- Text in a scene uses Silkscreen at its native 8 px (or 16). Display fonts are for large titles only.
+- The pane never redraws to animate. A redraw reloads the picture's frame and restarts its animations, which shows as flicker, so the Office draws only at each change and once when its walks end. A redraw passes the current loop clock so animations resume rather than restart.
+- Clicks cannot attach to parts of an `Svg`. Selection uses a roster of real buttons next to the picture (`hooks/office/hotspots.tsx`; the invisible-overlay variant is not feasible because the plugin cannot learn the drawn size).
 - Who is on the floor comes from `hooks/office/people.ts`, derived from plan items and running subagents.
+- **Play demo** replaces the live floor with a scripted 60-second run (`hooks/office/demo.ts`) without touching the real board.
 
 ## Work breakdown
-The build is split into small items with dependencies, run by the orchestrator in waves of at most four workers, with human gates between art and motion steps. Status:
+The build was split into small items with dependencies, run by the orchestrator in waves of at most four workers, with human gates between art and motion steps. Status:
 
 | Item | What | State |
 |---|---|---|
@@ -60,19 +70,19 @@ The build is split into small items with dependencies, run by the orchestrator i
 | W1, W2 | Whiteboard and the five-bin progress terminal | done |
 | I1 to I3 | Selection roster, CRT conversation panel, Approve and Reject | done |
 | D4, X1 | Scripted demo run and the Office tab (first desktop tab, kill switch, fallback) | done |
-| P1 to P4 | Portrait floor, fixed cast with real hand-off and rework walks, continuous walks with four leg frames | done (P4 awaiting merge) |
-| Q1 | Six desks instead of nine on the work floor | next |
-| Q2 | Doors that open and close as people come and go | next |
-| Q3 | Raised hand and stamp driven by the real board | next |
-| H1 | Performance with six people and twelve notes; reduced-motion path | after Q1 to Q3 |
-| H2 | Desktop mount tests, visual checks, full test run | after H1 |
-| X3 | Final README, design and decision docs, how to switch the Office off | after H2 |
-| H3 | Acceptance by the maintainer | last |
+| P1 to P4 | Portrait floor, fixed cast with real hand-off and rework walks, continuous walks with four leg frames | done |
+| Q1 | Six desks instead of nine on the work floor | done |
+| Q2 | Doors that open and close as people come and go | done |
+| Q3 | Raised hand and stamp driven by the real board | done |
+| H1 | Performance with six people and twelve notes; reduced-motion path | done |
+| H2 | Desktop mount tests (empty board and a real proposed board), visual checks, full test run | done |
+| X3 | Final README, design and decision docs, how to switch the Office off | done |
+| H3 | Acceptance by the maintainer | pending |
 
-Human gates (all passed so far): camera angle, art sheets and fonts, the empty floor, and the scripted run. The last gate is acceptance (H3).
+Human gates (all passed): camera angle, art sheets and fonts, the empty floor, and the scripted run. The last gate is acceptance (H3).
 
 ## Risks
-- A redraw reloads the picture's frame and restarts its animations, which shows as flicker. The Office therefore draws only at each change and once when its walks end.
-- The 131072-character limit per scene.
-- Art volume: nine characters with every frame was the main time risk (done).
+- A redraw reloads the picture's frame and restarts its animations, which shows as flicker. The Office therefore draws only at each change (see above).
+- The 131072-character limit per scene; the scene tests enforce it (`scripts/svgbudget.js` gives a rough breakdown).
+- Art volume was the main time risk; nine characters with every frame is done.
 - The theme copies a TV show's look; see the README note and keep it in `theme/`.
