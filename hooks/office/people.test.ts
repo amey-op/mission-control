@@ -48,7 +48,7 @@ test('workers take their role character and hold their item', () => {
   })
   expect(p.map(x => x.name)).toEqual(['Harmony Cobel', 'Irving B.', 'Mark S.'])
   expect(p[0]!.activity).toBe('bash')
-  expect(p[1]!.id).toBe('agent:a1')
+  expect(p[1]!.id).toBe('worker:A')
   expect(p[1]!.itemId).toBe('A')
   expect(p[1]!.activity).toBe('read')
   expect(p[2]!.activity).toBe('edit')
@@ -65,16 +65,33 @@ test('duplicate roles are numbered, ids stay distinct', () => {
   expect(new Set(p.map(x => x.id)).size).toBe(4)
 })
 
-test('reviewers are Ms. Casey; done or chat-owned items add nobody', () => {
+test('there is one Ms. Casey for every reviewer; done or chat-owned items add nobody', () => {
   const items = [
     mk('A', { status: 'review', reviewerAgent: 'r1' }),
     mk('B', { status: 'review', reviewerAgent: 'r2' }),
     mk('C', { status: 'done', owner: 'a9', ownerKind: 'agent' }),
     mk('D', { owner: 'chat1', ownerKind: 'chat' }),
   ]
-  const p = buildPeople({ items })
-  expect(p.slice(1).map(x => x.name)).toEqual(['Ms. Casey', 'Ms. Casey 2'])
+  const p = buildPeople({ items, calls: [{ tool: 'Grep', agentId: 'r2' }] })
+  expect(p.slice(1).map(x => x.name)).toEqual(['Ms. Casey'])
+  expect(p[1]!.id).toBe('reviewer')
   expect(p[1]!.itemId).toBe('A')
+  expect(p[1]!.activity).toBe('search')
+  // a running reviewer agent joins her rather than adding another
+  const q = buildPeople({ items, agents: [{ id: 'r3', type: 'reviewer', description: '', status: 'running' }] })
+  expect(q.filter(x => x.role === 'reviewer').length).toBe(1)
+})
+
+test('a worker is one person through doing, review and rework, waiting in review', () => {
+  const doing = mk('A', { role: 'writer', owner: 'w1', ownerKind: 'agent' })
+  const review = { ...doing, status: 'review' as const, reviewerAgent: 'r1' }
+  const rework = { ...doing, rework: 1, owner: 'w2' }
+  const [a, b, c] = [doing, review, rework].map(it => buildPeople({ items: [it] }).find(x => x.role === 'writer'))
+  expect([a?.id, b?.id, c?.id]).toEqual(['worker:A', 'worker:A', 'worker:A'])
+  expect([a?.waiting, b?.waiting, c?.waiting]).toEqual([undefined, true, undefined])
+  expect(b?.activity).toBe('idle')
+  expect(c?.agentId).toBe('w2')
+  expect(buildPeople({ items: [{ ...doing, status: 'done' }] }).length).toBe(1)
 })
 
 test('running subagents without an item still appear once', () => {
@@ -85,6 +102,6 @@ test('running subagents without an item still appear once', () => {
     { id: 'y', type: 'analyst', description: '', status: 'done' },
   ]
   const p = buildPeople({ items, agents })
-  expect(p.map(x => x.id)).toEqual(['head', 'agent:a1', 'agent:x'])
+  expect(p.map(x => x.id)).toEqual(['head', 'worker:A', 'agent:x'])
   expect(p[2]!.name).toBe('Petey K.')
 })

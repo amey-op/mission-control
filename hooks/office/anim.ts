@@ -13,20 +13,24 @@ import type { BubbleKind } from './bubbles'
 import type { Person } from './people'
 import type { Item, Role } from '../../types'
 
-/** Walking speed in floor pixels per second. */
-export const SPEED = 48
+/** Walking speed in floor pixels per second: a brisk walk, so a hand-off and a rework round trip fit in the
+ *  time a review takes (crossing the portrait floor is about five seconds). */
+export const SPEED = 96
 /** How long each of the four walk frames shows. */
 export const STEP_SECONDS = 0.15
 /** Standing up before a walk, and turning to sit after it. */
 export const STAND_SECONDS = 0.4
 /** Stop at the whiteboard, the inbox or the break room. */
 export const PAUSE_SECONDS = 1.2
+/** Sitting with the review notes in the break room before going back to rework. */
+export const NOTES_SECONDS = 3
 
 /** Idle loops: a 1px shuffle in the chair, typing, or glancing aside while standing. */
 export type Loop = 'bob' | 'type' | 'look'
 
-/** One person at rest. `id` is the person id, or `idle:<role>` for a stand-in when nobody of that role is active. */
-export type Seat = { id: string; role: Role; station: string; frame: Frame; loop?: Loop; itemId?: string; bubble?: BubbleKind }
+/** One person at rest. `id` is the person id, or `idle:<role>` for a stand-in when nobody of that role is active.
+ *  `desk` is the desk a worker keeps while they wait in the reviewer's room. */
+export type Seat = { id: string; role: Role; station: string; frame: Frame; loop?: Loop; itemId?: string; bubble?: BubbleKind; desk?: string }
 
 /** Who is at which station when nothing is happening: six workers at desks, the head, the reviewer, and the manager by the whiteboard. */
 export const IDLE_SEATS: Seat[] = [
@@ -43,6 +47,9 @@ export const IDLE_SEATS: Seat[] = [
 
 const HOME = new Map(IDLE_SEATS.map(s => [s.role, s.station]))
 const SPARE: string[] = ['visitor', 'break.0', 'break.1', 'terminal', 'inbox']
+/** Where workers wait in the reviewer's room while their item is reviewed, in turn; anyone past these waits at their desk. */
+export const WAIT_SPOTS: readonly string[] = ['inbox', 'door.reviewer']
+const isDesk = (st: string | undefined): boolean => st !== undefined && STATION_BY_ID.get(st)?.kind === 'desk'
 
 // ---------------------------------------------------------------- where people rest
 
@@ -64,7 +71,8 @@ function seatAt(p: Person, station: string): Seat {
 /**
  * Where everyone rests: the harness at the head's desk, the first manager at the whiteboard, the first reviewer
  * at the reviewer's desk, workers at desks (a desk they already had, else their role's home desk, else a spare
- * one), and an idle stand-in for every role nobody holds. `prev` maps person id to the station they had.
+ * one), and an idle stand-in for every role nobody holds. A waiting worker (item in review) keeps their desk
+ * but stands in the reviewer's room (WAIT_SPOTS). `prev` maps person id to the station, or the kept desk, they had.
  */
 export function stage(people: readonly Person[], prev: ReadonlyMap<string, string> = new Map()): Seat[] {
   const out = new Map<string, Seat>()
@@ -74,9 +82,21 @@ export function stage(people: readonly Person[], prev: ReadonlyMap<string, strin
   // stand-ins keep their home stations
   const idle = IDLE_SEATS.filter(s => !lead.has(s.role))
   for (const s of idle) used.add(s.station)
+  // the reviewer's room spots go to waiting workers in order
+  const wait = new Map<string, string>()
+  for (const p of people) {
+    const spot = p.waiting && p.id !== 'head' ? WAIT_SPOTS[wait.size] : undefined
+    if (spot) {
+      wait.set(p.id, spot)
+      used.add(spot)
+    }
+  }
   const put = (p: Person, station: string) => {
     used.add(station)
-    out.set(p.id, seatAt(p, station))
+    const spot = wait.get(p.id)
+    const s = seatAt(p, spot ?? station)
+    if (spot !== undefined && isDesk(station)) s.desk = station
+    out.set(p.id, s)
   }
   const isLead = (p: Person) => lead.get(p.role) === p.id
   const rest: Person[] = []
@@ -91,7 +111,7 @@ export function stage(people: readonly Person[], prev: ReadonlyMap<string, strin
   const later: Person[] = []
   for (const p of rest) {
     const had = prev.get(p.id)
-    if (free(had) && STATION_BY_ID.has(had)) put(p, had)
+    if (free(had) && STATION_BY_ID.has(had) && (isDesk(had) || !wait.has(p.id))) put(p, had)
     else later.push(p)
   }
   const last: Person[] = []
@@ -124,7 +144,8 @@ export function facing(a: Point, b: Point): Dir {
   return b.y < a.y ? 'U' : 'D'
 }
 
-export type Stop = { station: string; carry?: boolean }
+/** A stop on a walk. A stop that is not the last pauses for `pause` seconds (PAUSE_SECONDS) in pose `look`. */
+export type Stop = { station: string; carry?: boolean; pause?: number; look?: string }
 
 const at = (id: string): Point => {
   const s = STATION_BY_ID.get(id)
@@ -152,7 +173,7 @@ export function buildTrack(id: string, role: Role, start: number, from: string, 
       if (d(a, b) > 0) push(a, b, d(a, b) / SPEED, (s.carry ? 'c' : '') + facing(a, b))
     }
     cur = s.station
-    if (i < stops.length - 1) push(at(cur), at(cur), PAUSE_SECONDS, s.carry ? 'p:carryF1' : 'p:front')
+    if (i < stops.length - 1) push(at(cur), at(cur), s.pause ?? PAUSE_SECONDS, s.look ?? (s.carry ? 'p:carryF1' : 'p:front'))
   })
   if (end) push(at(cur), at(cur), STAND_SECONDS, 'p:front')
   return { id, role, start, dur: t, spans, end, from, to: cur }
@@ -190,13 +211,15 @@ export type Plan = { seats: Seat[]; tracks: Track[] }
  * Who moves where when the board goes from `old` to `next` at clock `now`. People keep their identity across
  * the change; a new person takes over the idle stand-in of their role (and walks from there), anyone else
  * comes in through the work-room door, and people who go away walk back to their stand-in's seat or out of
- * the door. On the way: a hand-off carries the folder to the inbox, a rework goes by the break room, and a
- * new note is picked up at the whiteboard. A walk that is still under way when the board changes again is
- * finished first, so nobody jumps. `active` is the previous plan's tracks.
+ * the door. On the way: a hand-off carries the folder into the reviewer's room (the worker drops it in the
+ * inbox and waits there while it is reviewed), a rework walks to the break room to read the notes and then
+ * back to the desk, an accepted item sends the worker back to the desk, and a new note is picked up at the
+ * whiteboard. A walk that is still under way when the board changes again is finished first, so nobody
+ * jumps. `active` is the previous plan's tracks.
  */
 export function planMoves(old: Board, next: Board, now: number, active: readonly Track[] = []): Plan {
   const oldSeats = old.seats ? [...old.seats] : stage(old.people)
-  const seats = stage(next.people, new Map(oldSeats.map(s => [s.id, s.station])))
+  const seats = stage(next.people, new Map(oldSeats.map(s => [s.id, s.desk ?? s.station])))
   const oldItem = new Map(old.items.map(i => [i.id, i]))
   const newItem = new Map(next.items.map(i => [i.id, i]))
   const live = active.filter(t => trackEnd(t) > now)
@@ -222,20 +245,26 @@ export function planMoves(old: Board, next: Board, now: number, active: readonly
   }
   for (const o of oldSeats) if (!taken.has(o.id)) pairs.push([o, undefined])
 
+  let breaks = 0
+  const notes = (): Stop => ({ station: breaks++ % 2 ? 'break.1' : 'break.0', pause: NOTES_SECONDS, look: 'p:carryF1' })
   for (const [o, n] of pairs) {
     const stops: Stop[] = []
     const held = o?.itemId
-    const handed = held !== undefined && held !== n?.itemId && ['review', 'done'].includes(newItem.get(held)?.status ?? '')
+    const was = held === undefined ? undefined : oldItem.get(held)
+    const is = held === undefined ? undefined : newItem.get(held)
+    // hand-off: the item just left Doing, so its folder goes to the reviewer's inbox
+    const handed = is !== undefined && ['review', 'done'].includes(is.status) && (was === undefined ? held !== n?.itemId : was.status === 'doing')
     if (handed) stops.push({ station: 'inbox', carry: true })
     const fresh = n?.itemId !== undefined && n.itemId !== held
     const id0 = n?.itemId as string
     const rework = newItem.get(id0)?.rework ?? 0
-    if (fresh && rework > 0 && rework >= (oldItem.get(id0)?.rework ?? 0)) stops.push({ station: 'break.0' })
+    const sentBack = !fresh && n !== undefined && is?.status === 'doing' && rework > (was?.rework ?? 0)
+    if (sentBack || (fresh && rework > 0 && rework >= (oldItem.get(id0)?.rework ?? 0))) stops.push(notes())
     if (fresh && STATION_BY_ID.get(n.station)?.kind === 'desk') stops.push({ station: 'whiteboard' })
     const from = o?.station ?? 'door.work'
     const to = n?.station ?? 'door.work'
     if (!stops.length && from === to) continue
-    stops.push({ station: to })
+    if (stops[stops.length - 1]?.station !== to) stops.push({ station: to })
     const id = n?.id ?? (o as Seat).id
     // finish a walk already under way first, and let it carry the new id so the scene draws one person
     let start = now
