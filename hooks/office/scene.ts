@@ -348,8 +348,9 @@ function buildFrame(opts: SceneOpts, reg: Region): string {
       `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 ${reg.y0} ${FLOOR_W} ${reg.y1 - reg.y0}" width="${FLOOR_W * 2}" height="${(reg.y1 - reg.y0) * 2}" shape-rendering="crispEdges" style="image-rendering:pixelated">` +
       defs +
       st.body +
-      doorsSvg(tracks, clock, [reg.y0, reg.y1]) +
       people +
+      // over the closed doors (which are wall props among the people layer), under anyone walking through
+      doorsSvg(tracks, clock, [reg.y0, reg.y1]) +
       walks +
       flicker(clock, reg) +
       '</svg>',
