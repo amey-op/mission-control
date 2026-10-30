@@ -72,8 +72,8 @@ test('the Office mounts on the desktop with sized Svgs, plays the demo and picks
   await ui.press({ key: 'tab-office' })
   await ui.drawn()
   const svgs = await ui.findAll({ type: 'Svg' })
-  if (svgs.length !== 4) throw new Error(JSON.stringify((await ui.findAll({ type: 'Text' })).map(t => (t as unknown as { text: string }).text).slice(0, 8)))
-  expect(svgs.length).toBe(4)
+  if (svgs.length !== 2) throw new Error(JSON.stringify((await ui.findAll({ type: 'Text' })).map(t => (t as unknown as { text: string }).text).slice(0, 8)))
+  expect(svgs.length).toBe(2)
   for (const s of svgs) {
     expect(typeof s.props.width).toBe('number')
     expect(typeof s.props.height).toBe('number')
@@ -82,7 +82,7 @@ test('the Office mounts on the desktop with sized Svgs, plays the demo and picks
   await ui.press({ key: 'office-play' })
   await ui.drawn()
   expect(await ui.find({ type: 'Text', text: /DEMO · proposed/ })).toBeDefined()
-  // proposed: Approve and Reject show under the whiteboard
+  // proposed: Approve and Reject show above the floor
   expect(await ui.find({ type: 'Button', key: 'approve-yes' })).toBeDefined()
   await clock.advance(20000)
   await ui.drawn()
@@ -124,7 +124,7 @@ test('the Office with no plan and no demo draws the empty floor, no demo line, n
   await ui.drawn()
   await ui.press({ key: 'tab-office' })
   await ui.drawn()
-  expect((await ui.findAll({ type: 'Svg' })).length).toBe(4)
+  expect((await ui.findAll({ type: 'Svg' })).length).toBe(2)
   expect(await ui.find({ type: 'Button', key: 'office-play' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /DEMO/ })).toBe(undefined)
   expect(await ui.find({ type: 'Button', key: 'approve-yes' })).toBe(undefined)
@@ -152,7 +152,7 @@ test('the Office draws a real proposed board: sized Svgs, Approve shown, no demo
   await ui.press({ key: 'tab-office' })
   await ui.drawn()
   const svgs = await ui.findAll({ type: 'Svg' })
-  expect(svgs.length).toBe(4)
+  expect(svgs.length).toBe(2)
   for (const s of svgs) {
     expect(typeof s.props.width).toBe('number')
     expect(typeof s.props.height).toBe('number')
@@ -162,4 +162,24 @@ test('the Office draws a real proposed board: sized Svgs, Approve shown, no demo
   expect(await ui.find({ type: 'Text', text: /could not draw/ })).toBe(undefined)
   await ui.unmount()
   await band.unmount()
+})
+
+test('the whiteboard and the terminal are on their own tab, sized, with Approve while a plan waits', async ($, on) => {
+  mock.clock(on)
+  const ui = (await $.ui.mount({ ...PANE, surface: 'desktop' } as never)) as unknown as Ui
+  await ui.drawn()
+  expect(await ui.find({ type: 'Button', key: 'tab-whiteboard' })).toBeDefined()
+  await ui.press({ key: 'tab-whiteboard' })
+  await ui.drawn()
+  const svgs = await ui.findAll({ type: 'Svg' })
+  expect(svgs.length).toBe(2)
+  for (const s of svgs) {
+    expect(typeof s.props.width).toBe('number')
+    expect(typeof s.props.height).toBe('number')
+  }
+  expect(await ui.find({ type: 'Button', key: 'office-play' })).toBeDefined()
+  await ui.press({ key: 'office-play' })
+  await ui.drawn()
+  expect(await ui.find({ type: 'Button', key: 'approve-yes' })).toBeDefined()
+  await ui.unmount()
 })

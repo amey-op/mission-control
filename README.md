@@ -32,6 +32,10 @@ Animation is always on.
 
 **Play demo** and **Stop demo** in the Office tab run a scripted 60-second sequence through the whole life of a plan, without touching the real board. Use it to see the Office before any work is running.
 
+### The Whiteboard tab
+
+Next to the Office tab, the **Whiteboard** tab shows the plan's sticky notes (To do, Doing, Review, Done) and the five-bin refinement terminal at a readable size, with Approve and Reject while a plan waits. They live on their own tab so the floor can use the whole width of the pane.
+
 ### Switching the Office off
 
 Add this to `~/.claude/settings.json`:

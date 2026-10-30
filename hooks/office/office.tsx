@@ -128,19 +128,18 @@ function drawDemoBar(kit: OfficeKit, d: OfficeData, a: OfficeActions): JSX.Eleme
   )
 }
 
-/** The whole Office tab. Throws only if a part does; the caller falls back to the classic Board then. */
+/** The Office tab: the floor at the full width of the pane, a strip to approve or reject a waiting plan, and the
+ *  roster and CRT for whoever is picked. The whiteboard and the terminal have their own tab (drawBoardTab). Throws only
+ *  if a part does; the caller falls back to the classic Board then. */
 export function drawOffice(kit: OfficeKit, d: OfficeData, a: OfficeActions): JSX.Element {
   const { Box, Svg } = kit
-  const row = splitRow(d.px)
-  const wb = layout(d.items)
   // the floor is two stacked frames (each with its own size budget), drawn with no gap so they read as one picture
   const floor = floorFrames({ clock: d.clock, seats: d.seats, tracks: d.tracks })
-  const board = whiteboardSvg(d.items, d.moves)
-  const terminal = mdrSvg(d.goal || 'NO PLAN', d.items)
   const approve = drawApprove(kit, { state: d.state, goal: d.goal, itemCount: d.items.length }, { approve: a.approve, reject: a.reject })
   return (
     <Box flexDirection="column" gap={1} key="office">
       {drawDemoBar(kit, d, a)}
+      {approve}
       <Box key="office-floor" flexDirection="column">
         {FRAME_REGIONS.map((reg, i) => (
           <Svg
@@ -152,15 +151,29 @@ export function drawOffice(kit: OfficeKit, d: OfficeData, a: OfficeActions): JSX
           />
         ))}
       </Box>
-      <Box key="office-row" columnGap={2}>
-        <Box key="office-wb" flexDirection="column" gap={1}>
-          <Svg key="office-whiteboard" source={board} alt="The whiteboard: the plan's notes in To do, Doing, Review and Done" {...svgSize(row.board, wb.width, wb.height)} isInteractive />
-          {approve}
-        </Box>
-        <Svg key="office-terminal" source={terminal} alt="The refinement terminal: the plan as five bins and a progress bar" {...svgSize(row.terminal, MDR_W, MDR_H)} isInteractive />
-      </Box>
       {drawHit(kit, { people: d.people, items: d.items, selected: d.selected }, { select: a.select })}
       {d.crt === null ? null : drawCrt(kit, { name: d.crt.name, messages: d.crt.messages }, { steer: a.steer })}
+    </Box>
+  )
+}
+
+/** The Whiteboard tab: the plan's sticky notes and the refinement terminal side by side, with Approve and Reject. They
+ *  live on their own tab so the floor can use the whole pane. */
+export function drawBoardTab(kit: OfficeKit, d: OfficeData, a: OfficeActions): JSX.Element {
+  const { Box, Svg } = kit
+  const row = splitRow(d.px)
+  const wb = layout(d.items)
+  const board = whiteboardSvg(d.items, d.moves)
+  const terminal = mdrSvg(d.goal || 'NO PLAN', d.items)
+  const approve = drawApprove(kit, { state: d.state, goal: d.goal, itemCount: d.items.length }, { approve: a.approve, reject: a.reject })
+  return (
+    <Box flexDirection="column" gap={1} key="office-boards">
+      {drawDemoBar(kit, d, a)}
+      {approve}
+      <Box key="office-row" columnGap={2}>
+        <Svg key="office-whiteboard" source={board} alt="The whiteboard: the plan's notes in To do, Doing, Review and Done" {...svgSize(row.board, wb.width, wb.height)} isInteractive />
+        <Svg key="office-terminal" source={terminal} alt="The refinement terminal: the plan as five bins and a progress bar" {...svgSize(row.terminal, MDR_W, MDR_H)} isInteractive />
+      </Box>
     </Box>
   )
 }
