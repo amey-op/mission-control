@@ -4,12 +4,13 @@ import { FLOOR_H, FLOOR_W, ROOMS, PLACED, STATIONS } from './map'
 import { measureText } from './pixeltext'
 import { ROOM_TITLES } from './props/index'
 import { CHANGES, demoState } from './demo'
-import { FLICKER_SECONDS, IDLE_SEATS, SIGN_FONT, compactRects, floorFrames, floorSvg, shareBodies } from './scene'
+import { FLICKER_SECONDS, IDLE_SEATS, SIGN_FONT, compactRects, floorFrames, floorSvg, shareBodies, wallNotes } from './scene'
 import { spriteDefs } from './sprites/index'
 import { STEP_PX, STEP_SECONDS, SPEED, buildTrack, clipTrack, cycleDef, planMoves, positionAt, settle, spansIn, trackEnd } from './anim'
 import type { Span } from './anim'
 import type { Person } from './people'
-import type { Item } from '../../types'
+import type { Item, Status } from '../../types'
+import { NOTE_FILL } from './whiteboard'
 
 test('the floor svg is under the 131072 character budget', () => {
   expect(floorSvg().length < 131072).toBe(true)
@@ -242,4 +243,15 @@ test('image mode walks in whole pixel steps and leaves out the light flicker', (
   const glide = floorSvg({ clock: 0, seats: IDLE_SEATS, tracks: [t] })
   expect(glide.includes('type="translate" calcMode="discrete"')).toBe(false)
   expect(glide.includes(`dur="${FLICKER_SECONDS}s"`)).toBe(true)
+})
+
+test('the wall whiteboard shows one sticky note per plan item, by status, with a red corner on reworked ones', () => {
+  const item = (id: string, status: Status, rework = 0) => ({ id, title: id, goal: id, files: [], deps: [], tier: 'sonnet', size: 'S', check: '', status, rework, notes: '' }) as Item
+  const notes = [item('A', 'todo'), item('B', 'doing', 1), item('C', 'doing'), item('D', 'done')]
+  const wall = wallNotes(notes, 0, 0)
+  expect(wall.split(NOTE_FILL.doing).length - 1).toBe(2)
+  expect(wall.split(NOTE_FILL.todo).length - 1).toBe(1)
+  expect(wall.split('#C0392B').length - 1).toBe(1)
+  expect(floorSvg({ notes })).toContain(NOTE_FILL.done)
+  expect(floorSvg()).not.toContain(NOTE_FILL.done)
 })
