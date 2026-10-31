@@ -136,6 +136,8 @@ declare module 'claude-code' {
       officeFloor: OfficeFloor | null
       /** clock ms when the scripted demo started, null when it is not playing */
       officeDemo: number | null
+      /** draw the Office pictures as plain images instead of frames (an experiment: a frame blinks when swapped) */
+      officeImage: boolean
     }
   }
 }

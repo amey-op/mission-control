@@ -125,6 +125,7 @@ const PX_PER_COLUMN = 7.5
 const officeSelAtom = atom({ plugin: 'mission-control', key: 'officeSel' } as const, null as OfficeSel)
 const officeFloorAtom = atom({ plugin: 'mission-control', key: 'officeFloor' } as const, null as OfficeFloor | null)
 const officeDemoAtom = atom({ plugin: 'mission-control', key: 'officeDemo' } as const, null as number | null)
+const officeImageAtom = atom({ plugin: 'mission-control', key: 'officeImage' } as const, false as boolean)
 
 const rulesAtom = atom({ plugin: 'mission-control', key: 'rules' } as const, { git: 'leave' } as Rules)
 
@@ -842,6 +843,7 @@ async function officeData($: EngineInterface, px: number): Promise<OfficeData> {
       selected,
       crt: name === null ? null : { name, messages: demoMessages(selected, d.people, d.items) },
       demo: { stage: d.stage, t: d.t },
+      imageMode: await read($, officeImageAtom),
     }
   }
   const { board, isShared, items, people } = await officeBoard($)
@@ -864,6 +866,7 @@ async function officeData($: EngineInterface, px: number): Promise<OfficeData> {
     selected,
     crt: name === null ? null : { name, messages: await readCrt($, who) },
     demo: null,
+    imageMode: await read($, officeImageAtom),
   }
 }
 
@@ -1407,6 +1410,7 @@ export const register: Register = on => {
           steer: note => steerOffice($, selectedPerson(d.selected, d.people), note),
           playDemo: () => playDemo($),
           stopDemo: () => stopDemo($),
+          toggleImage: () => update($, officeImageAtom, v => !v),
         })
       } catch (err) {
         body = (
@@ -1427,6 +1431,7 @@ export const register: Register = on => {
           steer: note => steerOffice($, selectedPerson(d.selected, d.people), note),
           playDemo: () => playDemo($),
           stopDemo: () => stopDemo($),
+          toggleImage: () => update($, officeImageAtom, v => !v),
         })
       } catch (err) {
         body = <Text dimColor>{`The whiteboard could not draw (${err instanceof Error ? err.message : String(err)}).`}</Text>

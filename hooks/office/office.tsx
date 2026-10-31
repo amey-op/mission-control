@@ -41,6 +41,8 @@ export type OfficeData = {
   crt: { name: string; messages: readonly TranscriptMessage[] | null } | null
   /** the demo while it plays, null for the real board */
   demo: { stage: DemoStage; t: number } | null
+  /** pictures drawn as plain images instead of frames (an experiment: swapping a frame blinks) */
+  imageMode?: boolean
 }
 
 export type OfficeActions = {
@@ -50,6 +52,7 @@ export type OfficeActions = {
   steer: (note: string) => void
   playDemo: () => void
   stopDemo: () => void
+  toggleImage?: () => void
 }
 
 /** gap between the whiteboard and the terminal, CSS pixels */
@@ -115,18 +118,25 @@ export function demoMessages(sel: OfficeSel, people: readonly Person[], items: r
 /** The demo control line: Play demo, or the stage and seconds with Stop. */
 function drawDemoBar(kit: OfficeKit, d: OfficeData, a: OfficeActions): JSX.Element {
   const { Box, Button, Text } = kit
+  // frame or image: which way the pictures are drawn, so the two can be compared on screen
+  const mode = a.toggleImage ? <Button key="office-picture" label={d.imageMode ? 'Pictures: image' : 'Pictures: frame'} plain dimColor onPress={() => a.toggleImage?.()} /> : null
   return d.demo === null ? (
     <Box key="office-demo" columnGap={2}>
       <Button key="office-play" label="Play demo" onPress={() => a.playDemo()} />
       <Text dimColor>A scripted plan through every stage, 60 seconds.</Text>
+      {mode}
     </Box>
   ) : (
     <Box key="office-demo" columnGap={2}>
       <Button key="office-stop" label="Stop demo" onPress={() => a.stopDemo()} />
       <Text>{`DEMO · ${d.demo.stage} · ${Math.min(DEMO_SECONDS, Math.floor(d.demo.t))}s / ${DEMO_SECONDS}s`}</Text>
+      {mode}
     </Box>
   )
 }
+
+/** A frame (interactive) unless image mode is on: an image is not a frame, so swapping it may not blink. */
+const live = (d: OfficeData): { isInteractive?: true } => (d.imageMode ? {} : { isInteractive: true })
 
 /** The Office tab: the floor at the full width of the pane, a strip to approve or reject a waiting plan, and the
  *  roster and CRT for whoever is picked. The whiteboard and the terminal have their own tab (drawBoardTab). Throws only
@@ -147,7 +157,7 @@ export function drawOffice(kit: OfficeKit, d: OfficeData, a: OfficeActions): JSX
             source={floor[i] as string}
             alt={i === 0 ? 'The office floor, upper part: the work floor with people at their desks' : 'The office floor, lower part: the head office, the reviewer room and the break room'}
             {...svgSize(d.px, FLOOR_W, reg.y1 - reg.y0)}
-            isInteractive
+            {...live(d)}
           />
         ))}
       </Box>
@@ -171,8 +181,8 @@ export function drawBoardTab(kit: OfficeKit, d: OfficeData, a: OfficeActions): J
       {drawDemoBar(kit, d, a)}
       {approve}
       <Box key="office-row" columnGap={2}>
-        <Svg key="office-whiteboard" source={board} alt="The whiteboard: the plan's notes in To do, Doing, Review and Done" {...svgSize(row.board, wb.width, wb.height)} isInteractive />
-        <Svg key="office-terminal" source={terminal} alt="The refinement terminal: the plan as five bins and a progress bar" {...svgSize(row.terminal, MDR_W, MDR_H)} isInteractive />
+        <Svg key="office-whiteboard" source={board} alt="The whiteboard: the plan's notes in To do, Doing, Review and Done" {...svgSize(row.board, wb.width, wb.height)} {...live(d)} />
+        <Svg key="office-terminal" source={terminal} alt="The refinement terminal: the plan as five bins and a progress bar" {...svgSize(row.terminal, MDR_W, MDR_H)} {...live(d)} />
       </Box>
     </Box>
   )

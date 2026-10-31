@@ -183,3 +183,21 @@ test('the whiteboard and the terminal are on their own tab, sized, with Approve 
   expect(await ui.find({ type: 'Button', key: 'approve-yes' })).toBeDefined()
   await ui.unmount()
 })
+
+test('the picture switch draws the Office pictures as images instead of frames, and back', async ($, on) => {
+  mock.clock(on)
+  const ui = (await $.ui.mount({ ...PANE, surface: 'desktop' } as never)) as unknown as Ui
+  await ui.drawn()
+  await ui.press({ key: 'tab-office' })
+  await ui.drawn()
+  for (const s of await ui.findAll({ type: 'Svg' })) expect(s.props.isInteractive).toBe(true)
+  await ui.press({ key: 'office-picture' })
+  await ui.drawn()
+  const images = await ui.findAll({ type: 'Svg' })
+  expect(images.length).toBe(2)
+  for (const s of images) expect(s.props.isInteractive).toBe(undefined)
+  await ui.press({ key: 'office-picture' })
+  await ui.drawn()
+  for (const s of await ui.findAll({ type: 'Svg' })) expect(s.props.isInteractive).toBe(true)
+  await ui.unmount()
+})
