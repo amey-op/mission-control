@@ -59,6 +59,18 @@ function latest(calls: readonly ToolCall[], agents: ReadonlySet<string | undefin
 
 const isRole = (r: string): r is Role => r in CHARACTERS
 
+/** The plugin's reviewer runs as 'mission-control:reviewer'; a bare 'reviewer' type counts too. */
+const isReviewerType = (t: string): boolean => t === 'reviewer' || t === 'mission-control:reviewer'
+
+/**
+ * A worker the plugin has just spawned for `it` but not yet written onto the item: dispatch spawns the agent
+ * (described as '<itemId>: <title>') before it sets the owner, and the agent list can refresh in between.
+ * Seen as that item's worker from the start, the person keeps one id instead of flipping from 'agent:<id>'
+ * to 'worker:<itemId>' (which walked one out of the work-room door and another in).
+ */
+const isDispatchOf = (a: AgentRow, it: Item): boolean =>
+  a.status === 'running' && a.type.startsWith('mission-control:worker') && a.description.startsWith(`${it.id}: `) && a.id !== it.owner
+
 export type PeopleInput = {
   items: readonly Item[]
   agents?: readonly AgentRow[]
@@ -112,11 +124,18 @@ export function buildPeople({ items, agents = [], calls = [], planState, accepte
       held.add(owner)
       out.push({ id: `worker:${it.id}`, name: '', role: it.role ?? 'builder', activity: 'idle', itemId: it.id, agentId: owner, signal: 'stamp' })
     }
+    if (it.status === 'todo') {
+      const a = agents.find(x => !held.has(x.id) && isDispatchOf(x, it))
+      if (a) {
+        held.add(a.id)
+        out.push({ id: `worker:${it.id}`, name: '', role: it.role ?? 'builder', activity: latest(calls, new Set([a.id])), itemId: it.id, agentId: a.id })
+      }
+    }
     if (it.reviewerAgent && it.status === 'review') addCasey(it.reviewerAgent, it.id)
   }
   for (const a of agents) {
     if (a.status !== 'running' || held.has(a.id)) continue
-    if (a.type === 'reviewer') {
+    if (isReviewerType(a.type)) {
       addCasey(a.id)
       continue
     }
