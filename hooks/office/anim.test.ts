@@ -260,3 +260,20 @@ test('a signal on a person becomes the seat bubble, ahead of the tool bubble', (
   expect(seats.find(s => s.id === 'head')?.bubble).toBe('hand')
   expect(seats.find(s => s.id === 'agent:a')?.bubble).toBe('stamp')
 })
+
+test('one agent under a new person id walks on, never out of the work-room door and back in (real-run regression)', () => {
+  // the real run: 'agent:ag7' (a builder at a desk) became 'worker:U7' (role reviewer); paired only by role,
+  // one walked up to door.work and another came in from it, down into the reviewer room
+  const visitor: Person = { id: 'agent:ag7', name: '', role: 'builder', activity: 'idle', agentId: 'ag7' }
+  const u7: Person = { id: 'worker:U7', name: '', role: 'reviewer', activity: 'edit', itemId: 'U7', agentId: 'ag7' }
+  const b0: Board = { items: [item('U7', { status: 'todo', role: 'reviewer' })], people: [head, visitor] }
+  const s0 = stage(b0.people)
+  const b1: Board = { items: [item('U7', { role: 'reviewer', owner: 'ag7', ownerKind: 'agent' })], people: [head, u7] }
+  const p = planMoves({ ...b0, seats: s0 }, b1, 0)
+  const mine = p.tracks.filter(t => t.id === 'worker:U7' || t.id === 'agent:ag7')
+  expect(mine.some(t => t.from === 'door.work' || t.to === 'door.work')).toBe(false)
+  const walk = p.tracks.filter(t => t.id === 'worker:U7')
+  expect(walk.length).toBe(1)
+  expect(walk[0]!.from).toBe(s0.find(s => s.id === 'agent:ag7')!.station)
+  expect(p.tracks.some(t => t.id === 'agent:ag7')).toBe(false)
+})

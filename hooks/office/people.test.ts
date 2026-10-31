@@ -121,3 +121,32 @@ test('a worker shows the stamp only for an item accepted now', () => {
   const w = buildPeople({ items: [done], accepted: ['A'] }).find(p => p.id === 'worker:A')
   expect(w?.signal).toBe('stamp')
 })
+
+test('a worker spawned before dispatch writes the owner is already that item\'s worker (no id flip)', () => {
+  // real run: U7 (role reviewer) was spawned as 'mission-control:worker-sonnet' and the agent list refreshed
+  // before setItem made it the owner, so it showed as 'agent:<id>' (a builder) and then as 'worker:U7'
+  const agents = [{ id: 'ag7', type: 'mission-control:worker-sonnet', description: 'U7: Review and retire Usage Meter', status: 'running' }]
+  const before = buildPeople({ items: [mk('U7', { status: 'todo', role: 'reviewer' })], agents })
+  const after = buildPeople({ items: [mk('U7', { status: 'doing', role: 'reviewer', owner: 'ag7', ownerKind: 'agent' })], agents })
+  const b = before.find(p => p.agentId === 'ag7')
+  const a = after.find(p => p.agentId === 'ag7')
+  expect(b?.id).toBe('worker:U7')
+  expect(b?.role).toBe('reviewer')
+  expect(a?.id).toBe(b?.id)
+  expect(before.length).toBe(after.length)
+})
+
+test('a rework spawn is matched to its item, but an unrelated agent stays a visitor', () => {
+  const agents = [
+    { id: 'new', type: 'mission-control:worker-sonnet', description: 'U3: Per-chat ledger data', status: 'running' },
+    { id: 'gp', type: 'general-purpose', description: 'U3: something else', status: 'running' },
+  ]
+  const p = buildPeople({ items: [mk('U3', { status: 'todo', rework: 1, owner: 'old', ownerKind: 'agent' })], agents })
+  expect(p.find(x => x.agentId === 'new')?.id).toBe('worker:U3')
+  expect(p.find(x => x.agentId === 'gp')?.id).toBe('agent:gp')
+})
+
+test('the plugin reviewer agent type is folded into Ms. Casey', () => {
+  const p = buildPeople({ items: [], agents: [{ id: 'rv', type: 'mission-control:reviewer', description: 'review A', status: 'running' }] })
+  expect(p.find(x => x.agentId === 'rv')?.id).toBe('reviewer')
+})

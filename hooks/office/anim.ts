@@ -239,7 +239,22 @@ export function planMoves(old: Board, next: Board, now: number, active: readonly
       pairs.push([o, n])
     } else waiting.push(n)
   }
+  // the same agent under a new person id (say 'agent:<id>' then 'worker:<item>') is the same person: pair by
+  // agent first, so they walk on instead of one leaving by the work-room door and another coming in
+  const oldByAgent = new Map<string, string>()
+  for (const p of old.people) if (p.agentId !== undefined && !oldByAgent.has(p.agentId)) oldByAgent.set(p.agentId, p.id)
+  const agentOf = new Map(next.people.map(p => [p.id, p.agentId]))
+  const unpaired: Seat[] = []
   for (const n of waiting) {
+    const ag = agentOf.get(n.id)
+    const oid = ag === undefined ? undefined : oldByAgent.get(ag)
+    const o = oid === undefined || taken.has(oid) || seats.some(s => s.id === oid) ? undefined : before.get(oid)
+    if (o) {
+      taken.add(o.id)
+      pairs.push([o, n])
+    } else unpaired.push(n)
+  }
+  for (const n of unpaired) {
     const cands = oldSeats.filter(o => !taken.has(o.id) && o.role === n.role && !seats.some(s => s.id === o.id))
     const o = cands.find(c => c.id.startsWith('idle:')) ?? cands[0]
     if (o) taken.add(o.id)
