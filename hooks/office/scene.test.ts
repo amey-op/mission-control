@@ -4,7 +4,8 @@ import { FLOOR_H, FLOOR_W, ROOMS, PLACED, STATIONS } from './map'
 import { measureText } from './pixeltext'
 import { ROOM_TITLES } from './props/index'
 import { CHANGES, demoState } from './demo'
-import { FLICKER_SECONDS, IDLE_SEATS, SIGN_FONT, compactRects, floorFrames, floorSvg, shareBodies, wallNotes } from './scene'
+import { FLICKER_SECONDS, IDLE_SEATS, SIGN_FONT, compactRects, floorFrames, floorSvg, litScreens, shareBodies, wallNotes } from './scene'
+import { sayWidth } from './bubbles'
 import { spriteDefs } from './sprites/index'
 import { STEP_PX, STEP_SECONDS, SPEED, buildTrack, clipTrack, cycleDef, planMoves, positionAt, settle, spansIn, trackEnd } from './anim'
 import type { Span } from './anim'
@@ -254,4 +255,72 @@ test('the wall whiteboard shows one sticky note per plan item, by status, with a
   expect(wall.split('#C0392B').length - 1).toBe(1)
   expect(floorSvg({ notes })).toContain(NOTE_FILL.done)
   expect(floorSvg()).not.toContain(NOTE_FILL.done)
+})
+
+const CROWD_LINES = ['< reading SPEC.md', '$ running tests', '> editing scene.ts', 'awaiting review', 'done ✓', '? finding sayOf', '@ github.com', '! needs you']
+
+/** Everyone at work at their desks (screens lit), walking in, every one of them talking, and every one named. */
+function crowd() {
+  const people: Person[] = [{ id: 'head', name: '', role: 'head', activity: 'bash' }]
+  const roles = ['builder', 'researcher', 'marketer', 'designer', 'writer', 'analyst', 'manager'] as const
+  const items = roles.map((role, i) => ({ id: `I${i}`, title: '', goal: '', files: [], deps: [], tier: 'sonnet', size: 'S', check: '', status: 'doing', rework: 0, notes: '', role, owner: `a${i}`, ownerKind: 'agent' }) as Item)
+  roles.forEach((role, i) => people.push({ id: `agent:a${i}`, name: '', role, activity: 'edit', itemId: `I${i}`, agentId: `a${i}` }))
+  people.push({ id: 'agent:x', name: '', role: 'reviewer', activity: 'read', agentId: 'x' })
+  const plan = planMoves({ items: [], people: [] }, { items, people }, 0)
+  const seats = plan.seats.map(s => (s.station.startsWith('desk.') ? { ...s, loop: 'type' as const } : s))
+  const ids = [...new Set([...seats.map(s => s.id), ...plan.tracks.map(t => t.id)])]
+  const say = new Map(ids.map((id, i) => [id, CROWD_LINES[i % CROWD_LINES.length] as string]))
+  const names = new Map(ids.map(id => [id, 'Irving B. 2']))
+  return { seats, tracks: plan.tracks, say, names }
+}
+
+test('a desk screen is lit with moving lines while its owner works, dark otherwise', () => {
+  const quiet = floorSvg()
+  expect(quiet.includes('id="pr-work.crtOff"')).toBe(true)
+  expect(quiet.includes('href="#pr-work.crt"')).toBe(false)
+  expect(quiet.includes('id="crt-run"')).toBe(false)
+  const seats = IDLE_SEATS.map(s => (s.station === 'desk.2' ? { ...s, loop: 'type' as const } : s))
+  expect([...litScreens(seats)].join()).toBe('crt.2')
+  const busy = floorSvg({ seats })
+  expect((busy.match(/href="#pr-work\.crt"/g) ?? []).length).toBe(1)
+  expect((busy.match(/href="#crt-run"/g) ?? []).length).toBe(1)
+  expect(busy.includes('<g id="crt-run">')).toBe(true)
+  // as a plain image the screen is lit but still
+  const still = floorSvg({ seats, stepPx: 4 })
+  expect((still.match(/href="#pr-work\.crt"/g) ?? []).length).toBe(1)
+  expect(still.includes('crt-run')).toBe(false)
+})
+
+test('a seated person gets a plate and a bubble that replaces their icon bubble; neighbours lift clear', () => {
+  const seats = IDLE_SEATS.map(s => (s.station === 'desk.0' ? { ...s, bubble: 'edit' as const } : s))
+  const plain = floorSvg({ seats })
+  const say = new Map([['idle:builder', '> editing scene.ts']])
+  const talking = floorSvg({ seats, say })
+  const named = floorSvg({ seats, say, names: new Map([['idle:builder', 'Mark S.']]) })
+  expect(talking.length > plain.length).toBe(true)
+  expect(named.length > talking.length).toBe(true)
+  // a person with nothing to say and no name adds nothing
+  expect(floorSvg({ seats, say: new Map([['nobody', 'x']]) })).toBe(plain)
+  expect(sayWidth('> editing scene.ts') > 60).toBe(true)
+})
+
+test('a walker carries their bubble along in the walk group', () => {
+  const { seats, tracks } = crowd()
+  const t = tracks[0]
+  if (!t) throw new Error('no walk')
+  const without = floorSvg({ clock: 1, seats, tracks })
+  const withLine = floorSvg({ clock: 1, seats, tracks, say: new Map([[t.id, '$ running tests']]) })
+  expect(withLine.length > without.length).toBe(true)
+  expect(/NaN|undefined/.test(withLine)).toBe(false)
+})
+
+test('with everyone talking, named and walking in, every frame stays under budget', () => {
+  const c = crowd()
+  for (const clock of [0, 1, 3, 1000]) {
+    const frames = floorFrames({ clock, ...c })
+    const largest = Math.max(...frames.map(f => f.length))
+    expect(largest < 131072).toBe(true)
+    for (const f of frames) expect(/NaN|undefined/.test(f)).toBe(false)
+  }
+  for (const f of floorFrames({ clock: 1000, ...c, stepPx: 4 })) expect(f.length < 131072).toBe(true)
 })

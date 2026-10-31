@@ -16,6 +16,9 @@ import { FOLDER_ID, IDLE_SEATS, clipTrack, cycleDef, folderDef, folderUse, cycle
 import type { Detail, Seat, Track, Window } from './anim'
 import type { Item as PlanItem, Role } from '../../types'
 import { NOTE_EDGE, NOTE_FILL } from './whiteboard'
+import { BUBBLE_H, namePlate, sayBox, sayBubble } from './bubbles'
+import { CRT_RUN_SECONDS, crtRun } from './props/work'
+import { SPRITE_H, SPRITE_W } from './sprites/index'
 
 /** A horizontal slice of the floor drawn as one Svg of its own: each frame has its own size budget, which is what
  *  lets six people walk at once with all four leg frames. The frames are stacked in the pane with no gap. */
@@ -45,6 +48,11 @@ export type SceneOpts = {
   stepPx?: number
   /** the plan's items, drawn as tiny sticky notes on the work room's whiteboard (none when absent) */
   notes?: readonly PlanItem[]
+  /** what people say: person id (a seat's or a walk's) to a short line ('< reading SPEC.md', 'done ✓'), drawn in a
+   *  dark bubble over a seated person and carried along over a walker; it stands in for the seat's icon bubble */
+  say?: ReadonlyMap<string, string>
+  /** person id to name, drawn on a brass plate under each seated person */
+  names?: ReadonlyMap<string, string>
 }
 
 /** A resting person in the scene (see anim.ts). */
@@ -137,8 +145,21 @@ const REPEATED: Set<string> = (() => {
   return new Set([...count].filter(([, n]) => n > 1).map(([id]) => id))
 })()
 
+/** A desk's CRT is lit only while its owner works, so the dark screen is drawn once in <defs> as well. */
+const CRT = 'work.crt'
+const CRT_OFF = 'work.crtOff'
 const propDefs = (rooms: Set<RoomId>): string =>
-  [...REPEATED].filter(id => PLACED.some(p => p.prop === id && rooms.has(p.room))).map(id => `<g id="pr-${id}">${(DRAW.get(id) as (typeof ALL_PROPS)[number]).draw(0, 0)}</g>`).join('')
+  [...REPEATED, ...(REPEATED.has(CRT) ? [CRT_OFF] : [])]
+    .filter(id => PLACED.some(p => (p.prop === id || (id === CRT_OFF && p.prop === CRT)) && rooms.has(p.room)))
+    .map(id => `<g id="pr-${id}">${(DRAW.get(id) as (typeof ALL_PROPS)[number]).draw(0, 0)}</g>`)
+    .join('')
+/** The lit screen's moving lines, drawn once in <defs> and used on every working desk's CRT. */
+const CRT_RUN_ID = 'crt-run'
+
+/** The CRTs whose desk's owner is at work: a seat at desk i with the 'type' loop lights crt.i. */
+export function litScreens(seats: readonly Seat[]): Set<string> {
+  return new Set(seats.filter(s => s.loop === 'type' && STATION_BY_ID.get(s.station)?.kind === 'desk').map(s => s.station.replace(/^desk\./, 'crt.')))
+}
 
 /** Columns of the wall whiteboard's notes, left to right. */
 const WALL_COLUMNS = ['todo', 'doing', 'review', 'done'] as const
@@ -168,14 +189,21 @@ export function wallNotes(items: readonly PlanItem[], x: number, y: number): str
   return s
 }
 
-function sceneItems(seats: readonly Seat[], tracks: readonly Track[], clock: number, rooms: Set<RoomId>, reg: Region, notes?: readonly PlanItem[]): Item[] {
+function sceneItems(seats: readonly Seat[], tracks: readonly Track[], clock: number, rooms: Set<RoomId>, reg: Region, opts: SceneOpts): Item[] {
   const items: Item[] = []
   let order = 0
+  const notes = opts.notes
+  const lit = litScreens(seats)
   const add = (key: number, markup: string) => items.push({ key, order: order++, markup })
+  const use = (id: string, p: Placed) => `<use href="#pr-${id}" x="${p.x}" y="${p.y}"/>`
   const draw = (p: Placed) =>
-    REPEATED.has(p.prop)
-      ? `<use href="#pr-${p.prop}" x="${p.x}" y="${p.y}"/>`
-      : (DRAW.get(p.prop) as (typeof ALL_PROPS)[number]).draw(p.x, p.y)
+    p.prop === CRT && REPEATED.has(CRT)
+      ? lit.has(p.id)
+        ? use(CRT, p) + (opts.stepPx ? '' : `<use href="#${CRT_RUN_ID}" x="${p.x}" y="${p.y}"/>`)
+        : use(CRT_OFF, p)
+      : REPEATED.has(p.prop)
+        ? use(p.prop, p)
+        : (DRAW.get(p.prop) as (typeof ALL_PROPS)[number]).draw(p.x, p.y)
   for (const p of PLACED) {
     if (!rooms.has(p.room)) continue
     if (p.layer === 'floor') add(-2, draw(p))
@@ -191,18 +219,61 @@ function sceneItems(seats: readonly Seat[], tracks: readonly Track[], clock: num
     const st = STATION_BY_ID.get(seat.station)
     if (!st) throw new Error(`no station ${seat.station}`)
     if (!seatIn(seat, reg)) return
-    let markup = seatSvg(seat, st.x, st.y, clock, i * 1.7)
-    // (animate, not set: the app's frame runs animate and animateTransform; set did not show up there)
-    // someone still walking appears here, at the right depth (behind the desk, in front of the chair back), the moment their last walk ends
-    if (trackFor(seat.id, tracks, clock)) {
-      const end = tracks.filter(t => t.id === seat.id).reduce((m, t) => Math.max(m, trackEnd(t)), 0)
-      markup = `<g opacity="0"><animate attributeName="opacity" values="0;1" keyTimes="0;1" calcMode="discrete" dur="0.01s" begin="${Math.round((end - clock) * 1000) / 1000}s" fill="freeze"/>${markup}</g>`
-    }
+    // a line to say replaces the icon bubble (the line's sign is the icon)
+    const quiet: Seat = { ...seat }
+    if (opts.say?.has(seat.id)) delete quiet.bubble
+    let markup = seatSvg(quiet, st.x, st.y, clock, i * 1.7)
+    // someone still walking appears here, at the right depth (behind the desk, in front of the chair back), once their walk ends
+    markup = afterWalk(seat.id, tracks, clock, markup)
     const chair = st.seat ? PLACED_BY_ID.get(st.seat) : undefined
     // at a cubicle the worker faces the screen, back to us, so the chair back is drawn over them
     add(chair ? bottomOf(chair) + (seat.frame === 'back' ? -0.25 : 0.25) : st.y, markup)
   })
   return items
+}
+
+/** Someone still walking appears at their seat (and their plate and bubble with them) the moment their last walk ends. */
+function afterWalk(id: string, tracks: readonly Track[], clock: number, markup: string): string {
+  if (!markup || !trackFor(id, tracks, clock)) return markup
+  const end = tracks.filter(t => t.id === id).reduce((m, t) => Math.max(m, trackEnd(t)), 0)
+  // (animate, not set: the app's frame runs animate and animateTransform; set did not show up there)
+  return `<g opacity="0"><animate attributeName="opacity" values="0;1" keyTimes="0;1" calcMode="discrete" dur="0.01s" begin="${Math.round((end - clock) * 1000) / 1000}s" fill="freeze"/>${markup}</g>`
+}
+
+type Box = { x: number; y: number; w: number; h: number }
+const overlaps = (a: Box, b: Box): boolean => a.x < b.x + b.w + 1 && b.x < a.x + a.w + 1 && a.y < b.y + b.h && b.y < a.y + a.h
+/** Times a bubble may be lifted clear of the ones placed before it; past that it is drawn where it is. */
+const MAX_LIFTS = 3
+
+/** Name plates under the seated people and say bubbles over everyone at rest, over all furniture and people.
+ *  A bubble that would cover one placed before it is lifted a bubble's height, so neighbours stay readable. */
+function labels(seats: readonly Seat[], tracks: readonly Track[], clock: number, reg: Region, opts: SceneOpts): string {
+  let plates = ''
+  let talk = ''
+  const placed: Box[] = []
+  for (const seat of seats) {
+    const st = STATION_BY_ID.get(seat.station)
+    if (!st || !seatIn(seat, reg)) continue
+    const name = opts.names?.get(seat.id)
+    if (name && st.seat) plates += afterWalk(seat.id, tracks, clock, namePlate(name, st.x, st.y))
+    const line = opts.say?.get(seat.id)
+    if (!line) continue
+    let b: Box = sayBox(line, st.x, st.y)
+    b = { ...b, x: Math.max(1, Math.min(FLOOR_W - 1 - b.w, b.x)) }
+    for (let k = 0; k < MAX_LIFTS && placed.some(o => overlaps(o, b)); k++) b = { ...b, y: b.y - b.h }
+    placed.push(b)
+    talk += afterWalk(seat.id, tracks, clock, sayBubble(line, b.x, b.y))
+  }
+  return compactRects(plates + talk)
+}
+
+/** A walker's line, carried in their walk group (whose origin is the sprite's top-left), over the folder if they carry one. */
+function walkerSays(svg: string, t: Track, say?: ReadonlyMap<string, string>): string {
+  const line = say?.get(t.id)
+  if (!line) return svg
+  const carry = t.spans.some(x => x.look.startsWith('c') || x.look === 'p:carryF1')
+  const b = sayBox(line, SPRITE_W / 2, SPRITE_H, carry ? BUBBLE_H : 0)
+  return svg.slice(0, -'</g>'.length) + compactRects(sayBubble(line, b.x, b.y)) + '</g>'
 }
 
 /** A resting person belongs to a frame when their sprite (32 px tall, feet at the station) overlaps it. */
@@ -353,13 +424,19 @@ function buildFrame(opts: SceneOpts, reg: Region): string {
   const tracks = opts.tracks ?? []
   const rooms = roomsIn(reg)
   const st = staticParts(reg)
-  const items = sceneItems(seats, tracks, clock, rooms, reg, opts.notes).sort((a, b) => a.key - b.key || a.order - b.order)
+  const items = sceneItems(seats, tracks, clock, rooms, reg, opts).sort((a, b) => a.key - b.key || a.order - b.order)
   const people = compactRects(items.map(i => i.markup).join(''))
   const walking = walkers(seats, tracks, clock).filter(t => trackIn(t, reg))
+  const tags = labels(seats, tracks, clock, reg, opts)
+  const lit = [...litScreens(seats)].some(id => {
+    const p = PLACED_BY_ID.get(id)
+    return !!p && hits(p.y, p.y + p.h, reg)
+  })
+  const run = lit && !opts.stepPx ? `<g id="${CRT_RUN_ID}">${compactRects(crtRun(0, 0, `-${Math.round((Math.max(0, clock) % CRT_RUN_SECONDS) * 1000) / 1000}s`))}</g>` : ''
   let svg = ''
   for (const { look, detail } of FITS) {
     const win: Window | undefined = look === Infinity ? undefined : [clock, clock + look]
-    const walks = walking.map(t => trackSvg(win ? clipTrack(t, win) : t, clock, opts.stepPx)).map(folderUse).join('')
+    const walks = walking.map(t => walkerSays(folderUse(trackSvg(win ? clipTrack(t, win) : t, clock, opts.stepPx)), t, opts.say)).join('')
     const frames = new Map<Role, Set<Frame>>()
     const need = (role: Role, fs: readonly Frame[]) => {
       const set = frames.get(role) ?? new Set<Frame>()
@@ -377,7 +454,7 @@ function buildFrame(opts: SceneOpts, reg: Region): string {
         cycleDefs += cycleDef(t.role, c, clock, detail)
       }
     if (walks.includes(`#${FOLDER_ID}"`)) cycleDefs += compactRects(folderDef())
-    const defs = '<defs>' + st.defs + shareBodies([...frames].map(([role, fs]) => spriteDefs([role], [...fs])).join('')) + cycleDefs + '</defs>'
+    const defs = '<defs>' + st.defs + run + shareBodies([...frames].map(([role, fs]) => spriteDefs([role], [...fs])).join('')) + cycleDefs + '</defs>'
     svg = tightPaths(
       `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 ${reg.y0} ${FLOOR_W} ${reg.y1 - reg.y0}" width="${FLOOR_W * 2}" height="${(reg.y1 - reg.y0) * 2}" shape-rendering="crispEdges" style="image-rendering:pixelated">` +
       defs +
@@ -385,6 +462,7 @@ function buildFrame(opts: SceneOpts, reg: Region): string {
       people +
       // over the closed doors (which are wall props among the people layer), under anyone walking through
       doorsSvg(tracks, clock, [reg.y0, reg.y1]) +
+      tags +
       walks +
       (opts.stepPx ? '' : flicker(clock, reg)) +
       '</svg>',
