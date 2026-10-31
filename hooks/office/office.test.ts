@@ -201,3 +201,22 @@ test('the picture switch draws the Office pictures as images instead of frames, 
   for (const s of await ui.findAll({ type: 'Svg' })) expect(s.props.isInteractive).toBe(true)
   await ui.unmount()
 })
+
+test('in image mode the walk-step switch cycles 4, 2, glide and 8 pixels', async ($, on) => {
+  mock.clock(on)
+  const ui = (await $.ui.mount({ ...PANE, surface: 'desktop' } as never)) as unknown as Ui
+  await ui.drawn()
+  await ui.press({ key: 'tab-office' })
+  await ui.drawn()
+  expect(await ui.find({ type: 'Button', key: 'office-step' })).toBe(undefined)
+  await ui.press({ key: 'office-picture' })
+  await ui.drawn()
+  const labels: string[] = []
+  for (let i = 0; i < 4; i++) {
+    labels.push(String((await ui.find({ type: 'Button', key: 'office-step' }))?.props.label))
+    await ui.press({ key: 'office-step' })
+    await ui.drawn()
+  }
+  expect(labels).toEqual(['Walk: 4px steps', 'Walk: 3px steps', 'Walk: glide', 'Walk: 8px steps'])
+  await ui.unmount()
+})
