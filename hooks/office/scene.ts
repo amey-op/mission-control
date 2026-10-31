@@ -14,7 +14,8 @@ import { spriteDefs } from './sprites/index'
 import type { Frame } from './sprites/index'
 import { FOLDER_ID, IDLE_SEATS, clipTrack, cycleDef, folderDef, folderUse, cyclesOfTrack, framesOfSeat, framesOfTrack, seatSvg, trackEnd, trackFor, trackSvg } from './anim'
 import type { Detail, Seat, Track, Window } from './anim'
-import type { Role } from '../../types'
+import type { Item as PlanItem, Role } from '../../types'
+import { NOTE_EDGE, NOTE_FILL } from './whiteboard'
 
 /** A horizontal slice of the floor drawn as one Svg of its own: each frame has its own size budget, which is what
  *  lets six people walk at once with all four leg frames. The frames are stacked in the pane with no gap. */
@@ -42,6 +43,8 @@ export type SceneOpts = {
   /** walk in whole steps of this many pixels, and leave out the light flicker: for a picture drawn as a plain image,
    *  which is redrawn whole at every change */
   stepPx?: number
+  /** the plan's items, drawn as tiny sticky notes on the work room's whiteboard (none when absent) */
+  notes?: readonly PlanItem[]
 }
 
 /** A resting person in the scene (see anim.ts). */
@@ -137,7 +140,35 @@ const REPEATED: Set<string> = (() => {
 const propDefs = (rooms: Set<RoomId>): string =>
   [...REPEATED].filter(id => PLACED.some(p => p.prop === id && rooms.has(p.room))).map(id => `<g id="pr-${id}">${(DRAW.get(id) as (typeof ALL_PROPS)[number]).draw(0, 0)}</g>`).join('')
 
-function sceneItems(seats: readonly Seat[], tracks: readonly Track[], clock: number, rooms: Set<RoomId>, reg: Region): Item[] {
+/** Columns of the wall whiteboard's notes, left to right. */
+const WALL_COLUMNS = ['todo', 'doing', 'review', 'done'] as const
+/** Notes per row and rows per column on the wall whiteboard; further notes are left out (the Whiteboard tab has them all). */
+const WALL_PER_ROW = 3
+const WALL_ROWS = 4
+
+/** The plan on the wall whiteboard (the board prop is 96x40 at x, y): four columns with a coloured header stripe and
+ *  one 6x5 sticky note per item, a red corner on a note that was sent back. */
+export function wallNotes(items: readonly PlanItem[], x: number, y: number): string {
+  // cover the prop's three printed columns with plain board
+  let s = r(x + 3, y + 4, 90, 31, '#f4f8f7')
+  WALL_COLUMNS.forEach((status, c) => {
+    const cx = x + 4 + c * 22
+    if (c > 0) s += r(cx - 1, y + 5, 1, 29, '#d5dfe0')
+    s += r(cx + 1, y + 5, 19, 2, NOTE_EDGE[status])
+    items
+      .filter(i => i.status === status)
+      .slice(0, WALL_PER_ROW * WALL_ROWS)
+      .forEach((it, k) => {
+        const nx = cx + 1 + (k % WALL_PER_ROW) * 7
+        const ny = y + 9 + Math.floor(k / WALL_PER_ROW) * 6
+        s += r(nx, ny, 6, 4, NOTE_FILL[status]) + r(nx, ny + 4, 6, 1, NOTE_EDGE[status])
+        if (it.rework > 0) s += r(nx + 4, ny, 2, 2, '#C0392B')
+      })
+  })
+  return s
+}
+
+function sceneItems(seats: readonly Seat[], tracks: readonly Track[], clock: number, rooms: Set<RoomId>, reg: Region, notes?: readonly PlanItem[]): Item[] {
   const items: Item[] = []
   let order = 0
   const add = (key: number, markup: string) => items.push({ key, order: order++, markup })
@@ -149,7 +180,7 @@ function sceneItems(seats: readonly Seat[], tracks: readonly Track[], clock: num
     if (!rooms.has(p.room)) continue
     if (p.layer === 'floor') add(-2, draw(p))
     else if (p.layer === 'wall') add(-1, draw(p))
-    else if (p.layer === 'furniture') add(bottomOf(p), draw(p))
+    else if (p.layer === 'furniture') add(bottomOf(p), draw(p) + (p.id === 'whiteboard' && notes?.length ? wallNotes(notes, p.x, p.y) : ''))
     else {
       const base = PLACED_BY_ID.get(p.on as string) as Placed
       add(bottomOf(base) + 0.5, draw(p))
@@ -322,7 +353,7 @@ function buildFrame(opts: SceneOpts, reg: Region): string {
   const tracks = opts.tracks ?? []
   const rooms = roomsIn(reg)
   const st = staticParts(reg)
-  const items = sceneItems(seats, tracks, clock, rooms, reg).sort((a, b) => a.key - b.key || a.order - b.order)
+  const items = sceneItems(seats, tracks, clock, rooms, reg, opts.notes).sort((a, b) => a.key - b.key || a.order - b.order)
   const people = compactRects(items.map(i => i.markup).join(''))
   const walking = walkers(seats, tracks, clock).filter(t => trackIn(t, reg))
   let svg = ''

@@ -159,7 +159,7 @@ const live = (d: OfficeData): { isInteractive?: true } => (d.imageMode ? {} : { 
 export function drawOffice(kit: OfficeKit, d: OfficeData, a: OfficeActions): JSX.Element {
   const { Box, Svg } = kit
   // the floor is two stacked frames (each with its own size budget), drawn with no gap so they read as one picture
-  const floor = floorFrames({ clock: d.clock, seats: d.seats, tracks: d.tracks, ...(d.imageMode && (d.stepPx ?? 0) > 0 ? { stepPx: d.stepPx ?? 0 } : {}) })
+  const floor = floorFrames({ clock: d.clock, seats: d.seats, tracks: d.tracks, notes: d.items, ...(d.imageMode && (d.stepPx ?? 0) > 0 ? { stepPx: d.stepPx ?? 0 } : {}) })
   const approve = drawApprove(kit, { state: d.state, goal: d.goal, itemCount: d.items.length }, { approve: a.approve, reject: a.reject })
   return (
     <Box flexDirection="column" gap={1} key="office">
