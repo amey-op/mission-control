@@ -179,3 +179,9 @@ test('hand-offs and breaks walk the real corridors', () => {
   expect(near < far).toBe(true)
   expect(routeLength(route('desk.0', 'whiteboard')!)).toBe(routeLength(route('whiteboard', 'desk.0')!))
 })
+
+test('break room has a standing spot by the coffee machine, reachable by the lanes', () => {
+  expect(STATIONS.filter(s => s.kind === 'break').length).toBe(3)
+  const r = route('desk.4', 'break.2')
+  expect(r).not.toBeNull()
+})
