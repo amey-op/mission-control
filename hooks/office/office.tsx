@@ -123,7 +123,7 @@ function drawDemoBar(kit: OfficeKit, d: OfficeData, a: OfficeActions): JSX.Eleme
   const { Box, Button, Text } = kit
   // frame or image: which way the pictures are drawn, so the two can be compared on screen
   const pic = a.toggleImage ? <Button key="office-picture" label={d.imageMode ? 'Pictures: image' : 'Pictures: frame'} plain dimColor onPress={() => a.toggleImage?.()} /> : null
-  const step = d.imageMode && a.cycleStep ? <Button key="office-step" label={(d.stepPx ?? 4) > 0 ? `Walk: ${d.stepPx ?? 4}px steps` : 'Walk: glide'} plain dimColor onPress={() => a.cycleStep?.()} /> : null
+  const step = d.imageMode && a.cycleStep ? <Button key="office-step" label={(d.stepPx ?? 0) > 0 ? `Walk: ${d.stepPx ?? 0}px steps` : 'Walk: glide'} plain dimColor onPress={() => a.cycleStep?.()} /> : null
   const mode = (
     <Box key="office-modes" columnGap={2}>
       {pic}
@@ -147,7 +147,7 @@ function drawDemoBar(kit: OfficeKit, d: OfficeData, a: OfficeActions): JSX.Eleme
 
 /** Image mode walking steps to choose from, in pixels (0 glides every display frame): smaller is smoother, but an image
  *  is redrawn whole at every step, so smaller also costs more. */
-export const STEPS = [4, 3, 0, 8] as const
+export const STEPS = [0, 3, 4, 8] as const
 export const nextStep = (v: number): number => STEPS[(STEPS.indexOf(v as (typeof STEPS)[number]) + 1) % STEPS.length] as number
 
 /** A frame (interactive) unless image mode is on: an image is not a frame, so swapping it may not blink. */
@@ -159,7 +159,7 @@ const live = (d: OfficeData): { isInteractive?: true } => (d.imageMode ? {} : { 
 export function drawOffice(kit: OfficeKit, d: OfficeData, a: OfficeActions): JSX.Element {
   const { Box, Svg } = kit
   // the floor is two stacked frames (each with its own size budget), drawn with no gap so they read as one picture
-  const floor = floorFrames({ clock: d.clock, seats: d.seats, tracks: d.tracks, ...(d.imageMode && (d.stepPx ?? 4) > 0 ? { stepPx: d.stepPx ?? 4 } : {}) })
+  const floor = floorFrames({ clock: d.clock, seats: d.seats, tracks: d.tracks, ...(d.imageMode && (d.stepPx ?? 0) > 0 ? { stepPx: d.stepPx ?? 0 } : {}) })
   const approve = drawApprove(kit, { state: d.state, goal: d.goal, itemCount: d.items.length }, { approve: a.approve, reject: a.reject })
   return (
     <Box flexDirection="column" gap={1} key="office">

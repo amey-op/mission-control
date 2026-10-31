@@ -184,14 +184,11 @@ test('the whiteboard and the terminal are on their own tab, sized, with Approve 
   await ui.unmount()
 })
 
-test('the picture switch draws the Office pictures as images instead of frames, and back', async ($, on) => {
+test('the Office pictures are images by default; the picture switch draws them as frames, and back', async ($, on) => {
   mock.clock(on)
   const ui = (await $.ui.mount({ ...PANE, surface: 'desktop' } as never)) as unknown as Ui
   await ui.drawn()
   await ui.press({ key: 'tab-office' })
-  await ui.drawn()
-  for (const s of await ui.findAll({ type: 'Svg' })) expect(s.props.isInteractive).toBe(true)
-  await ui.press({ key: 'office-picture' })
   await ui.drawn()
   const images = await ui.findAll({ type: 'Svg' })
   expect(images.length).toBe(2)
@@ -199,17 +196,18 @@ test('the picture switch draws the Office pictures as images instead of frames, 
   await ui.press({ key: 'office-picture' })
   await ui.drawn()
   for (const s of await ui.findAll({ type: 'Svg' })) expect(s.props.isInteractive).toBe(true)
+  expect(await ui.find({ type: 'Button', key: 'office-step' })).toBe(undefined)
+  await ui.press({ key: 'office-picture' })
+  await ui.drawn()
+  for (const s of await ui.findAll({ type: 'Svg' })) expect(s.props.isInteractive).toBe(undefined)
   await ui.unmount()
 })
 
-test('in image mode the walk-step switch cycles 4, 2, glide and 8 pixels', async ($, on) => {
+test('in image mode the walk-step switch cycles glide, 3, 4 and 8 pixels', async ($, on) => {
   mock.clock(on)
   const ui = (await $.ui.mount({ ...PANE, surface: 'desktop' } as never)) as unknown as Ui
   await ui.drawn()
   await ui.press({ key: 'tab-office' })
-  await ui.drawn()
-  expect(await ui.find({ type: 'Button', key: 'office-step' })).toBe(undefined)
-  await ui.press({ key: 'office-picture' })
   await ui.drawn()
   const labels: string[] = []
   for (let i = 0; i < 4; i++) {
@@ -217,6 +215,6 @@ test('in image mode the walk-step switch cycles 4, 2, glide and 8 pixels', async
     await ui.press({ key: 'office-step' })
     await ui.drawn()
   }
-  expect(labels).toEqual(['Walk: 4px steps', 'Walk: 3px steps', 'Walk: glide', 'Walk: 8px steps'])
+  expect(labels).toEqual(['Walk: glide', 'Walk: 3px steps', 'Walk: 4px steps', 'Walk: 8px steps'])
   await ui.unmount()
 })

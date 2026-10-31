@@ -125,8 +125,8 @@ const PX_PER_COLUMN = 7.5
 const officeSelAtom = atom({ plugin: 'mission-control', key: 'officeSel' } as const, null as OfficeSel)
 const officeFloorAtom = atom({ plugin: 'mission-control', key: 'officeFloor' } as const, null as OfficeFloor | null)
 const officeDemoAtom = atom({ plugin: 'mission-control', key: 'officeDemo' } as const, null as number | null)
-const officeImageAtom = atom({ plugin: 'mission-control', key: 'officeImage' } as const, false as boolean)
-const officeStepAtom = atom({ plugin: 'mission-control', key: 'officeStep' } as const, 4 as number)
+const officeImageAtom = atom({ plugin: 'mission-control', key: 'officeImage' } as const, true as boolean)
+const officeStepAtom = atom({ plugin: 'mission-control', key: 'officeStep' } as const, 0 as number)
 
 const rulesAtom = atom({ plugin: 'mission-control', key: 'rules' } as const, { git: 'leave' } as Rules)
 
@@ -820,6 +820,9 @@ async function refreshFloor($: EngineInterface) {
   if (floor !== prev) await update($, officeFloorAtom, () => floor)
 }
 
+/** Clock seconds for a picture drawn as of now, to the hundredth (a whole display frame is about 0.017 s). */
+const asOfNow = (ms: number): number => Math.round(ms / 10) / 100
+
 /** Everything the Office draws, from the scripted demo while it plays, else from the real board. */
 async function officeData($: EngineInterface, px: number): Promise<OfficeData> {
   const nowMs = await $.clock.now()
@@ -828,9 +831,12 @@ async function officeData($: EngineInterface, px: number): Promise<OfficeData> {
   if (demoStart !== null) {
     const d = demoState((nowMs - demoStart) / 1000)
     const name = selectionName(selected, d.people, d.items)
-    // drawn as of the change, never as of "now": the markup must not change while nothing changes, or the frame
-    // reloads and the animations restart. The walks, doors and sitting down at the end are all inside the picture.
-    const clock = d.at
+    const imageMode = await read($, officeImageAtom)
+    // frame mode: drawn as of the change, never as of "now": the markup must not change while nothing changes, or
+    // the frame reloads (and blinks) and the animations restart. Image mode: drawn as of now, because the app may
+    // redraw an image on any pane redraw, and a picture drawn as of the change would replay its walks from the start.
+    // The walks, doors and sitting down at the end are all inside the picture either way.
+    const clock = imageMode ? asOfNow(nowMs - demoStart) : d.at
     return {
       px,
       clock,
@@ -844,15 +850,16 @@ async function officeData($: EngineInterface, px: number): Promise<OfficeData> {
       selected,
       crt: name === null ? null : { name, messages: demoMessages(selected, d.people, d.items) },
       demo: { stage: d.stage, t: d.t },
-      imageMode: await read($, officeImageAtom),
+      imageMode,
       stepPx: await read($, officeStepAtom),
     }
   }
   const { board, isShared, items, people } = await officeBoard($)
   // pure: the stored floor is only read here; refreshFloor (on a clock tick) writes it
   const floor = nextFloor(await read($, officeFloorAtom), items, people, Math.floor(nowMs / 1000))
-  // as in the demo: drawn as of the change
-  const clock = floor.at
+  // as in the demo: drawn as of the change, or as of now in image mode
+  const imageMode = await read($, officeImageAtom)
+  const clock = imageMode ? asOfNow(nowMs) : floor.at
   const name = selectionName(selected, people, items)
   const who = selectedPerson(selected, people)
   return {
@@ -868,7 +875,7 @@ async function officeData($: EngineInterface, px: number): Promise<OfficeData> {
     selected,
     crt: name === null ? null : { name, messages: await readCrt($, who) },
     demo: null,
-    imageMode: await read($, officeImageAtom),
+    imageMode,
     stepPx: await read($, officeStepAtom),
   }
 }
