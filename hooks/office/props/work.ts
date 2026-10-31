@@ -18,6 +18,28 @@ export function crt(x: number, y: number, on = true): string {
   return s
 }
 
+/** Length of the lit screen's loop in seconds. */
+export const CRT_RUN_SECONDS = 2
+const RUN_WIDTHS = [6, 9, 4, 8, 5, 10, 7]
+const RUN_FRAMES = 4
+
+/** The working screen: lines of text scrolling up the glass of `crt(x, y, true)` one line at a time, a cursor
+ *  blinking at the end of the newest, looping by SMIL (discrete opacity, no script). `begin` phases the loop. */
+export function crtRun(x: number, y: number, begin = '0s'): string {
+  const step = CRT_RUN_SECONDS / RUN_FRAMES
+  let s = ''
+  for (let k = 0; k < RUN_FRAMES; k++) {
+    const keys = Array.from({ length: RUN_FRAMES }, (_, j) => (j === k ? '1' : '0'))
+    const times = Array.from({ length: RUN_FRAMES }, (_, j) => String(Math.round((j * step * 1000) / CRT_RUN_SECONDS) / 1000))
+    let g = r(x + 3, y + 3, 11, 7, C.glassLit)
+    for (let l = 0; l < 3; l++) g += r(x + 4, y + 4 + l * 2, RUN_WIDTHS[(k + l) % RUN_WIDTHS.length] as number, 1, C.glow)
+    const last = RUN_WIDTHS[(k + 2) % RUN_WIDTHS.length] as number
+    if (k % 2 === 0 && last < 9) g += r(x + 5 + last, y + 8, 1, 1, '#b8e6a8')
+    s += `<g opacity="${k === 0 ? 1 : 0}"><animate attributeName="opacity" values="${keys.join(';')}" keyTimes="${times.join(';')}" calcMode="discrete" dur="${CRT_RUN_SECONDS}s" begin="${begin}" repeatCount="indefinite"/>${g}</g>`
+  }
+  return s
+}
+
 /** Keyboard seen from above-front. 14x5. */
 export function keyboard(x: number, y: number): string {
   let s = box(x, y, 14, 5, C.creamShade)

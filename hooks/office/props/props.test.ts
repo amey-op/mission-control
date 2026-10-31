@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { ALL_PROPS, ROOM_ORDER, ROOM_SURFACES } from './index'
+import { CRT_RUN_SECONDS, crtRun } from './work'
 
 const RECT = /<rect x="(-?[\d.]+)" y="(-?[\d.]+)" width="([\d.]+)" height="([\d.]+)" fill="(#[0-9a-fA-F]{6,8})"\/>/g
 
@@ -45,4 +46,15 @@ test('ids are unique and each of the four rooms has props, a floor and a wall', 
     expect(rects(s.floor(0, 0, 64, 64)).length > 0).toBe(true)
     expect(rects(s.wall(0, 0, 64)).length > 0).toBe(true)
   }
+})
+
+test('the lit screen loops its lines on the CRT glass by SMIL, phased by begin', () => {
+  const svg = crtRun(10, 20, '-0.5s')
+  expect((svg.match(/<animate /g) ?? []).length).toBe(4)
+  expect(svg.includes(`dur="${CRT_RUN_SECONDS}s"`)).toBe(true)
+  expect(svg.includes('begin="-0.5s"')).toBe(true)
+  expect(svg.includes('repeatCount="indefinite"')).toBe(true)
+  expect(svg.includes('<script')).toBe(false)
+  // every pixel stays on the glass (11x7 at +3,+3)
+  for (const [x, y, w, h] of rects(svg)) expect(x >= 13 && y >= 23 && x + w <= 24 && y + h <= 30).toBe(true)
 })

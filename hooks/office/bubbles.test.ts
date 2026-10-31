@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { BUBBLE_H, BUBBLE_KINDS, BUBBLE_W, bubble, bubbleFor, bubbleOver } from './bubbles'
+import { BUBBLE_H, BUBBLE_KINDS, BUBBLE_W, PLATE_H, SAY_H, bubble, bubbleFor, bubbleOver, namePlate, plateWidth, sayBox, sayBubble, sayWidth } from './bubbles'
 import { IDLE_SEATS, buildTrack, seatSvg, stage, trackSvg } from './anim'
 import type { Person } from './people'
 
@@ -47,4 +47,43 @@ test('a hand-off carries the folder bubble only while carrying', () => {
   expect(trackSvg(t, 0)).toContain(bubble('folder', 6, -BUBBLE_H))
   const plain = buildTrack('x', 'builder', 0, 'desk.0', [{ station: 'whiteboard' }], 'back')
   expect(trackSvg(plain, 0)).not.toContain(bubble('folder', 6, -BUBBLE_H))
+})
+
+const LINES = ['< reading SPEC.md', '$ running tests', '> editing scene.ts', '? finding x', '@ github.com', '! needs you', 'awaiting review', 'done ✓', 'plain words']
+
+test('a say bubble is integer filled rects inside its box, tail included', () => {
+  for (const line of LINES) {
+    const svg = sayBubble(line, 10, 20)
+    const w = sayWidth(line)
+    expect(w > 10 && w < 120).toBe(true)
+    expect((svg.match(/<rect /g) ?? []).length).toBe([...svg.matchAll(RECT)].length)
+    expect(/NaN|undefined|\d\.\d/.test(svg)).toBe(false)
+    for (const m of svg.matchAll(RECT)) {
+      const [x, y, rw, h] = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])]
+      expect(x >= 10 && y >= 20 && x + rw <= 10 + w && y + h <= 20 + SAY_H).toBe(true)
+    }
+  }
+})
+
+test('the sign and the state icons are drawn in their own colours, not as text', () => {
+  const plain = sayBubble('reading x', 0, 0)
+  expect(sayBubble('< reading x', 0, 0) === plain).toBe(false)
+  expect(sayBubble('< reading x', 0, 0).includes('fill="#9fd8ff"')).toBe(true)
+  expect(sayBubble('done ✓', 0, 0).includes('fill="#6fe0a8"')).toBe(true)
+  expect(sayBubble('awaiting review', 0, 0).includes('fill="#e3b341"')).toBe(true)
+  // a longer line makes a wider bubble
+  expect(sayWidth('> editing scene.ts') > sayWidth('> editing')).toBe(true)
+})
+
+test('a bubble sits centred over the head and lifts; a plate sits centred under the feet', () => {
+  const b = sayBox('$ running tests', 100, 200)
+  expect(b.x + Math.floor(b.w / 2)).toBe(100)
+  expect(b.y + b.h <= 200 - 32 + 1).toBe(true)
+  expect(sayBox('$ running tests', 100, 200, 13).y).toBe(b.y - 13)
+  const plate = namePlate('Mark S.', 100, 200)
+  const w = plateWidth('Mark S.')
+  for (const m of plate.matchAll(RECT)) {
+    const [x, y, rw, h] = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])]
+    expect(x >= 100 - Math.floor(w / 2) && x + rw <= 100 - Math.floor(w / 2) + w && y >= 201 && y + h <= 201 + PLATE_H).toBe(true)
+  }
 })
