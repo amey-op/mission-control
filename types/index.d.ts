@@ -92,6 +92,8 @@ export type LedgerTask = {
     wallMs?: number
   }
 }
+/** One tool call as the Office's say bubbles take it: the tool and the input fields it is about. */
+export type OfficeCall = { tool: string; input: Record<string, string> }
 export type Tab = 'office' | 'work' | 'board' | 'skills' | 'ledger' | 'spike' | 'camera' | 'floor' | 'whiteboard'
 export type BoardView = 'plan' | 'shared'
 /** what the Office has picked: a person (Person.id) or a plan item's note (Item.id) */
@@ -140,6 +142,8 @@ declare module 'claude-code' {
       officeImage: boolean
       /** image mode: pixels per walking step (0 = glide every display frame) */
       officeStep: number
+      /** the latest tool call of the main chat ('main') and of each agent, for the Office's say bubbles */
+      officeCalls: Record<string, OfficeCall>
     }
   }
 }

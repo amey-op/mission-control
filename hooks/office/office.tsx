@@ -8,9 +8,13 @@ import { drawCrt } from './crt'
 import { DEMO_SECONDS } from './demo'
 import type { DemoStage } from './demo'
 import { drawHit } from './hit'
-import { FLOOR_W } from './map'
+import { FLOOR_W, STATION_BY_ID } from './map'
 import { mdrSvg, HEIGHT as MDR_H, WIDTH as MDR_W } from './mdr'
+import { CHARACTERS } from './people'
 import type { Person } from './people'
+import { quipFor } from './quips'
+import { nameMap, sayMap } from './say'
+import type { SaidCall } from './say'
 import { FRAME_REGIONS, floorFrames } from './scene'
 import type { TranscriptMessage } from './transcript'
 import { layout, whiteboardSvg } from './whiteboard'
@@ -45,6 +49,23 @@ export type OfficeData = {
   imageMode?: boolean
   /** image mode: pixels per walking step, 0 to glide */
   stepPx?: number
+  /** the latest tool call of the main chat and of each agent, for the say bubbles */
+  calls?: readonly SaidCall[]
+}
+
+/** Seconds a break-room quip stays before the next one (it changes when the picture is next drawn). */
+export const QUIP_SECONDS = 30
+
+/** What the floor says and the names on the plates: each person's latest action or state, a quip for anyone on a
+ *  break in the break room, and a name for everyone (stand-ins go by their role's character). */
+export function floorTalk(d: Pick<OfficeData, 'people' | 'seats' | 'clock' | 'calls'>): { say: Map<string, string>; names: Map<string, string> } {
+  const say = sayMap(d.people, d.calls ?? [])
+  const names = nameMap(d.people)
+  for (const s of d.seats) {
+    if (!names.has(s.id)) names.set(s.id, CHARACTERS[s.role])
+    if (s.id.startsWith('idle:') && STATION_BY_ID.get(s.station)?.kind === 'break') say.set(s.id, quipFor(s.id, Math.floor(d.clock / QUIP_SECONDS)))
+  }
+  return { say, names }
 }
 
 export type OfficeActions = {
@@ -159,7 +180,7 @@ const live = (d: OfficeData): { isInteractive?: true } => (d.imageMode ? {} : { 
 export function drawOffice(kit: OfficeKit, d: OfficeData, a: OfficeActions): JSX.Element {
   const { Box, Svg } = kit
   // the floor is two stacked frames (each with its own size budget), drawn with no gap so they read as one picture
-  const floor = floorFrames({ clock: d.clock, seats: d.seats, tracks: d.tracks, notes: d.items, ...(d.imageMode && (d.stepPx ?? 0) > 0 ? { stepPx: d.stepPx ?? 0 } : {}) })
+  const floor = floorFrames({ clock: d.clock, seats: d.seats, tracks: d.tracks, notes: d.items, ...floorTalk(d), ...(d.imageMode && (d.stepPx ?? 0) > 0 ? { stepPx: d.stepPx ?? 0 } : {}) })
   const approve = drawApprove(kit, { state: d.state, goal: d.goal, itemCount: d.items.length }, { approve: a.approve, reject: a.reject })
   return (
     <Box flexDirection="column" gap={1} key="office">

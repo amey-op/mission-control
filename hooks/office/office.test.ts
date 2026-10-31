@@ -1,6 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import { floorSig, nextFloor, selectionName, splitRow, svgSize, GAP_PX } from './office'
+import { FRAME_REGIONS } from './scene'
 import { buildPeople } from './people'
 import type { Item } from '../../types'
 
@@ -72,8 +73,8 @@ test('the Office mounts on the desktop with sized Svgs, plays the demo and picks
   await ui.press({ key: 'tab-office' })
   await ui.drawn()
   const svgs = await ui.findAll({ type: 'Svg' })
-  if (svgs.length !== 2) throw new Error(JSON.stringify((await ui.findAll({ type: 'Text' })).map(t => (t as unknown as { text: string }).text).slice(0, 8)))
-  expect(svgs.length).toBe(2)
+  if (svgs.length !== FRAME_REGIONS.length) throw new Error(JSON.stringify((await ui.findAll({ type: 'Text' })).map(t => (t as unknown as { text: string }).text).slice(0, 8)))
+  expect(svgs.length).toBe(FRAME_REGIONS.length)
   for (const s of svgs) {
     expect(typeof s.props.width).toBe('number')
     expect(typeof s.props.height).toBe('number')
@@ -124,7 +125,7 @@ test('the Office with no plan and no demo draws the empty floor, no demo line, n
   await ui.drawn()
   await ui.press({ key: 'tab-office' })
   await ui.drawn()
-  expect((await ui.findAll({ type: 'Svg' })).length).toBe(2)
+  expect((await ui.findAll({ type: 'Svg' })).length).toBe(FRAME_REGIONS.length)
   expect(await ui.find({ type: 'Button', key: 'office-play' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /DEMO/ })).toBe(undefined)
   expect(await ui.find({ type: 'Button', key: 'approve-yes' })).toBe(undefined)
@@ -152,7 +153,7 @@ test('the Office draws a real proposed board: sized Svgs, Approve shown, no demo
   await ui.press({ key: 'tab-office' })
   await ui.drawn()
   const svgs = await ui.findAll({ type: 'Svg' })
-  expect(svgs.length).toBe(2)
+  expect(svgs.length).toBe(FRAME_REGIONS.length)
   for (const s of svgs) {
     expect(typeof s.props.width).toBe('number')
     expect(typeof s.props.height).toBe('number')
@@ -191,7 +192,7 @@ test('the Office pictures are images by default; the picture switch draws them a
   await ui.press({ key: 'tab-office' })
   await ui.drawn()
   const images = await ui.findAll({ type: 'Svg' })
-  expect(images.length).toBe(2)
+  expect(images.length).toBe(FRAME_REGIONS.length)
   for (const s of images) expect(s.props.isInteractive).toBe(undefined)
   await ui.press({ key: 'office-picture' })
   await ui.drawn()

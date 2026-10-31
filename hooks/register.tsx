@@ -13,6 +13,7 @@ import type {
   Item,
   LedgerTask,
   Now,
+  OfficeCall,
   OfficeFloor,
   OfficeSel,
   Presence,
@@ -60,7 +61,7 @@ import { CHANGES, DEMO_SECONDS, demoState } from './office/demo'
 import { buildPeople } from './office/people'
 import type { Person } from './office/people'
 import type { Seat, Track } from './office/anim'
-import { parseTranscript } from './office/transcript'
+import { parseTranscript, transcriptCandidates } from './office/transcript'
 import { C } from './theme'
 import {
   BIG_AT,
@@ -127,6 +128,7 @@ const officeFloorAtom = atom({ plugin: 'mission-control', key: 'officeFloor' } a
 const officeDemoAtom = atom({ plugin: 'mission-control', key: 'officeDemo' } as const, null as number | null)
 const officeImageAtom = atom({ plugin: 'mission-control', key: 'officeImage' } as const, true as boolean)
 const officeStepAtom = atom({ plugin: 'mission-control', key: 'officeStep' } as const, 0 as number)
+const officeCallsAtom = atom({ plugin: 'mission-control', key: 'officeCalls' } as const, {} as Record<string, OfficeCall>)
 
 const rulesAtom = atom({ plugin: 'mission-control', key: 'rules' } as const, { git: 'leave' } as Rules)
 
@@ -768,14 +770,28 @@ async function stopDemo($: EngineInterface, only?: number) {
 }
 
 /** The transcript tail behind a person: the main chat for the head, the subagent file for a worker; null when unreadable. */
+/** The tool input fields a say bubble reads (file, command, pattern, url). */
+const SAID_FIELDS = ['file_path', 'path', 'notebook_path', 'command', 'pattern', 'query', 'keywords', 'url'] as const
+
+/** The latest calls as the Office's say bubbles take them. */
+async function officeCalls($: EngineInterface) {
+  return Object.entries(await read($, officeCallsAtom)).map(([k, c]) => (k === 'main' ? { tool: c.tool, input: c.input } : { tool: c.tool, input: c.input, agentId: k }))
+}
+
 async function readCrt($: EngineInterface, p: Person | undefined) {
   if (p === undefined) return null
   try {
-    const cwd = String(await $.session.cwd()).replace(/[^a-zA-Z0-9]/g, '-')
-    const sid = await $.session.id()
-    const base = `${await homeOf($)}/.claude/projects/${cwd}`
-    const file = p.agentId === undefined ? `${base}/${sid}.jsonl` : `${base}/${sid}/subagents/agent-${p.agentId}.jsonl`
-    return parseTranscript(String(await $.fs.read(file)), 200).slice(-6)
+    // a chat keeps its transcripts in the project folder where it started, which need not be today's cwd
+    const root = `${await homeOf($)}/.claude/projects`
+    const folders = (await $.fs.list(root)).map(e => e.name)
+    for (const file of transcriptCandidates(root, String(await $.session.cwd()), folders, await $.session.id(), p.agentId)) {
+      try {
+        return parseTranscript(String(await $.fs.read(file)), 200).slice(-6)
+      } catch {
+        // not in this folder
+      }
+    }
+    return null
   } catch {
     return null
   }
@@ -877,6 +893,7 @@ async function officeData($: EngineInterface, px: number): Promise<OfficeData> {
     demo: null,
     imageMode,
     stepPx: await read($, officeStepAtom),
+    calls: await officeCalls($),
   }
 }
 
@@ -1128,6 +1145,11 @@ export const register: Register = on => {
       }))
       await update($, todosAtom, () => list)
     }
+
+    // what each agent (and the main chat) did last, for the Office's say bubbles: the tool and the few fields it is about
+    const said: Record<string, string> = {}
+    for (const k of SAID_FIELDS) if (typeof input[k] === 'string') said[k] = String(input[k]).slice(0, 200)
+    await update($, officeCallsAtom, m => ({ ...m, [e.agentId ?? 'main']: { tool, input: said } }))
 
     if (isBrowserTool(tool)) {
       const item: BrowserEvent = {

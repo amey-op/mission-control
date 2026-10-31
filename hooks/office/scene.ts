@@ -16,7 +16,7 @@ import { FOLDER_ID, IDLE_SEATS, clipTrack, cycleDef, folderDef, folderUse, cycle
 import type { Detail, Seat, Track, Window } from './anim'
 import type { Item as PlanItem, Role } from '../../types'
 import { NOTE_EDGE, NOTE_FILL } from './whiteboard'
-import { BUBBLE_H, namePlate, sayBox, sayBubble } from './bubbles'
+import { BUBBLE_H, PLATE_H, SAY_H, namePlate, sayBox, sayBubble } from './bubbles'
 import { CRT_RUN_SECONDS, crtRun } from './props/work'
 import { SPRITE_H, SPRITE_W } from './sprites/index'
 
@@ -24,11 +24,14 @@ import { SPRITE_H, SPRITE_W } from './sprites/index'
  *  lets six people walk at once with all four leg frames. The frames are stacked in the pane with no gap. */
 export type Region = { y0: number; y1: number }
 const FULL: Region = { y0: 0, y1: FLOOR_H }
-/** The work floor with the hallway under it, then the three rooms below. */
+/** The work floor with the hallway under it, the head's and reviewer's rooms with the lower hall, then the break room. */
 export const FRAME_SPLIT = 272
+/** The break room gets a frame of its own (people go there on their breaks); the split runs just under the lower hall. */
+export const BREAK_SPLIT = 464
 export const FRAME_REGIONS: readonly Region[] = [
   { y0: 0, y1: FRAME_SPLIT },
-  { y0: FRAME_SPLIT, y1: FLOOR_H },
+  { y0: FRAME_SPLIT, y1: BREAK_SPLIT },
+  { y0: BREAK_SPLIT, y1: FLOOR_H },
 ]
 const hits = (y0: number, y1: number, g: Region): boolean => y0 < g.y1 && y1 > g.y0
 const roomsIn = (g: Region): Set<RoomId> => new Set(ROOMS.filter(m => hits(m.y, m.y + m.h, g)).map(m => m.id))
@@ -276,13 +279,18 @@ function walkerSays(svg: string, t: Track, say?: ReadonlyMap<string, string>): s
   return svg.slice(0, -'</g>'.length) + compactRects(sayBubble(line, b.x, b.y)) + '</g>'
 }
 
+/** Room a person takes above the sprite (a say bubble, lifted clear of an icon bubble) and below the feet (the name
+ *  plate): someone whose bubble or plate crosses a seam is drawn in both frames, so neither is cut off. */
+const ABOVE = SAY_H + BUBBLE_H
+const BELOW = PLATE_H + 2
+
 /** A resting person belongs to a frame when their sprite (32 px tall, feet at the station) overlaps it. */
 const seatIn = (seat: Seat, reg: Region): boolean => {
   const st = STATION_BY_ID.get(seat.station)
-  return !!st && hits(st.y - 32, st.y + 2, reg)
+  return !!st && hits(st.y - 32 - ABOVE, st.y + 2 + BELOW, reg)
 }
 /** A walk belongs to a frame when any stretch of it (sprite included) overlaps it; one that crosses the seam is in both. */
-const trackIn = (t: Track, reg: Region): boolean => t.spans.some(sp => hits(Math.min(sp.a.y, sp.b.y) - 32, Math.max(sp.a.y, sp.b.y) + 2, reg))
+const trackIn = (t: Track, reg: Region): boolean => t.spans.some(sp => hits(Math.min(sp.a.y, sp.b.y) - 32 - ABOVE, Math.max(sp.a.y, sp.b.y) + 2, reg))
 
 /** The walks to draw now: per person, the earliest unfinished one; walkers go over the furniture. */
 function walkers(seats: readonly Seat[], tracks: readonly Track[], clock: number): Track[] {
