@@ -138,6 +138,8 @@ declare module 'claude-code' {
       officeDemo: number | null
       /** draw the Office pictures as plain images instead of frames (an experiment: a frame blinks when swapped) */
       officeImage: boolean
+      /** image mode: pixels per walking step (0 = glide every display frame) */
+      officeStep: number
     }
   }
 }

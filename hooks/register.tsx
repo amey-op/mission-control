@@ -54,7 +54,7 @@ import { drawBoard } from './ui/board'
 import { drawLedger } from './ui/ledger'
 import { drawSkills } from './ui/skills'
 import { drawWork } from './ui/work'
-import { demoMessages, drawBoardTab, drawOffice, nextFloor, selectedPerson, selectionName } from './office/office'
+import { demoMessages, drawBoardTab, drawOffice, nextFloor, nextStep, selectedPerson, selectionName } from './office/office'
 import type { OfficeData } from './office/office'
 import { CHANGES, DEMO_SECONDS, demoState } from './office/demo'
 import { buildPeople } from './office/people'
@@ -126,6 +126,7 @@ const officeSelAtom = atom({ plugin: 'mission-control', key: 'officeSel' } as co
 const officeFloorAtom = atom({ plugin: 'mission-control', key: 'officeFloor' } as const, null as OfficeFloor | null)
 const officeDemoAtom = atom({ plugin: 'mission-control', key: 'officeDemo' } as const, null as number | null)
 const officeImageAtom = atom({ plugin: 'mission-control', key: 'officeImage' } as const, false as boolean)
+const officeStepAtom = atom({ plugin: 'mission-control', key: 'officeStep' } as const, 4 as number)
 
 const rulesAtom = atom({ plugin: 'mission-control', key: 'rules' } as const, { git: 'leave' } as Rules)
 
@@ -844,6 +845,7 @@ async function officeData($: EngineInterface, px: number): Promise<OfficeData> {
       crt: name === null ? null : { name, messages: demoMessages(selected, d.people, d.items) },
       demo: { stage: d.stage, t: d.t },
       imageMode: await read($, officeImageAtom),
+      stepPx: await read($, officeStepAtom),
     }
   }
   const { board, isShared, items, people } = await officeBoard($)
@@ -867,6 +869,7 @@ async function officeData($: EngineInterface, px: number): Promise<OfficeData> {
     crt: name === null ? null : { name, messages: await readCrt($, who) },
     demo: null,
     imageMode: await read($, officeImageAtom),
+    stepPx: await read($, officeStepAtom),
   }
 }
 
@@ -1411,6 +1414,7 @@ export const register: Register = on => {
           playDemo: () => playDemo($),
           stopDemo: () => stopDemo($),
           toggleImage: () => update($, officeImageAtom, v => !v),
+          cycleStep: () => update($, officeStepAtom, v => nextStep(v)),
         })
       } catch (err) {
         body = (
@@ -1432,6 +1436,7 @@ export const register: Register = on => {
           playDemo: () => playDemo($),
           stopDemo: () => stopDemo($),
           toggleImage: () => update($, officeImageAtom, v => !v),
+          cycleStep: () => update($, officeStepAtom, v => nextStep(v)),
         })
       } catch (err) {
         body = <Text dimColor>{`The whiteboard could not draw (${err instanceof Error ? err.message : String(err)}).`}</Text>
