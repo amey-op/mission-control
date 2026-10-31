@@ -128,3 +128,18 @@ export function handoff(messages: readonly TranscriptMessage[]): string | null {
   }
   return null
 }
+
+/** The folder name Claude Code gives a working directory under ~/.claude/projects. */
+export const projectFolder = (cwd: string): string => cwd.replace(/[^a-zA-Z0-9]/g, '-')
+
+/**
+ * Where a chat's transcript may live, best guess first. A chat keeps its files in the project folder where it STARTED, which can
+ * differ from the current cwd, so the cwd's folder comes first and every other folder follows. Pure: the caller lists the folders
+ * and tries each path until one reads. An agent id picks the subagent file instead of the main chat.
+ */
+export function transcriptCandidates(root: string, cwd: string, folders: readonly string[], sessionId: string, agentId?: string): string[] {
+  const own = projectFolder(cwd)
+  const order = [own, ...folders.filter(f => f !== own)]
+  const rel = agentId === undefined ? `${sessionId}.jsonl` : `${sessionId}/subagents/agent-${agentId}.jsonl`
+  return order.map(f => `${root}/${f}/${rel}`)
+}
