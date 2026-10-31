@@ -39,6 +39,9 @@ export type SceneOpts = {
   seats?: readonly Seat[]
   /** walks from the animation engine; a person on an unfinished walk is drawn by the walk, not the seat */
   tracks?: readonly Track[]
+  /** walk in whole steps of this many pixels, and leave out the light flicker: for a picture drawn as a plain image,
+   *  which is redrawn whole at every change */
+  stepPx?: number
 }
 
 /** A resting person in the scene (see anim.ts). */
@@ -325,7 +328,7 @@ function buildFrame(opts: SceneOpts, reg: Region): string {
   let svg = ''
   for (const { look, detail } of FITS) {
     const win: Window | undefined = look === Infinity ? undefined : [clock, clock + look]
-    const walks = walking.map(t => trackSvg(win ? clipTrack(t, win) : t, clock)).map(folderUse).join('')
+    const walks = walking.map(t => trackSvg(win ? clipTrack(t, win) : t, clock, opts.stepPx)).map(folderUse).join('')
     const frames = new Map<Role, Set<Frame>>()
     const need = (role: Role, fs: readonly Frame[]) => {
       const set = frames.get(role) ?? new Set<Frame>()
@@ -352,7 +355,7 @@ function buildFrame(opts: SceneOpts, reg: Region): string {
       // over the closed doors (which are wall props among the people layer), under anyone walking through
       doorsSvg(tracks, clock, [reg.y0, reg.y1]) +
       walks +
-      flicker(clock, reg) +
+      (opts.stepPx ? '' : flicker(clock, reg)) +
       '</svg>',
     )
     if (svg.length < SVG_BUDGET) break

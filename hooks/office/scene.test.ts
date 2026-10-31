@@ -232,3 +232,14 @@ test('sharing the body of a walk draws every frame pixel for pixel as before, an
       }
   expect(after < before * 0.8).toBe(true)
 })
+
+test('image mode walks in whole pixel steps and leaves out the light flicker', () => {
+  const t = buildTrack('x', 'builder', 0, 'desk.0', [{ station: 'inbox' }], 'back')
+  const svg = floorSvg({ clock: 0, seats: IDLE_SEATS, tracks: [t], stepPx: 12 })
+  expect(svg.includes('type="translate" calcMode="discrete"')).toBe(true)
+  expect(svg.includes(`dur="${FLICKER_SECONDS}s"`)).toBe(false)
+  // the default (a frame) still glides and flickers
+  const glide = floorSvg({ clock: 0, seats: IDLE_SEATS, tracks: [t] })
+  expect(glide.includes('type="translate" calcMode="discrete"')).toBe(false)
+  expect(glide.includes(`dur="${FLICKER_SECONDS}s"`)).toBe(true)
+})
