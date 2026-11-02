@@ -56,7 +56,16 @@ export type SceneOpts = {
   say?: ReadonlyMap<string, string>
   /** person id to name, drawn on a brass plate under each seated person */
   names?: ReadonlyMap<string, string>
+  /** a person id (a seat's or a walk's): a bright pixel arrow is drawn over them, riding along when they walk */
+  selected?: string
 }
+
+/** The pick arrow (tip down, 9 px tall, centred on x=0.5), drawn once in <defs> and used over the picked person. */
+const PICK_ID = 'pick'
+const PICK_H = 9
+const PICK_D = 'M-1 0h3v4h2v1h-1v1h-1v1h-1v1h-1v-1h-1v-1h-1v-1h-1v-1h2z'
+const pickDef = `<g id="${PICK_ID}"><path d="${PICK_D}" fill="#ffd400" stroke="#111" stroke-width="2" stroke-linejoin="miter"/><path d="${PICK_D}" fill="#ffd400"/></g>`
+const pickUse = (x: number, tipY: number): string => `<use href="#${PICK_ID}" x="${x - 0.5}" y="${tipY - PICK_H}"/>`
 
 /** A resting person in the scene (see anim.ts). */
 export type SceneSeat = Seat
@@ -253,6 +262,7 @@ const MAX_LIFTS = 3
 function labels(seats: readonly Seat[], tracks: readonly Track[], clock: number, reg: Region, opts: SceneOpts): string {
   let plates = ''
   let talk = ''
+  let pick = ''
   const placed: Box[] = []
   for (const seat of seats) {
     const st = STATION_BY_ID.get(seat.station)
@@ -260,6 +270,10 @@ function labels(seats: readonly Seat[], tracks: readonly Track[], clock: number,
     const name = opts.names?.get(seat.id)
     if (name && st.seat) plates += afterWalk(seat.id, tracks, clock, namePlate(name, st.x, st.y))
     const line = opts.say?.get(seat.id)
+    if (opts.selected === seat.id) {
+      const lift = line ? SAY_H : seat.bubble ? BUBBLE_H : 0
+      pick += afterWalk(seat.id, tracks, clock, pickUse(st.x, st.y - 33 - lift))
+    }
     if (!line) continue
     let b: Box = sayBox(line, st.x, st.y)
     b = { ...b, x: Math.max(1, Math.min(FLOOR_W - 1 - b.w, b.x)) }
@@ -267,16 +281,17 @@ function labels(seats: readonly Seat[], tracks: readonly Track[], clock: number,
     placed.push(b)
     talk += afterWalk(seat.id, tracks, clock, sayBubble(line, b.x, b.y))
   }
-  return compactRects(plates + talk)
+  return compactRects(plates + talk) + pick
 }
 
 /** A walker's line, carried in their walk group (whose origin is the sprite's top-left), over the folder if they carry one. */
-function walkerSays(svg: string, t: Track, say?: ReadonlyMap<string, string>): string {
+function walkerSays(svg: string, t: Track, say?: ReadonlyMap<string, string>, selected?: string): string {
   const line = say?.get(t.id)
-  if (!line) return svg
   const carry = t.spans.some(x => x.look.startsWith('c') || x.look === 'p:carryF1')
+  const mark = selected === t.id ? pickUse(SPRITE_W / 2, -1 - (line ? SAY_H : carry ? BUBBLE_H : 0)) : ''
+  if (!line) return mark ? svg.slice(0, -'</g>'.length) + mark + '</g>' : svg
   const b = sayBox(line, SPRITE_W / 2, SPRITE_H, carry ? BUBBLE_H : 0)
-  return svg.slice(0, -'</g>'.length) + compactRects(sayBubble(line, b.x, b.y)) + '</g>'
+  return svg.slice(0, -'</g>'.length) + compactRects(sayBubble(line, b.x, b.y)) + mark + '</g>'
 }
 
 /** Room a person takes above the sprite (a say bubble, lifted clear of an icon bubble) and below the feet (the name
@@ -444,7 +459,7 @@ function buildFrame(opts: SceneOpts, reg: Region): string {
   let svg = ''
   for (const { look, detail } of FITS) {
     const win: Window | undefined = look === Infinity ? undefined : [clock, clock + look]
-    const walks = walking.map(t => walkerSays(folderUse(trackSvg(win ? clipTrack(t, win) : t, clock, opts.stepPx)), t, opts.say)).join('')
+    const walks = walking.map(t => walkerSays(folderUse(trackSvg(win ? clipTrack(t, win) : t, clock, opts.stepPx)), t, opts.say, opts.selected)).join('')
     const frames = new Map<Role, Set<Frame>>()
     const need = (role: Role, fs: readonly Frame[]) => {
       const set = frames.get(role) ?? new Set<Frame>()
@@ -462,7 +477,7 @@ function buildFrame(opts: SceneOpts, reg: Region): string {
         cycleDefs += cycleDef(t.role, c, clock, detail)
       }
     if (walks.includes(`#${FOLDER_ID}"`)) cycleDefs += compactRects(folderDef())
-    const defs = '<defs>' + st.defs + run + shareBodies([...frames].map(([role, fs]) => spriteDefs([role], [...fs])).join('')) + cycleDefs + '</defs>'
+    const defs = '<defs>' + st.defs + run + (opts.selected ? pickDef : '') + shareBodies([...frames].map(([role, fs]) => spriteDefs([role], [...fs])).join('')) + cycleDefs + '</defs>'
     svg = tightPaths(
       `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 ${reg.y0} ${FLOOR_W} ${reg.y1 - reg.y0}" width="${FLOOR_W * 2}" height="${(reg.y1 - reg.y0) * 2}" shape-rendering="crispEdges" style="image-rendering:pixelated">` +
       defs +
