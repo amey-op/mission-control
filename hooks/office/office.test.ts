@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { floorSig, nextFloor, selectionName, splitRow, svgSize, GAP_PX } from './office'
+import { floorFits, floorSig, nextFloor, selectionName, splitRow, svgSize, GAP_PX } from './office'
 import { FRAME_REGIONS } from './scene'
 import { buildPeople } from './people'
 import type { Item } from '../../types'
@@ -55,6 +55,18 @@ test('the live floor only replans when the board changes', () => {
   expect(f2).not.toBe(f1)
   expect(f2.at).toBe(300)
   expect(f2.prevItems[0]?.status).toBe('doing')
+})
+
+test('a floor saved before a map change starts over instead of failing to draw', () => {
+  const items = [item('A1', 'doing')]
+  const people = buildPeople({ items })
+  const f1 = nextFloor(null, items, people, 100)
+  expect(floorFits(f1)).toBe(true)
+  const stale = { ...f1, seats: [...f1.seats, { id: 'x', role: 'builder', station: 'break.2', frame: 'front' }] }
+  expect(floorFits(stale)).toBe(false)
+  const f2 = nextFloor(stale, items, people, 200)
+  expect(f2).not.toBe(stale)
+  expect(floorFits(f2)).toBe(true)
 })
 
 test('the selection names a person or a note, and nothing that is gone', () => {
