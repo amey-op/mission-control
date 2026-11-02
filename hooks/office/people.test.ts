@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { activityOf, buildPeople } from './people'
+import { activityOf, buildPeople, castOf } from './people'
 import type { Item } from '../../types'
 
 const mk = (id: string, extra: Partial<Item> = {}): Item => ({
@@ -54,15 +54,19 @@ test('workers take their role character and hold their item', () => {
   expect(p[2]!.activity).toBe('edit')
 })
 
-test('duplicate roles are numbered, ids stay distinct', () => {
+test('items of the same role are played by different characters, ids stay distinct', () => {
   const items = [
     mk('A', { role: 'builder', owner: 'a1', ownerKind: 'agent' }),
     mk('B', { role: 'builder', owner: 'a2', ownerKind: 'agent' }),
     mk('C', { role: 'builder', owner: 'a3', ownerKind: 'agent' }),
   ]
   const p = buildPeople({ items })
-  expect(p.slice(1).map(x => x.name)).toEqual(['Mark S.', 'Mark S. 2', 'Mark S. 3'])
+  expect(p.slice(1).map(x => x.name)).toEqual(['Mark S.', 'Irving B.', 'Dylan G.'])
   expect(new Set(p.map(x => x.id)).size).toBe(4)
+  // a spare character is one no item asks for, and the cast depends on the plan only
+  const mixed = [mk('A', { role: 'designer' }), mk('B', { role: 'designer' }), mk('C', { role: 'builder' }), mk('D', { role: 'designer' })]
+  expect([...castOf(mixed).values()]).toEqual(['designer', 'researcher', 'builder', 'marketer'])
+  expect([...castOf(mixed.map(i => (i.id === 'A' ? { ...i, status: 'done' as const } : i))).values()]).toEqual(['designer', 'researcher', 'builder', 'marketer'])
 })
 
 test('there is one Ms. Casey for every reviewer; done or chat-owned items add nobody', () => {

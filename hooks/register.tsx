@@ -819,7 +819,8 @@ async function officeBoard($: EngineInterface) {
   const people = buildPeople({
     items,
     agents: await read($, agentsAtom),
-    calls: now === null || now.isDone ? [] : [{ tool: now.tool }],
+    // every agent's latest call (their bubble and activity), and the main chat's while it is busy
+    calls: (await officeCalls($)).filter(c => c.agentId !== undefined || !(now === null || now.isDone)),
     ...(isShared || board === null ? {} : { planState: board.state }),
     accepted,
   })

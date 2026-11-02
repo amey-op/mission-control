@@ -91,7 +91,31 @@ export const awaitsHuman = (it: Item): boolean => it.status === 'review' && !it.
  * rework; in Review they wait in the reviewer's room. Every reviewer agent is folded into the one Ms. Casey.
  * Duplicates of a role get a number (first plain, then 2, 3, ...).
  */
+/** The desk cast, in the order a spare character is handed out. */
+const DESK_CAST: readonly Role[] = ['builder', 'researcher', 'marketer', 'designer', 'writer', 'analyst']
+
+/**
+ * Who plays each item: its own role's character, unless an earlier item of the plan already has that character, in
+ * which case it gets the first desk character no item of the plan asks for. So three designer items show three
+ * different people instead of three Burts. It depends only on the plan, so nobody changes face mid-run.
+ */
+export function castOf(items: readonly Item[]): Map<string, Role> {
+  const out = new Map<string, Role>()
+  const asked = new Set(items.map(i => i.role ?? 'builder'))
+  const given = new Set<Role>()
+  for (const it of items) {
+    const r: Role = it.role ?? 'builder'
+    let pick = r
+    if (DESK_CAST.includes(r) && given.has(r)) pick = DESK_CAST.find(c => !asked.has(c) && !given.has(c)) ?? r
+    given.add(pick)
+    out.set(it.id, pick)
+  }
+  return out
+}
+
 export function buildPeople({ items, agents = [], calls = [], planState, accepted = [] }: PeopleInput): Person[] {
+  const cast = castOf(items)
+  const roleOf = (it: Item): Role => cast.get(it.id) ?? it.role ?? 'builder'
   const out: Person[] = [{ id: 'head', name: CHARACTERS.head, role: 'head', activity: latest(calls, new Set([undefined])) }]
   if (planState === 'proposed' || items.some(awaitsHuman)) (out[0] as Person).signal = 'hand'
   const held = new Set<string>()
@@ -112,7 +136,7 @@ export function buildPeople({ items, agents = [], calls = [], planState, accepte
       const p: Person = {
         id: `worker:${it.id}`,
         name: '',
-        role: it.role ?? 'builder',
+        role: roleOf(it),
         activity: it.status === 'doing' ? latest(calls, new Set([owner])) : 'idle',
         itemId: it.id,
         agentId: owner,
@@ -122,13 +146,13 @@ export function buildPeople({ items, agents = [], calls = [], planState, accepte
     }
     if (owner && it.status === 'done' && accepted.includes(it.id)) {
       held.add(owner)
-      out.push({ id: `worker:${it.id}`, name: '', role: it.role ?? 'builder', activity: 'idle', itemId: it.id, agentId: owner, signal: 'stamp' })
+      out.push({ id: `worker:${it.id}`, name: '', role: roleOf(it), activity: 'idle', itemId: it.id, agentId: owner, signal: 'stamp' })
     }
     if (it.status === 'todo') {
       const a = agents.find(x => !held.has(x.id) && isDispatchOf(x, it))
       if (a) {
         held.add(a.id)
-        out.push({ id: `worker:${it.id}`, name: '', role: it.role ?? 'builder', activity: latest(calls, new Set([a.id])), itemId: it.id, agentId: a.id })
+        out.push({ id: `worker:${it.id}`, name: '', role: roleOf(it), activity: latest(calls, new Set([a.id])), itemId: it.id, agentId: a.id })
       }
     }
     if (it.reviewerAgent && it.status === 'review') addCasey(it.reviewerAgent, it.id)
