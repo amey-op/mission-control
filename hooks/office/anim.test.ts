@@ -63,21 +63,17 @@ function drawnAt(id: string, seats: Board['seats'], tracks: readonly Track[], c:
 }
 
 test('an empty board is the idle floor, and people take over their role or get a spare desk', () => {
-  // nobody at work: the back-row stand-ins are on a break, everyone else at their home station
-  const empty = stage([])
-  expect(empty.map(s => s.id)).toEqual(IDLE_SEATS.map(s => s.id))
-  expect(empty.filter(s => s.station.startsWith('break.')).map(s => s.id)).toEqual(['idle:designer', 'idle:writer', 'idle:analyst'])
-  expect(empty.find(s => s.id === 'idle:builder')?.station).toBe('desk.0')
+  // nobody at work: everyone at their home station, nobody parked in the break room
+  expect(stage([])).toEqual(IDLE_SEATS)
   const seats = stage([head, worker('a', 'A'), worker('b', 'B'), worker('c', 'C', 'reviewer')])
   const by = new Map(seats.map(s => [s.id, s]))
   expect(by.get('head')?.station).toBe('head')
   expect(by.get('agent:a')?.station).toBe('desk.0')
-  // a second builder gets a free back desk (its stand-in is on a break)
-  expect(by.get('agent:b')?.station).toBe('desk.5')
+  expect(by.get('agent:b')?.station).toBe('visitor')
   expect(by.get('agent:c')?.station).toBe('reviewer')
   expect(by.has('idle:builder')).toBe(false)
   expect(by.has('idle:head')).toBe(false)
-  expect(by.get('idle:writer')?.station).toBe('break.1')
+  expect(by.get('idle:writer')?.station).toBe('desk.4')
   expect(new Set(seats.map(s => s.station)).size).toBe(seats.length)
   // a desk already held is kept even when the role's lead would want it
   const again = stage([head, worker('b', 'B'), worker('a', 'A')], new Map([['agent:a', 'desk.0'], ['agent:b', 'visitor']]))
@@ -237,11 +233,11 @@ test('one worker hands the folder in, waits in the reviewer room, reads the note
   expect(read?.a).toEqual(st('break.0'))
   expect(read?.look).toBe('p:carryF1')
   expect(p3.seats.find(s => s.id === 'worker:A')?.station).toBe('desk.4')
-  // accepted: the worker walks from the inbox to the break room, as the idle writer on a break
+  // accepted: the worker walks from the inbox back to the desk and sits down as the idle writer
   const b4: Board = { items: [{ ...doing, status: 'done', rework: 1 }], people: [head] }
   const p4 = planMoves({ ...b2, seats: p2.seats }, b4, 100)
   const home = p4.tracks.find(t => t.id === 'idle:writer') as Track
-  expect([home.from, home.to]).toEqual(['inbox', 'break.1'])
+  expect([home.from, home.to]).toEqual(['inbox', 'desk.4'])
   expect(home.spans.some(s => s.look.startsWith('c'))).toBe(false)
 })
 
@@ -251,8 +247,7 @@ test('a new extra worker comes in by the door and a leaving one walks out of it'
   const p1 = planMoves(b0, b1, 5)
   const enter = p1.tracks.find(t => t.id === 'agent:b') as Track
   expect(enter.from).toBe('door.work')
-  // a back desk is free while its stand-in is on a break
-  expect(enter.to).toBe('desk.5')
+  expect(enter.to).toBe('visitor')
   const p2 = planMoves({ ...b1, seats: p1.seats }, { items: b1.items, people: [head, worker('a', 'A')] }, 100, p1.tracks)
   const out = p2.tracks.find(t => t.id === 'agent:b' && t.start >= 100) as Track
   expect(out.end).toBe(null)

@@ -4,7 +4,6 @@
 // stretches that use it; the four walk frames inside a group cycle by opacity, never visibility.
 // Every time is in seconds on the pane clock. A track keeps its absolute start, so a redraw at a later clock
 // begins the animations at (start - clock), which resumes a walk where it was instead of restarting it.
-import { BREAK_IDS } from './breaks'
 import { STATION_BY_ID, deskStation, MAX_WORKERS, route } from './map'
 import type { Point } from './map'
 import { SPRITE_H, SPRITE_W, WALK, spriteUse } from './sprites/index'
@@ -49,8 +48,6 @@ export const IDLE_SEATS: Seat[] = [
 ]
 
 const HOME = new Map(IDLE_SEATS.map(s => [s.role, s.station]))
-/** Stand-ins on a break when nobody holds their role: the back-row desk roles, one break spot each. */
-const BREAK_OF = new Map<Role, string>((['designer', 'writer', 'analyst'] as Role[]).flatMap((r, i) => (BREAK_IDS[i] ? [[r, BREAK_IDS[i] as string] as [Role, string]] : [])))
 const SPARE: string[] = ['visitor', 'break.0', 'break.1', 'terminal', 'inbox']
 /** Where workers wait in the reviewer's room while their item is reviewed, in turn; anyone past these waits at their desk. */
 export const WAIT_SPOTS: readonly string[] = ['inbox', 'door.reviewer']
@@ -84,12 +81,8 @@ export function stage(people: readonly Person[], prev: ReadonlyMap<string, strin
   const used = new Set<string>()
   const lead = new Map<Role, string>()
   for (const p of people) if (!lead.has(p.role)) lead.set(p.role, p.id)
-  // stand-ins keep their home stations, except the back-row ones, who are on a break in the break room. Each has a
-  // fixed spot, so nobody shuffles between spots when other roles come and go
-  const idle = IDLE_SEATS.filter(s => !lead.has(s.role)).map(s => {
-    const spot = BREAK_OF.get(s.role)
-    return spot === undefined ? s : { ...s, station: spot, frame: 'front' as Frame, loop: 'look' as Loop }
-  })
+  // stand-ins keep their home stations: an idle person sits at a dark desk (the break room is only for work sent back)
+  const idle = IDLE_SEATS.filter(s => !lead.has(s.role))
   for (const s of idle) used.add(s.station)
   // the reviewer's room spots go to waiting workers in order
   const wait = new Map<string, string>()
