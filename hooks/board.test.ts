@@ -19,6 +19,7 @@ import {
   rulesText,
   timelineSegments,
   wakeText,
+  reviewWake,
 } from './board'
 import type { BoardEvent, Item } from './board'
 
@@ -299,4 +300,20 @@ test('mirroring carries role and old events still replay', () => {
   const old = replayEvents([{ t: 1, by: 'x', type: 'add', id: 'Z', item: mk('Z') }])
   expect(old[0]?.role).toBe(undefined)
   expect(old[0]?.id).toBe('Z')
+})
+
+test('reviewWake fires per handoff even while others run', () => {
+  const h = { summary: 'done', files: 'a', checks: 'ok', issues: 'none' }
+  const items = [mk('A', { status: 'review', handoff: h }), mk('B', { status: 'doing' }), mk('C', { deps: ['A'] })]
+  const w = reviewWake(items, '')
+  expect(w?.sig).toBe('A:0')
+  expect(w?.text).toContain('Still running: B')
+  expect(w?.text).toContain('without waiting')
+  expect(reviewWake(items, 'A:0')).toBe(null)
+  const two = [mk('A', { status: 'review', handoff: h }), mk('B', { status: 'review', handoff: h }), mk('C', { deps: ['A'] })]
+  const w2 = reviewWake(two, 'A:0')
+  expect(w2?.sig).toBe('A:0,B:0')
+  expect(w2?.text).toContain('B (sonnet)')
+  expect(w2?.text).not.toContain('A (sonnet)')
+  expect(reviewWake([mk('A')], '')).toBe(null)
 })
