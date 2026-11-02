@@ -16,6 +16,8 @@ import { FOLDER_ID, IDLE_SEATS, clipTrack, cycleDef, folderDef, folderUse, cycle
 import type { Detail, Seat, Track, Window } from './anim'
 import type { Item as PlanItem, Role } from '../../types'
 import { NOTE_EDGE, NOTE_FILL } from './whiteboard'
+import { LEDGER_WALL, ledgerWall } from './ledgerwall'
+import type { LedgerInfo } from './ledgerwall'
 import { BUBBLE_H, PLATE_H, SAY_H, namePlate, sayBox, sayBubble } from './bubbles'
 import { CRT_RUN_SECONDS, crtRun } from './props/work'
 import { SPRITE_H, SPRITE_W } from './sprites/index'
@@ -51,6 +53,8 @@ export type SceneOpts = {
   stepPx?: number
   /** the plan's items, drawn as tiny sticky notes on the work room's whiteboard (none when absent) */
   notes?: readonly PlanItem[]
+  /** the run's cost and progress, shown on the head's office wall display (none when absent) */
+  ledger?: LedgerInfo
   /** what people say: person id (a seat's or a walk's) to a short line ('< reading SPEC.md', 'done ✓'), drawn in a
    *  dark bubble over a seated person and carried along over a walker; it stands in for the seat's icon bubble */
   say?: ReadonlyMap<string, string>
@@ -216,6 +220,8 @@ function sceneItems(seats: readonly Seat[], tracks: readonly Track[], clock: num
       : REPEATED.has(p.prop)
         ? use(p.prop, p)
         : (DRAW.get(p.prop) as (typeof ALL_PROPS)[number]).draw(p.x, p.y)
+  // the head's office wall display: the run's money and progress, on the wall with the other hangings
+  if (opts.ledger && rooms.has('head')) add(-0.5, ledgerWall(LEDGER_WALL.x, LEDGER_WALL.y, opts.ledger))
   for (const p of PLACED) {
     if (!rooms.has(p.room)) continue
     if (p.layer === 'floor') add(-2, draw(p))

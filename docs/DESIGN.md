@@ -10,10 +10,10 @@ The Office turns an orchestrated run into a small pixel-art workplace seen from 
 
 | Room | Used when |
 |---|---|
-| Work floor (six desks in two rows of three, CRTs, whiteboard, progress terminal) | an item is dispatched, worked on, or idle |
-| Head's office | the lead (your main chat) works, or needs you |
-| Reviewer's room | an item is handed off for review |
-| Break room | an item goes back for rework; the review notes are shown there |
+| Work floor (six desks in two rows of three, CRTs, whiteboard, progress terminal, coffee corner) | an item is dispatched, worked on, or idle; coffee after an accept |
+| Head's office | management: the lead works or needs you; Milchick presents a plan waiting for approval; an escalated worker is called in; a wall display shows cost, tokens, items done, minutes |
+| Reviewer's room | checking: every hand-off goes to Ms. Casey's inbox, and she reviews it |
+| Break room | only work sent back: the worker reads the notes, Milchick stands over them |
 
 - **Six desks**: the work floor has room for six workers at once (`MAX_WORKERS` is the grid size). A seventh worker would take the visitor seat in the head's office, since no desk is left.
 - **Doors**: each of the four doors has a closed leaf at rest and open-door art drawn over it by the scene. A door swings open just before a walker reaches it and closes shortly after they pass.
@@ -32,7 +32,9 @@ Nine roles map to nine characters: head, manager, researcher, marketer, designer
 | working | typing pose and a bubble for the tool in use |
 | hand-off | the worker carries a folder to the reviewer's room |
 | accepted | a stamp, driven by the real board; the note moves to Done; the progress bar rises |
-| rework | the worker goes to the break room |
+| rework | the worker reads the notes in the break room, with Milchick at break.watch until they leave |
+| accepted (walk) | the worker has a coffee at the corner on the work floor, then goes back to the desk |
+| escalated | the worker is called into the head's office (head.present) before leaving the item |
 | needs you | the head raises a hand, driven by the real board |
 | run complete | the terminal shows 100% and the cost summary |
 | idle | people stay at their desks with a small idle loop |

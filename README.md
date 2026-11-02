@@ -19,14 +19,14 @@ A [Claude Code](https://claude.com/claude-code) plugin that adds a live control 
 
 ### The Office tab
 
-The Office draws a portrait floor (as two stacked pictures that read as one, so each has its own size limit) in a three-quarter top-down view, in four rooms:
+The Office draws a portrait floor (as three stacked pictures that read as one, so each has its own size limit) in a three-quarter top-down view, in four rooms, each with its own job:
 
-- **Work floor**: six desks in two rows of three, with a whiteboard of plan notes and a five-bin progress terminal.
-- **Head's office**: the lead (your main chat), shown when it works or needs you.
-- **Reviewer's room**: where items are handed off for review.
-- **Break room**: where items go for rework, with the review notes.
+- **Work floor**: six desks in two rows of three (a desk screen is lit while its owner works), a whiteboard of plan notes, a five-bin progress terminal and a coffee corner, where a worker has a coffee after an item is accepted.
+- **Head's office**: management. The lead (your main chat) sits here; while a plan waits for your approval, Milchick presents it here; a worker whose item is sent to a stronger tier is called in here; a wall display shows the run's cost, tokens, items done and minutes.
+- **Reviewer's room**: checking. Every handed-off item's folder goes to Ms. Casey's inbox; her bubble says which item she is reviewing.
+- **Break room**: only for work sent back. The worker reads the review notes there, with Milchick standing over them.
 
-Orchestrator events become movement. A plan appears as faded notes with Approve and Reject. A dispatch sends a worker to a desk. A hand-off carries a folder to the reviewer. An accepted item gets a stamp and moves to Done, and the progress bar rises. Doors open as people pass and close after them. Selecting a person uses the roster of buttons beside the picture; the speech panel shows that person's conversation.
+Orchestrator events become movement. A plan appears as faded notes with Approve and Reject. A dispatch sends a worker to a desk. A hand-off carries a folder to the reviewer. An accepted item gets a stamp and moves to Done, and the progress bar rises. Doors open as people pass and close after them. Everyone has a name plate, and a bubble with what they are doing ('< reading SPEC.md', '$ running tests', 'awaiting review', 'done ✓'). The pictures cannot take clicks, so selecting a person uses the roster under the floor ('Click someone to see what they are doing'); the picked person gets an arrow on the floor, and the speech panel shows their conversation. Each item is reviewed as soon as its worker hands it off, without waiting for the rest of the batch.
 
 Animation is always on.
 

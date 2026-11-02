@@ -47,7 +47,7 @@ import {
   planTable,
   replayEvents,
   validatePlan,
-  wakeText,
+  reviewWake,
 } from './board'
 import { drawBand } from './ui/band'
 import { drawLine } from './ui/parts'
@@ -62,6 +62,7 @@ import { buildPeople } from './office/people'
 import type { Person } from './office/people'
 import type { Seat, Track } from './office/anim'
 import { parseTranscript, transcriptCandidates } from './office/transcript'
+import type { LedgerInfo } from './office/ledgerwall'
 import { C } from './theme'
 import {
   BIG_AT,
@@ -376,13 +377,11 @@ async function startWorker($: EngineInterface, id: string): Promise<string> {
 async function maybeWake($: EngineInterface) {
   const b = await read($, boardAtom)
   if (b === null || b.state !== 'approved') return
-  if (b.items.some(i => i.status === 'doing')) return
-  const waiting = b.items.filter(i => i.status === 'review')
-  if (waiting.length === 0) return
-  const sig = waiting.map(i => `${i.id}:${i.rework}`).join(',')
-  if (sig === lastWake) return
-  lastWake = sig
-  void $.prompt.submit({ text: wakeText(b.items) })
+  // each hand-off is reviewed as soon as it lands, while the other workers keep going
+  const wake = reviewWake(b.items, lastWake)
+  if (wake === null) return
+  lastWake = wake.sig
+  void $.prompt.submit({ text: wake.text })
 }
 
 async function askReviewer($: EngineInterface, id: string) {
@@ -773,6 +772,19 @@ async function stopDemo($: EngineInterface, only?: number) {
 /** The tool input fields a say bubble reads (file, command, pattern, url). */
 const SAID_FIELDS = ['file_path', 'path', 'notebook_path', 'command', 'pattern', 'query', 'keywords', 'url'] as const
 
+/** The run's money and progress for the head's office wall display: the current task's cost and tokens, items done. */
+async function officeLedger($: EngineInterface, items: readonly Item[]): Promise<LedgerInfo> {
+  const info: LedgerInfo = { done: items.filter(i => i.status === 'done').length, total: items.length }
+  const task = await read($, taskAtom)
+  if (task === null) return info
+  const now = await read($, sessionUsdAtom)
+  const usd = task.usd ?? (now !== null && task.startUsd !== undefined ? now - task.startUsd : undefined)
+  if (usd !== undefined) info.usd = usd
+  info.tokens = task.main.input + task.main.output + task.sub.input + task.sub.output
+  info.minutes = Math.round(((task.endedAt ?? (await $.clock.now())) - task.startedAt) / 60000)
+  return info
+}
+
 /** The latest calls as the Office's say bubbles take them. */
 async function officeCalls($: EngineInterface) {
   return Object.entries(await read($, officeCallsAtom)).map(([k, c]) => (k === 'main' ? { tool: c.tool, input: c.input } : { tool: c.tool, input: c.input, agentId: k }))
@@ -869,6 +881,8 @@ async function officeData($: EngineInterface, px: number): Promise<OfficeData> {
       demo: { stage: d.stage, t: d.t },
       imageMode,
       stepPx: await read($, officeStepAtom),
+      // the demo's wall display counts up with the script
+      ledger: { done: d.items.filter(i => i.status === 'done').length, total: d.items.length, usd: Math.round(d.t * 4) / 100, tokens: Math.round(d.t * 9000), minutes: Math.round(d.t / 6) },
     }
   }
   const { board, isShared, items, people } = await officeBoard($)
@@ -894,6 +908,7 @@ async function officeData($: EngineInterface, px: number): Promise<OfficeData> {
     demo: null,
     imageMode,
     stepPx: await read($, officeStepAtom),
+    ledger: await officeLedger($, items),
     calls: await officeCalls($),
   }
 }
@@ -1438,6 +1453,7 @@ export const register: Register = on => {
         const d = await officeData($, px)
         body = drawOffice($.ui.resolve(e), d, {
           select: sel => update($, officeSelAtom, () => sel),
+          clear: () => update($, officeSelAtom, () => null),
           approve: () => approvePlan($),
           reject: () => rejectPlan($),
           steer: note => steerOffice($, selectedPerson(d.selected, d.people), note),
@@ -1460,6 +1476,7 @@ export const register: Register = on => {
         const d = await officeData($, px)
         body = drawBoardTab($.ui.resolve(e), d, {
           select: sel => update($, officeSelAtom, () => sel),
+          clear: () => update($, officeSelAtom, () => null),
           approve: () => approvePlan($),
           reject: () => rejectPlan($),
           steer: note => steerOffice($, selectedPerson(d.selected, d.people), note),
