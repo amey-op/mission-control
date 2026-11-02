@@ -13,11 +13,18 @@ export type HitData = {
   people: readonly Person[]
   items: readonly Item[]
   selected: OfficeSel
+  /** person id to where they are right now ('with Ms. Casey', 'in the break room', "at the head's office", 'on coffee');
+   *  a person not in it shows as working or idle by their activity */
+  where?: ReadonlyMap<string, string>
 }
 
 export type HitActions = {
   select: (sel: NonNullable<OfficeSel>) => void
+  /** unpick (the 'close' button shows only while someone or something is picked) */
+  clear?: () => void
 }
+
+export const ROSTER_HEADING = 'Click someone to see what they are doing'
 
 /** the tool bubble icon as plain text, one per activity */
 export const ACTIVITY_ICON: Record<Activity, string> = {
@@ -34,8 +41,13 @@ export function cellPct(count: number): string {
   return `${Math.max(1, Math.floor(100 / Math.max(1, count)))}%`
 }
 
-export function personLabel(p: Person, on: boolean): string {
-  return `${on ? '▸' : ' '} ${ACTIVITY_ICON[p.activity]} ${p.name} · ${p.role}`
+/** a short state: where they are if known, else with Ms. Casey (handed in), working or idle */
+export function personState(p: Person, where?: ReadonlyMap<string, string>): string {
+  return where?.get(p.id) ?? (p.waiting ? 'with Ms. Casey' : p.activity === 'idle' ? 'idle' : 'working')
+}
+
+export function personLabel(p: Person, on: boolean, where?: ReadonlyMap<string, string>): string {
+  return `${on ? '▸' : ' '} ${ACTIVITY_ICON[p.activity]} ${p.name} · ${p.role} · ${personState(p, where)}`
 }
 
 export function noteLabel(it: Item, on: boolean): string {
@@ -44,16 +56,20 @@ export function noteLabel(it: Item, on: boolean): string {
 
 export function drawHit(kit: HitKit, d: HitData, a: HitActions): JSX.Element {
   const { Box, Button, Text } = kit
-  const w = cellPct(d.people.length)
+  const w = cellPct(Math.min(d.people.length, 2))
   const isSel = (kind: 'person' | 'note', id: string): boolean => d.selected?.kind === kind && d.selected.id === id
   return (
     <Box flexDirection="column" key="hit">
+      <Box width="100%">
+        <Text bold>{ROSTER_HEADING}</Text>
+        {d.selected && a.clear ? <Button key="close" label="  [close]" plain onPress={a.clear} /> : null}
+      </Box>
       <Box flexWrap="wrap" width="100%">
         {d.people.map(p => (
           <Box key={`pbox-${p.id}`} width={w}>
             <Button
               key={`person-${p.id}`}
-              label={personLabel(p, isSel('person', p.id))}
+              label={personLabel(p, isSel('person', p.id), d.where)}
               plain
               dimColor={!isSel('person', p.id)}
               onPress={() => a.select({ kind: 'person', id: p.id })}

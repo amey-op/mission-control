@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { Item } from '../../types'
-import { cellPct, drawHit, noteLabel, personLabel } from './hit'
+import { ROSTER_HEADING, cellPct, drawHit, noteLabel, personLabel, personState } from './hit'
 import type { HitKit } from './hit'
 import type { Person } from './people'
 
@@ -29,9 +29,15 @@ test('widths are whole percents and labels carry name, role, icon', () => {
   expect(cellPct(3)).toBe('33%')
   expect(cellPct(0)).toBe('100%')
   expect(cellPct(500)).toBe('1%')
-  expect(personLabel(PEOPLE[1]!, true)).toBe('▸ [/] Mark S. · builder')
-  expect(personLabel(PEOPLE[0]!, false)).toBe('  [ ] Harmony Cobel · head')
+  expect(personLabel(PEOPLE[1]!, true)).toBe('▸ [/] Mark S. · builder · working')
+  expect(personLabel(PEOPLE[0]!, false)).toBe('  [ ] Harmony Cobel · head · idle')
   expect(noteLabel(ITEMS[0]!, false)).toBe('  I1 Roster')
+})
+
+test('state says where someone is, else working, idle or with Ms. Casey', () => {
+  expect(personState({ ...PEOPLE[1]!, waiting: true })).toBe('with Ms. Casey')
+  expect(personState(PEOPLE[1]!, new Map([['agent:a1', 'in the break room']]))).toBe('in the break room')
+  expect(ROSTER_HEADING).toBe('Click someone to see what they are doing')
 })
 
 test('roster and notes mount on the desktop as real Buttons', async ($, on) => {

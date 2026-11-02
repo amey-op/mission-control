@@ -324,3 +324,20 @@ test('with everyone talking, named and walking in, every frame stays under budge
   }
   for (const f of floorFrames({ clock: 1000, ...c, stepPx: 4 })) expect(f.length < 131072).toBe(true)
 })
+
+test('a picked person gets one reused arrow, seated or walking', () => {
+  const { seats, tracks } = crowd()
+  const t = tracks[0]
+  if (!t) throw new Error('no walk')
+  const plain = floorSvg({ clock: 1, seats, tracks })
+  expect(plain.includes('id="pick"')).toBe(false)
+  const walker = floorSvg({ clock: 1, seats, tracks, selected: t.id })
+  // the walk carries one; the seat's own (shown when the walk ends) is the other
+  expect(walker.split('href="#pick"').length).toBe(3)
+  const seated = seats.find(s => !tracks.some(k => k.id === s.id))
+  if (!seated) throw new Error('no seat')
+  const sit = floorSvg({ clock: 1, seats, tracks, selected: seated.id })
+  expect(sit.split('href="#pick"').length).toBe(2)
+  expect(/NaN|undefined/.test(walker + sit)).toBe(false)
+  expect(floorSvg({ seats, selected: 'nobody' }).split('href="#pick"').length).toBe(1)
+})
