@@ -198,18 +198,36 @@ export function planTable(items: readonly Item[]): string {
     .join('\n')
 }
 
-export function wakeText(items: readonly Item[]): string {
-  const inReview = items.filter(i => i.status === 'review')
+export const reviewSig = (items: readonly Item[]): string =>
+  items
+    .filter(i => i.status === 'review')
+    .map(i => `${i.id}:${i.rework}`)
+    .join(',')
+
+/** Wake the lead as soon as a handoff is waiting that was not announced yet, even while others still run. */
+export function reviewWake(items: readonly Item[], lastSig: string): { text: string; sig: string } | null {
+  const sig = reviewSig(items)
+  if (sig === '') return null
+  const seen = new Set(lastSig.split(',').filter(Boolean))
+  const fresh = items.filter(i => i.status === 'review' && !seen.has(`${i.id}:${i.rework}`))
+  if (fresh.length === 0) return null
+  return { text: wakeText(items, fresh.map(i => i.id)), sig }
+}
+
+export function wakeText(items: readonly Item[], only?: readonly string[]): string {
+  const inReview = items.filter(i => i.status === 'review' && (only === undefined || only.includes(i.id)))
+  const running = items.filter(i => i.status === 'doing').map(i => i.id)
   const lines = inReview.map(
     i =>
       `${i.id} (${i.tier}): ${i.handoff?.summary ?? ''} | files: ${i.handoff?.files ?? ''} | checks: ${i.handoff?.checks ?? ''} | issues: ${i.handoff?.issues ?? ''}`,
   )
   const next = nextRunnable(items)
   return [
-    'Mission Control: workers finished. Handoffs to review:',
+    'Mission Control: new handoffs to review:',
     ...lines,
-    'Call mcp__mission-control__review once with all of them (accept, rework with notes, or escalate). Verify by evidence (diff stat, test output), not by re-reading everything.',
-    next.length > 0 ? `After review, runnable items: ${next.join(', ')}. Dispatch them in one dispatch call.` : 'After review, say whether anything is left.',
+    running.length > 0 ? `Still running: ${running.join(', ')}.` : 'Nothing else is running.',
+    `Review ${inReview.length === 1 ? 'this now' : 'these now'} with mcp__mission-control__review (accept, rework with notes, or escalate) without waiting for the rest. Verify by evidence (diff stat, test output), not by re-reading everything.`,
+    next.length > 0 ? `Dispatch anything their acceptance unblocks (runnable now: ${next.join(', ')}) in one dispatch call.` : 'If their acceptance unblocks nothing, say whether anything is left.',
   ].join('\n')
 }
 
@@ -404,8 +422,8 @@ export const ORCH_TEXT = [
   'Mission Control orchestrate mode is ON for this task. You are the harness: plan, delegate, review. Do not start the work yourself.',
   '0. The tools below are deferred: load them first with ToolSearch (query select:mcp__mission-control__propose_plan,mcp__mission-control__dispatch,mcp__mission-control__review,mcp__mission-control__board_status).',
   '1. Call mcp__mission-control__propose_plan with a goal and items (id, title, goal, files, deps, tier, size S/M/L, check, and optionally role: head, manager, researcher, marketer, designer, builder, analyst, writer or reviewer; a goal may also start with "[role]"). Tier per item: haiku = searching, reading, mechanical edits, running tests; sonnet = normal implementation; opus = hard design, debugging, security; inline = small or tightly coupled work you will do yourself. Prefer few, larger, independent items. Give each item its exact files so clashes can be avoided. Then STOP and wait for the user to approve.',
-  '2. After approval, call mcp__mission-control__dispatch with all runnable item ids in one call (max 4 run at once), then stop and wait: the plugin messages you when workers finish.',
-  '3. Review each handoff with mcp__mission-control__review (accept, rework with notes, or escalate). Check by evidence such as diff stat or test output, not by re-reading everything. Max 2 reworks per item.',
+  '2. After approval, call mcp__mission-control__dispatch with all runnable item ids in one call (max 4 run at once), then stop and wait: the plugin messages you as soon as any worker hands off, even while others still run.',
+  '3. Review each handoff as soon as it arrives, without waiting for the rest of the batch, with mcp__mission-control__review (accept, rework with notes, or escalate). Check by evidence such as diff stat or test output, not by re-reading everything. Max 2 reworks per item. After each acceptance, dispatch any items it unblocks.',
   '4. Do inline items yourself, then review accept them. When everything is done, give a short final report. If the plan is rejected, stop and ask what to change.',
 ].join('\n')
 
