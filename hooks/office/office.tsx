@@ -127,7 +127,15 @@ export function floorSig(items: readonly Item[], people: readonly Person[]): str
 
 /** The floor after the board moved to `items`/`people` at clock `now`: the same floor when nothing changed, else new seats
  *  and the walks from the old floor (unfinished walks are finished first, see anim.ts planMoves). */
-export function nextFloor(prev: OfficeFloor | null, items: readonly Item[], people: readonly Person[], now: number): OfficeFloor {
+/** Whether a saved floor only names stations the map still has (a floor saved before a map change may not). */
+export function floorFits(f: OfficeFloor): boolean {
+  const has = (id: string | undefined) => id === undefined || STATION_BY_ID.has(id)
+  return (f.seats as Seat[]).every(s => has(s.station) && has(s.desk)) && (f.tracks as Track[]).every(t => has(t.from) && has(t.to) && has(t.hold))
+}
+
+export function nextFloor(saved: OfficeFloor | null, items: readonly Item[], people: readonly Person[], now: number): OfficeFloor {
+  // a floor from an older map starts over rather than failing to draw
+  const prev = saved !== null && floorFits(saved) ? saved : null
   const sig = floorSig(items, people)
   if (prev !== null && prev.sig === sig) return prev
   const old = prev === null ? { items: [], people: [] } : { items: prev.items, people: prev.people as Person[], seats: prev.seats as Seat[] }
