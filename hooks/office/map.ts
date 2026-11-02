@@ -190,7 +190,8 @@ export const STATIONS: Station[] = [
   station('head', 'head', 'head', 112, 340, 'head.chair'),
   station('visitor', 'visitor', 'head', 112, 422, 'head.guest'),
   // where a worker stands to present a plan: in front of the head's desk
-  station('head.present', 'visitor', 'head', 112, 400),
+  // beside the head's desk (not in front of it, where a standing sprite would sink into the desk)
+  station('head.present', 'visitor', 'head', 168, 400),
   station('reviewer', 'reviewer', 'reviewer', 356, 336, 'reviewer.chair'),
   station('inbox', 'inbox', 'reviewer', 356, 400),
   station('break.0', 'break', 'break', 208, 556, 'break.chair.0'),
@@ -255,7 +256,7 @@ export const LANES: Lane[] = [
   [204, doorY('head'), 204, 422],
   [112, 340, 204, 340],
   [112, 422, 204, 422],
-  [112, 400, 204, 400],
+  [168, 400, 204, 400],
   // reviewer's room: in through the door, across to the reviewer's chair and the inbox
   [276, HALL_Y, 276, doorY('reviewer')],
   [276, doorY('reviewer'), 276, 400],

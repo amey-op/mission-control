@@ -4,7 +4,7 @@
 // stretches that use it; the four walk frames inside a group cycle by opacity, never visibility.
 // Every time is in seconds on the pane clock. A track keeps its absolute start, so a redraw at a later clock
 // begins the animations at (start - clock), which resumes a walk where it was instead of restarting it.
-import { STATION_BY_ID, deskStation, MAX_WORKERS, route } from './map'
+import { STATIONS, STATION_BY_ID, deskStation, MAX_WORKERS, route } from './map'
 import type { Point } from './map'
 import { SPRITE_H, SPRITE_W, WALK, spriteUse } from './sprites/index'
 import type { Frame } from './sprites/index'
@@ -26,6 +26,10 @@ export const STAND_SECONDS = 0.4
 export const PAUSE_SECONDS = 1.2
 /** Sitting with the review notes in the break room before going back to rework. */
 export const NOTES_SECONDS = 3
+/** Seconds an accepted worker spends over a coffee before going back to the desk. */
+export const COFFEE_SECONDS = 3
+/** Seconds a worker sent to a stronger tier stands in the head's office. */
+export const SUMMON_SECONDS = 2
 
 /** Idle loops: a 1px shuffle in the chair, typing, or glancing aside while standing. */
 export type Loop = 'bob' | 'type' | 'look'
@@ -81,8 +85,10 @@ export function stage(people: readonly Person[], prev: ReadonlyMap<string, strin
   const used = new Set<string>()
   const lead = new Map<Role, string>()
   for (const p of people) if (!lead.has(p.role)) lead.set(p.role, p.id)
+  // Milchick's place: the whiteboard, or the head's office while a plan waits for the human's approval
+  const milchick = people.some(p => p.presenting) ? 'head.present' : 'whiteboard'
   // stand-ins keep their home stations: an idle person sits at a dark desk (the break room is only for work sent back)
-  const idle = IDLE_SEATS.filter(s => !lead.has(s.role))
+  const idle = IDLE_SEATS.filter(s => !lead.has(s.role)).map(s => (s.role === 'manager' && milchick !== s.station ? { ...s, station: milchick } : s))
   for (const s of idle) used.add(s.station)
   // the reviewer's room spots go to waiting workers in order
   const wait = new Map<string, string>()
@@ -104,7 +110,7 @@ export function stage(people: readonly Person[], prev: ReadonlyMap<string, strin
   const rest: Person[] = []
   for (const p of people) {
     if (p.id === 'head') put(p, 'head')
-    else if (isLead(p) && p.role === 'manager') put(p, 'whiteboard')
+    else if (isLead(p) && p.role === 'manager') put(p, milchick)
     else if (isLead(p) && p.role === 'reviewer') put(p, 'reviewer')
     else rest.push(p)
   }
@@ -182,6 +188,12 @@ export function buildTrack(id: string, role: Role, start: number, from: string, 
 }
 
 export const trackEnd = (t: Track): number => t.start + t.dur
+
+/** The coffee spot for an item: by its id, so two workers finishing together stand side by side, not on one spot. */
+const coffeeSpot = (itemId: string): string => ([...itemId].reduce((n, c) => n + c.charCodeAt(0), 0) % 2 ? 'coffee.1' : 'coffee.0')
+
+/** The room of the station standing at a point, if any. */
+const roomAt = (p: Point): string | undefined => STATIONS.find(st => st.x === p.x && st.y === p.y)?.room
 
 /** Where the person's feet are at clock time `clock`. */
 export function positionAt(t: Track, clock: number): Point {
@@ -270,13 +282,20 @@ export function planMoves(old: Board, next: Board, now: number, active: readonly
     const was = held === undefined ? undefined : oldItem.get(held)
     const is = held === undefined ? undefined : newItem.get(held)
     // hand-off: the item just left Doing, so its folder goes to the reviewer's inbox
+    // the coffee, the head's office and the notes are for workers only (not Ms. Casey, who holds the item she reviews)
+    const who = n ?? o
+    const worker = who !== undefined && who.role !== 'reviewer' && who.role !== 'manager' && who.role !== 'head'
     const handed = is !== undefined && ['review', 'done'].includes(is.status) && (was === undefined ? held !== n?.itemId : was.status === 'doing')
     if (handed) stops.push({ station: 'inbox', carry: true })
+    // accepted just now: a coffee at the corner on the work floor before going back
+    if (worker && is?.status === 'done' && was !== undefined && was.status !== 'done') stops.push({ station: coffeeSpot(held as string), pause: COFFEE_SECONDS })
+    // sent to a stronger tier: called into the head's office first
+    if (worker && is !== undefined && was !== undefined && is.tier !== was.tier) stops.push({ station: 'head.present', pause: SUMMON_SECONDS })
     const fresh = n?.itemId !== undefined && n.itemId !== held
     const id0 = n?.itemId as string
     const rework = newItem.get(id0)?.rework ?? 0
     const sentBack = !fresh && n !== undefined && is?.status === 'doing' && rework > (was?.rework ?? 0)
-    if (sentBack || (fresh && rework > 0 && rework >= (oldItem.get(id0)?.rework ?? 0))) stops.push(notes())
+    if (worker && (sentBack || (fresh && rework > 0 && rework >= (oldItem.get(id0)?.rework ?? 0)))) stops.push(notes())
     if (fresh && STATION_BY_ID.get(n.station)?.kind === 'desk') stops.push({ station: 'board.take' })
     const from = o?.station ?? 'door.work'
     const to = n?.station ?? 'door.work'
@@ -294,6 +313,22 @@ export function planMoves(old: Board, next: Board, now: number, active: readonly
       }
     }
     tracks.push(buildTrack(id, (n ?? (o as Seat)).role, start, from, stops, n ? n.frame : null))
+  }
+  // whoever reads the notes in the break room has Milchick standing over them, as in the show
+  const readEnd = tracks
+    .map(t => {
+      const sp = t.spans.find(x => x.look === 'p:carryF1' && Math.abs(x.t1 - x.t0 - NOTES_SECONDS) < 1e-9 && roomAt(x.a) === 'break')
+      return sp ? t.start + sp.t1 : undefined
+    })
+    .filter((x): x is number => x !== undefined)
+  const boss = seats.find(s => s.role === 'manager')
+  if (readEnd.length > 0 && boss && !tracks.some(t => t.id === boss.id)) {
+    const from = oldSeats.find(s => s.id === boss.id)?.station ?? boss.station
+    let start = now
+    for (const t of live) if (t.id === boss.id) start = Math.max(start, trackEnd(t))
+    const there = start + buildTrack(boss.id, boss.role, 0, from, [{ station: 'break.watch' }], null).dur
+    const wait = Math.max(PAUSE_SECONDS, Math.max(...readEnd) - there)
+    tracks.push(buildTrack(boss.id, boss.role, start, from, [{ station: 'break.watch', pause: wait, look: 'p:front' }, { station: boss.station }], boss.frame))
   }
   return { seats, tracks: [...live, ...tracks].sort((a, b) => a.start - b.start) }
 }

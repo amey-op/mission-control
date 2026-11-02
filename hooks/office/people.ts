@@ -16,6 +16,8 @@ export type Person = {
   waiting?: boolean
   /** a sign over the head: the raised hand (the board needs the human) or the review stamp (the item was just accepted) */
   signal?: 'hand' | 'stamp'
+  /** the head only: a plan waits for the human's approval, so Milchick presents it in the head's office */
+  presenting?: boolean
 }
 
 /** One tool call seen in the session; calls without agentId come from the main chat. */
@@ -118,6 +120,7 @@ export function buildPeople({ items, agents = [], calls = [], planState, accepte
   const roleOf = (it: Item): Role => cast.get(it.id) ?? it.role ?? 'builder'
   const out: Person[] = [{ id: 'head', name: CHARACTERS.head, role: 'head', activity: latest(calls, new Set([undefined])) }]
   if (planState === 'proposed' || items.some(awaitsHuman)) (out[0] as Person).signal = 'hand'
+  if (planState === 'proposed') (out[0] as Person).presenting = true
   const held = new Set<string>()
   const reviewers = new Set<string | undefined>()
   let casey: Person | undefined

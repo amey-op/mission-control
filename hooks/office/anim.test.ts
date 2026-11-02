@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import {
+  COFFEE_SECONDS,
   IDLE_SEATS,
   NOTES_SECONDS,
   PAUSE_SECONDS,
@@ -277,4 +278,49 @@ test('one agent under a new person id walks on, never out of the work-room door 
   expect(walk.length).toBe(1)
   expect(walk[0]!.from).toBe(s0.find(s => s.id === 'agent:ag7')!.station)
   expect(p.tracks.some(t => t.id === 'agent:ag7')).toBe(false)
+})
+
+test("rooms have jobs: Milchick presents a waiting plan in the head's office, and an escalated worker is called in there", () => {
+  const presenting = stage([{ ...head, signal: 'hand', presenting: true }])
+  expect(presenting.find(s => s.role === 'manager')?.station).toBe('head.present')
+  expect(stage([head]).find(s => s.role === 'manager')?.station).toBe('whiteboard')
+  const me: Person = { ...worker('a', 'A'), id: 'worker:A', waiting: true, activity: 'idle' }
+  const inReview: Board = { items: [item('A', { status: 'review', owner: 'a', ownerKind: 'agent' })], people: [head, me] }
+  const seats = stage(inReview.people)
+  const up = planMoves({ ...inReview, seats }, { items: [item('A', { status: 'todo', tier: 'opus', rework: 1 })], people: [head] }, 10)
+  // the worker leaves the item (it waits for a stronger worker) as the builder stand-in, by way of the head's office
+  const t = up.tracks.find(x => x.from === 'inbox') as Track
+  expect(t.id).toBe('idle:builder')
+  expect(t.spans.some(sp => sp.a.x === st('head.present').x && sp.a.y === st('head.present').y && sp.a.x === sp.b.x && sp.a.y === sp.b.y)).toBe(true)
+})
+
+test('an accepted worker has a coffee on the work floor; a sent-back one reads the notes with Milchick standing by', () => {
+  const me = (waiting: boolean): Person => ({ ...worker('a', 'A'), id: 'worker:A', ...(waiting ? { waiting: true, activity: 'idle' as const } : {}) })
+  const review: Board = { items: [item('A', { status: 'review', owner: 'a', ownerKind: 'agent' })], people: [head, me(true)] }
+  const seats = stage(review.people)
+  // accepted: a pause at a coffee spot, then home
+  const done = planMoves({ ...review, seats }, { items: [item('A', { status: 'done', owner: 'a', ownerKind: 'agent' })], people: [head] }, 0)
+  const home = done.tracks.find(t => t.spans.some(sp => Math.abs(sp.t1 - sp.t0 - COFFEE_SECONDS) < 1e-9)) as Track
+  const cup = home.spans.find(sp => Math.abs(sp.t1 - sp.t0 - COFFEE_SECONDS) < 1e-9)
+  expect(STATION_BY_ID.get(['coffee.0', 'coffee.1'].find(c => st(c).x === cup?.a.x && st(c).y === cup?.a.y) ?? '')?.room).toBe('work')
+  // sent back: the worker reads the notes in the break room, and Milchick walks to break.watch and stays until they are done
+  const back = planMoves({ ...review, seats }, { items: [item('A', { status: 'doing', owner: 'a', ownerKind: 'agent', rework: 1 })], people: [head, me(false)] }, 0)
+  const reader = back.tracks.find(t => t.id === 'worker:A') as Track
+  const read = reader.spans.find(sp => Math.abs(sp.t1 - sp.t0 - NOTES_SECONDS) < 1e-9) as (typeof reader.spans)[number]
+  const boss = back.tracks.find(t => t.role === 'manager') as Track
+  const watch = boss.spans.find(sp => sp.a.x === st('break.watch').x && sp.a.y === st('break.watch').y && sp.a.x === sp.b.x && sp.a.y === sp.b.y && sp.t1 - sp.t0 >= PAUSE_SECONDS - 1e-9)
+  expect(watch).toBeDefined()
+  expect(boss.start + (watch?.t1 ?? 0) >= reader.start + read.t1 - 1e-9).toBe(true)
+  expect(boss.to).toBe('whiteboard')
+})
+
+test('Ms. Casey never reads notes in the break room or takes a coffee', () => {
+  const casey: Person = { id: 'reviewer', name: '', role: 'reviewer', activity: 'read', itemId: 'A', agentId: 'r' }
+  const b1: Board = { items: [item('A', { status: 'review', reviewerAgent: 'r' })], people: [head, casey] }
+  const seats = stage(b1.people)
+  for (const next of [item('A', { status: 'doing', rework: 1 }), item('A', { status: 'done' })]) {
+    const p = planMoves({ ...b1, seats }, { items: [next], people: [head] }, 0)
+    for (const t of p.tracks.filter(x => x.role === 'reviewer'))
+      for (const c of ['break.0', 'break.1', 'coffee.0', 'coffee.1']) expect(t.spans.some(sp => sp.a.x === st(c).x && sp.a.y === st(c).y)).toBe(false)
+  }
 })

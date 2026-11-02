@@ -10,7 +10,8 @@ export const LEDGER_WALL = { x: 126, y: 274, w: 60, h: 28 } as const
 const GLASS = '#06130d'
 const INK = '#8fe3b0'
 const DIM = '#3f7a5a'
-const LINE_PITCH = 6
+/** Two lines on the glass, short to fit: the money ('$1.24 412k') and the progress ('3/5 12m'). */
+const LINE_PITCH = 12
 
 const ok = (n: number | undefined): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0
 
@@ -31,12 +32,13 @@ export function ledgerLines(info: LedgerInfo): string[] {
 /** A small green-on-dark CRT on the wall: cost, tokens, items done and minutes elapsed. */
 export function ledgerWall(x: number, y: number, info: LedgerInfo): string {
   const { w, h } = LEDGER_WALL
-  const lines = ledgerLines(info)
+  const [usd, tok, done, min] = ledgerLines(info).map(t => t.replace(/ (tok|done)$/, '').replace(/ min$/, 'm'))
+  const lines = [`${usd} ${tok}`, `${done} ${min}`]
   let s = `<g shape-rendering="crispEdges">`
   s += `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${PROP.crtCreamShade}"/>`
   s += `<rect x="${x + 1}" y="${y + 1}" width="${w - 2}" height="${h - 2}" fill="${GLASS}"/>`
   lines.forEach((t, i) => {
-    s += pixelText(t, { font: 'silkscreen', size: 8, x: x + 4, y: y + 1 + i * LINE_PITCH - 2, fill: t === '--' ? DIM : INK })
+    s += pixelText(t, { font: 'silkscreen', size: 8, x: x + 4, y: y + 2 + i * LINE_PITCH, fill: t.includes('--') ? DIM : INK })
   })
   return s + `</g>`
 }

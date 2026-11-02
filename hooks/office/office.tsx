@@ -9,6 +9,7 @@ import { DEMO_SECONDS } from './demo'
 import type { DemoStage } from './demo'
 import { drawHit } from './hit'
 import { FLOOR_W, STATION_BY_ID } from './map'
+import type { LedgerInfo } from './ledgerwall'
 import { mdrSvg, HEIGHT as MDR_H, WIDTH as MDR_W } from './mdr'
 import { CHARACTERS } from './people'
 import type { Person } from './people'
@@ -51,6 +52,22 @@ export type OfficeData = {
   stepPx?: number
   /** the latest tool call of the main chat and of each agent, for the say bubbles */
   calls?: readonly SaidCall[]
+  /** the run's cost and progress for the head's office wall display */
+  ledger?: LedgerInfo
+}
+
+/** Where a person is, said in words for the roster, by the station they rest at (none: at their desk). */
+export function whereOf(seats: readonly Seat[]): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const s of seats) {
+    const st = STATION_BY_ID.get(s.station)
+    if (!st || s.id === 'head' || s.id === 'reviewer' || s.role === 'manager') continue
+    if (st.room === 'reviewer') out.set(s.id, 'with Ms. Casey')
+    else if (st.room === 'break') out.set(s.id, 'in the break room')
+    else if (st.room === 'head') out.set(s.id, "at the head's office")
+    else if (s.station.startsWith('coffee.')) out.set(s.id, 'on coffee')
+  }
+  return out
 }
 
 /** Seconds a break-room quip stays before the next one (it changes when the picture is next drawn). */
@@ -60,6 +77,9 @@ export const QUIP_SECONDS = 30
  *  break in the break room, and a name for everyone (stand-ins go by their role's character). */
 export function floorTalk(d: Pick<OfficeData, 'people' | 'seats' | 'clock' | 'calls'>): { say: Map<string, string>; names: Map<string, string> } {
   const say = sayMap(d.people, d.calls ?? [])
+  // Ms. Casey says which item she is checking
+  const casey = d.people.find(p => p.id === 'reviewer')
+  if (casey?.itemId !== undefined) say.set(casey.id, `? reviewing ${casey.itemId}`)
   const names = nameMap(d.people)
   for (const s of d.seats) {
     if (!names.has(s.id)) names.set(s.id, CHARACTERS[s.role])
@@ -70,6 +90,8 @@ export function floorTalk(d: Pick<OfficeData, 'people' | 'seats' | 'clock' | 'ca
 
 export type OfficeActions = {
   select: (sel: NonNullable<OfficeSel>) => void
+  /** unpick whoever or whatever is picked */
+  clear?: () => void
   approve: () => void
   reject: () => void
   steer: (note: string) => void
@@ -180,7 +202,7 @@ const live = (d: OfficeData): { isInteractive?: true } => (d.imageMode ? {} : { 
 export function drawOffice(kit: OfficeKit, d: OfficeData, a: OfficeActions): JSX.Element {
   const { Box, Svg } = kit
   // the floor is two stacked frames (each with its own size budget), drawn with no gap so they read as one picture
-  const floor = floorFrames({ clock: d.clock, seats: d.seats, tracks: d.tracks, notes: d.items, ...floorTalk(d), ...(d.imageMode && (d.stepPx ?? 0) > 0 ? { stepPx: d.stepPx ?? 0 } : {}) })
+  const floor = floorFrames({ clock: d.clock, seats: d.seats, tracks: d.tracks, notes: d.items, ...floorTalk(d), ...(d.selected?.kind === 'person' ? { selected: d.selected.id } : {}), ...(d.ledger ? { ledger: d.ledger } : {}), ...(d.imageMode && (d.stepPx ?? 0) > 0 ? { stepPx: d.stepPx ?? 0 } : {}) })
   const approve = drawApprove(kit, { state: d.state, goal: d.goal, itemCount: d.items.length }, { approve: a.approve, reject: a.reject })
   return (
     <Box flexDirection="column" gap={1} key="office">
@@ -197,7 +219,7 @@ export function drawOffice(kit: OfficeKit, d: OfficeData, a: OfficeActions): JSX
           />
         ))}
       </Box>
-      {drawHit(kit, { people: d.people, items: d.items, selected: d.selected }, { select: a.select })}
+      {drawHit(kit, { people: d.people, items: d.items, selected: d.selected, where: whereOf(d.seats) }, { select: a.select, ...(a.clear ? { clear: a.clear } : {}) })}
       {d.crt === null ? null : drawCrt(kit, { name: d.crt.name, messages: d.crt.messages }, { steer: a.steer })}
     </Box>
   )
