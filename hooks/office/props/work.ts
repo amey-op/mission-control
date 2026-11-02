@@ -1,6 +1,7 @@
 // Work floor: cubicles, desks, cream CRTs, chairs, whiteboard and the progress terminal.
 import { C, INK, SHADOW, SHADOW_D, box, darken, door, doorOpen, lighten, r, shadow } from './kit'
 import type { Prop } from './kit'
+import { plantSmall } from './reviewer'
 
 /** Cream CRT facing the camera. 18x19. */
 export function crt(x: number, y: number, on = true): string {
@@ -164,6 +165,33 @@ export const workDoor = (x: number, y: number): string => door(x, y, '#9fb3b8', 
 /** The same door standing open. 24x34. */
 export const workDoorOpen = (x: number, y: number): string => doorOpen(x, y, '#9fb3b8', C.part)
 
+/** Coffee corner counter, a laminate top over a closed front. 40x36: 14 rows of headroom above the top for the machine and plant that stand on it. */
+export function coffeeCounter(x: number, y0: number): string {
+  const y = y0 + 14
+  let s = shadow(x + 1, y + 20, 38)
+  s += box(x, y, 40, 8, C.cream) + r(x + 3, y + 2, 34, 1, lighten(C.cream, 0.5))
+  s += box(x, y + 8, 40, 12, C.creamShade) + r(x + 3, y + 11, 16, 6, C.creamDeep) + r(x + 22, y + 11, 15, 6, C.creamDeep)
+  s += r(x + 11, y + 13, 3, 1, INK) + r(x + 28, y + 13, 3, 1, INK)
+  return s
+}
+
+/** Drip coffee machine with a lit panel and a pot under the spout. 16x16. */
+export function coffeeMaker(x: number, y: number): string {
+  let s = box(x, y, 16, 14, C.creamShade) + r(x + 2, y + 2, 12, 3, '#566268') + r(x + 3, y + 3, 10, 1, '#9fd8cf')
+  s += r(x + 3, y + 6, 2, 1, '#d85a4a') + r(x + 11, y + 6, 2, 1, '#7fd08a')
+  s += r(x + 5, y + 8, 6, 2, INK) + r(x + 4, y + 10, 8, 4, C.glass) + r(x + 5, y + 12, 6, 2, C.wood)
+  return s + r(x, y + 14, 16, 2, C.creamDeep)
+}
+
+/** Water cooler, a cream column with a blue bottle on top and two taps. 14x36. */
+export function waterCooler(x: number, y: number): string {
+  let s = shadow(x, y + 33, 14, 3)
+  s += box(x + 2, y, 10, 11, '#9fd8cf') + r(x + 4, y + 2, 2, 6, lighten('#9fd8cf', 0.55))
+  s += box(x, y + 11, 14, 21, C.cream) + r(x + 2, y + 14, 10, 1, C.creamDeep)
+  s += r(x + 3, y + 17, 3, 2, '#4a8fd8') + r(x + 8, y + 17, 3, 2, '#d85a4a') + r(x + 4, y + 22, 6, 3, INK)
+  return s + r(x + 1, y + 30, 12, 2, C.creamShade)
+}
+
 export const WORK_PROPS: Prop[] = [
   { id: 'work.crt', room: 'work', name: 'CRT, screen on', w: 18, h: 19, draw: (x, y) => crt(x, y, true) },
   { id: 'work.crtOff', room: 'work', name: 'CRT, screen off', w: 18, h: 19, draw: (x, y) => crt(x, y, false) },
@@ -178,5 +206,9 @@ export const WORK_PROPS: Prop[] = [
   { id: 'work.cabinet', room: 'work', name: 'Filing cabinet', w: 20, h: 30, draw: filingCabinet },
   { id: 'work.papers', room: 'work', name: 'Paper stack', w: 10, h: 6, draw: paperStack },
   { id: 'work.bin', room: 'work', name: 'Waste bin', w: 10, h: 12, draw: wasteBin },
+  { id: 'work.coffeeCounter', room: 'work', name: 'Coffee counter', w: 40, h: 36, draw: coffeeCounter },
+  { id: 'work.coffeeMaker', room: 'work', name: 'Coffee machine', w: 16, h: 16, draw: coffeeMaker },
+  { id: 'work.plant', room: 'work', name: 'Small plant', w: 14, h: 16, draw: plantSmall },
+  { id: 'work.waterCooler', room: 'work', name: 'Water cooler', w: 14, h: 36, draw: waterCooler },
   { id: 'work.door', room: 'work', name: 'Door', w: 24, h: 34, draw: workDoor },
 ]

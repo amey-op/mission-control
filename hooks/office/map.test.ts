@@ -16,6 +16,7 @@ import {
   PLACED_BY_ID,
   ROOM_TOP,
   ROOMS,
+  STATION_BY_ID,
   SPINE_X,
   STATIONS,
   deskStation,
@@ -71,7 +72,7 @@ test('six desks plus every other station kind exist', () => {
   for (let i = 0; i < 6; i++) expect(deskStation(i).kind).toBe('desk')
   expect(() => deskStation(6)).toThrow()
   const kinds = new Set(STATIONS.map(s => s.kind))
-  for (const k of ['head', 'visitor', 'reviewer', 'inbox', 'break', 'whiteboard', 'terminal', 'door']) expect(kinds.has(k as never)).toBe(true)
+  for (const k of ['head', 'visitor', 'reviewer', 'inbox', 'break', 'coffee', 'whiteboard', 'terminal', 'door']) expect(kinds.has(k as never)).toBe(true)
   for (const id of ['work', 'head', 'reviewer', 'break']) expect(STATIONS.some(s => s.kind === 'door' && s.room === id)).toBe(true)
   expect(new Set(STATIONS.map(s => s.id)).size).toBe(STATIONS.length)
 })
@@ -180,8 +181,35 @@ test('hand-offs and breaks walk the real corridors', () => {
   expect(routeLength(route('desk.0', 'whiteboard')!)).toBe(routeLength(route('whiteboard', 'desk.0')!))
 })
 
-test('break room has a standing spot by the coffee machine, reachable by the lanes', () => {
+test('break room is plain: two chairs plus a standing spot by the table, reachable by the lanes', () => {
   expect(STATIONS.filter(s => s.kind === 'break').length).toBe(3)
-  const r = route('desk.4', 'break.2')
+  expect(STATION_BY_ID.has('break.2')).toBe(false)
+  expect(PLACED_BY_ID.has('break.machine')).toBe(false)
+  const r = route('desk.4', 'break.watch')
   expect(r).not.toBeNull()
+})
+
+test('the coffee corner is on the work floor, clear of desks, board, terminal and the lanes', () => {
+  const room = ROOMS.find(m => m.id === 'work')!
+  for (const id of ['coffee.counter', 'coffee.cooler']) {
+    const a = PLACED_BY_ID.get(id)!
+    expect(a.x >= room.x && a.x + a.w <= room.x + room.w && a.y + a.h <= room.y + room.h).toBe(true)
+    for (const o of BLOCKERS) {
+      if (o.id === a.id || o.id.startsWith('coffee.')) continue
+      expect(a.x < o.x + o.w && o.x < a.x + a.w && a.y < o.y + o.h && o.y < a.y + a.h).toBe(false)
+    }
+    for (const [x1, y1, x2, y2] of LANES) {
+      expect(Math.max(x1, x2) > a.x && Math.min(x1, x2) < a.x + a.w && Math.max(y1, y2) > a.y && Math.min(y1, y2) < a.y + a.h).toBe(false)
+    }
+  }
+})
+
+test('coffee stations stand in front of the coffee corner; the head has a presenting spot', () => {
+  expect(STATIONS.filter(s => s.kind === 'coffee').map(s => s.id)).toEqual(['coffee.0', 'coffee.1'])
+  expect(STATION_BY_ID.get('head.present')?.room).toBe('head')
+  for (let i = 0; i < 6; i++) {
+    expect(route(`desk.${i}`, 'coffee.0')).not.toBeNull()
+    expect(route(`desk.${i}`, 'coffee.1')).not.toBeNull()
+  }
+  expect(route('door.work', 'head.present')).not.toBeNull()
 })
