@@ -1,7 +1,7 @@
 // Break stations: who sits or stands where when they are not working. Pure and deterministic.
 import { STATIONS } from './map'
 
-/** Break station ids in preference order: the two chairs first, then the coffee machine. */
+/** Break station ids in preference order: the two chairs beside the table, then the standing spot break.watch. */
 export const BREAK_IDS: string[] = STATIONS.filter(s => s.kind === 'break').map(s => s.id)
 
 function hash(s: string): number {

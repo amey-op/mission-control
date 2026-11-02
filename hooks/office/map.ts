@@ -120,6 +120,11 @@ export const PLACED: Placed[] = [
   place('terminal', 'work.terminal', 312, 180, 'furniture'),
   place('cabinet', 'work.cabinet', 436, 204, 'furniture'),
   place('bin', 'work.bin', 420, 220, 'furniture'),
+  // coffee corner, right side clear of desks, board, terminal, cabinet and lanes
+  place('coffee.counter', 'work.coffeeCounter', 404, 152, 'furniture'),
+  place('coffee.maker', 'work.coffeeMaker', 408, 152, 'onTop', 'coffee.counter'),
+  place('coffee.plant', 'work.plant', 428, 152, 'onTop', 'coffee.counter'),
+  place('coffee.cooler', 'work.waterCooler', 446, 152, 'furniture'),
   place('clock', 'work.clock', 136, 24, 'wall'),
   place('door.work', 'work.door', 264, wallY('work'), 'wall'),
   // head's office
@@ -145,7 +150,6 @@ export const PLACED: Placed[] = [
   place('break.table', 'break.table', 220, 540, 'furniture'),
   place('break.chair.0', 'break.chair', 200, 542, 'furniture'),
   place('break.chair.1', 'break.chair', 264, 542, 'furniture'),
-  place('break.machine', 'break.machine', 376, 528, 'furniture'),
   place('break.lamp', 'break.lamp', 440, 544, 'furniture'),
   place('door.break', 'break.door', 228, wallY('break'), 'wall'),
 ]
@@ -156,7 +160,7 @@ export const BLOCKERS: Placed[] = PLACED.filter(p => p.layer === 'furniture')
 
 // ---------------------------------------------------------------- stations
 
-export type StationKind = 'desk' | 'head' | 'visitor' | 'reviewer' | 'inbox' | 'break' | 'whiteboard' | 'terminal' | 'door'
+export type StationKind = 'desk' | 'head' | 'visitor' | 'reviewer' | 'inbox' | 'break' | 'coffee' | 'whiteboard' | 'terminal' | 'door'
 /** (x, y) is where the person's feet go. `seat` names the placed chair they sit on, if any. */
 export type Station = { id: string; kind: StationKind; room: RoomId; x: number; y: number; seat?: string }
 
@@ -185,12 +189,17 @@ export const STATIONS: Station[] = [
   station('terminal', 'terminal', 'work', 340, CUBE_AISLES[1] as number),
   station('head', 'head', 'head', 112, 340, 'head.chair'),
   station('visitor', 'visitor', 'head', 112, 422, 'head.guest'),
+  // where a worker stands to present a plan: in front of the head's desk
+  station('head.present', 'visitor', 'head', 112, 400),
   station('reviewer', 'reviewer', 'reviewer', 356, 336, 'reviewer.chair'),
   station('inbox', 'inbox', 'reviewer', 356, 400),
   station('break.0', 'break', 'break', 208, 556, 'break.chair.0'),
   station('break.1', 'break', 'break', 272, 556, 'break.chair.1'),
-  // standing by the coffee machine
-  station('break.2', 'break', 'break', 364, 556),
+  // where Milchick stands to watch the table
+  station('break.watch', 'break', 'break', 320, 556),
+  // in front of the coffee corner
+  station('coffee.0', 'coffee', 'work', 416, 196),
+  station('coffee.1', 'coffee', 'work', 436, 196),
   station('door.work', 'door', 'work', WORK_LANE_X, doorY('work')),
   station('door.head', 'door', 'head', 204, doorY('head')),
   station('door.reviewer', 'door', 'reviewer', 276, doorY('reviewer')),
@@ -231,6 +240,10 @@ export const LANES: Lane[] = [
   [104, 143, 104, 239],
   [184, 143, 184, 239],
   [WORK_LANE_X, doorY('work'), WORK_LANE_X, HALL_Y],
+  // east along the front aisle, up to the coffee corner
+  [340, 239, 416, 239],
+  [416, 239, 416, 196],
+  [416, 196, 436, 196],
   [WORK_LANE_X, 120, 316, 120],
   [316, 120, 348, 120],
   ...cubicleLanes(),
@@ -242,6 +255,7 @@ export const LANES: Lane[] = [
   [204, doorY('head'), 204, 422],
   [112, 340, 204, 340],
   [112, 422, 204, 422],
+  [112, 400, 204, 400],
   // reviewer's room: in through the door, across to the reviewer's chair and the inbox
   [276, HALL_Y, 276, doorY('reviewer')],
   [276, doorY('reviewer'), 276, 400],
@@ -252,9 +266,9 @@ export const LANES: Lane[] = [
   [208, BREAK_AISLE_Y, 272, BREAK_AISLE_Y],
   [208, BREAK_AISLE_Y, 208, 556],
   [272, BREAK_AISLE_Y, 272, 556],
-  // on east along the aisle, down to the standing spot beside the coffee machine
-  [272, BREAK_AISLE_Y, 364, BREAK_AISLE_Y],
-  [364, BREAK_AISLE_Y, 364, 556],
+  // on east along the aisle, down to the standing spot beside the table
+  [272, BREAK_AISLE_Y, 320, BREAK_AISLE_Y],
+  [320, BREAK_AISLE_Y, 320, 556],
 ]
 
 const key = (p: Point): string => `${p.x},${p.y}`
