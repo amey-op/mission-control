@@ -12,6 +12,7 @@ import type { Span } from './anim'
 import type { Person } from './people'
 import type { Item, Status } from '../../types'
 import { NOTE_FILL } from './whiteboard'
+import { idleErrands } from './idle'
 
 test('the floor svg is under the 131072 character budget', () => {
   expect(floorSvg().length < 131072).toBe(true)
@@ -340,4 +341,17 @@ test('a picked person gets one reused arrow, seated or walking', () => {
   expect(sit.split('href="#pick"').length).toBe(2)
   expect(/NaN|undefined/.test(walker + sit)).toBe(false)
   expect(floorSvg({ seats, selected: 'nobody' }).split('href="#pick"').length).toBe(1)
+})
+
+test('a walk that starts later leaves the person seated until it begins, and idle errands keep the demo under budget', () => {
+  const later = buildTrack('idle:builder', 'builder', 20, 'desk.0', [{ station: 'coffee.0', pause: 5 }, { station: 'desk.0' }], 'back')
+  const svg = floorSvg({ clock: 10, tracks: [later] })
+  // the walker is hidden until 10 s from now, and the seat is hidden then (not before)
+  expect(svg.includes('<g opacity="0" transform=')).toBe(true)
+  expect(svg.includes('values="1;0" keyTimes="0;1" calcMode="discrete" dur="0.01s" begin="10s"')).toBe(true)
+  for (let t = 0; t <= 60; t += 2) {
+    const d = demoState(t)
+    const tracks = [...d.moves.tracks, ...idleErrands(d.moves.seats, d.moves.tracks, t)]
+    for (const f of floorFrames({ clock: t, seats: d.moves.seats, tracks })) expect(f.length < 131072).toBe(true)
+  }
 })

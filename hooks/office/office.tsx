@@ -8,6 +8,7 @@ import { drawCrt } from './crt'
 import { DEMO_SECONDS } from './demo'
 import type { DemoStage } from './demo'
 import { drawHit } from './hit'
+import { errandSay, idleErrands } from './idle'
 import { FLOOR_W, STATION_BY_ID } from './map'
 import type { LedgerInfo } from './ledgerwall'
 import { mdrSvg, HEIGHT as MDR_H, WIDTH as MDR_W } from './mdr'
@@ -210,7 +211,12 @@ const live = (d: OfficeData): { isInteractive?: true } => (d.imageMode ? {} : { 
 export function drawOffice(kit: OfficeKit, d: OfficeData, a: OfficeActions): JSX.Element {
   const { Box, Svg } = kit
   // the floor is two stacked frames (each with its own size budget), drawn with no gap so they read as one picture
-  const floor = floorFrames({ clock: d.clock, seats: d.seats, tracks: d.tracks, notes: d.items, ...floorTalk(d), ...(d.selected?.kind === 'person' ? { selected: d.selected.id } : {}), ...(d.ledger ? { ledger: d.ledger } : {}), ...(d.imageMode && (d.stepPx ?? 0) > 0 ? { stepPx: d.stepPx ?? 0 } : {}) })
+  // idle stand-ins wander to the coffee corner now and then, with a line to say on the way (drawn as of now only:
+  // the test frame mode draws as of the change, where errands planned from the clock would replay)
+  const errands = d.imageMode ? idleErrands(d.seats, d.tracks, d.clock) : []
+  const talk = floorTalk(d)
+  for (const [id, line] of errandSay(errands)) talk.say.set(id, line)
+  const floor = floorFrames({ clock: d.clock, seats: d.seats, tracks: [...d.tracks, ...errands], notes: d.items, ...talk, ...(d.selected?.kind === 'person' ? { selected: d.selected.id } : {}), ...(d.ledger ? { ledger: d.ledger } : {}), ...(d.imageMode && (d.stepPx ?? 0) > 0 ? { stepPx: d.stepPx ?? 0 } : {}) })
   const approve = drawApprove(kit, { state: d.state, goal: d.goal, itemCount: d.items.length }, { approve: a.approve, reject: a.reject })
   return (
     <Box flexDirection="column" gap={1} key="office">

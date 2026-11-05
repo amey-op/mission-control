@@ -324,3 +324,20 @@ test('Ms. Casey never reads notes in the break room or takes a coffee', () => {
       for (const c of ['break.0', 'break.1', 'coffee.0', 'coffee.1']) expect(t.spans.some(sp => sp.a.x === st(c).x && sp.a.y === st(c).y)).toBe(false)
   }
 })
+
+test('a worker whose stamp runs out mid-coffee stays one person: the walk carries on as the stand-in at that desk', () => {
+  const me = (extra: Partial<Person>): Person => ({ ...worker('a', 'A'), id: 'worker:A', activity: 'idle', ...extra })
+  const done = [item('A', { status: 'done', owner: 'a', ownerKind: 'agent' })]
+  const review: Board = { items: [item('A', { status: 'review', owner: 'a', ownerKind: 'agent' })], people: [head, me({ waiting: true })] }
+  const accepted = planMoves({ ...review, seats: stage(review.people) }, { items: done, people: [head, me({ signal: 'stamp' })] }, 0)
+  const coffee = accepted.tracks.find(t => t.id === 'worker:A') as Track
+  expect(trackEnd(coffee)).toBeGreaterThan(6)
+  // six seconds later the stamp is gone, so worker:A is gone and the builder stand-in sits at that desk again
+  const later = planMoves({ items: done, people: [head, me({ signal: 'stamp' })], seats: accepted.seats }, { items: done, people: [head] }, 6, accepted.tracks)
+  const desk = accepted.seats.find(s => s.id === 'worker:A')?.station
+  const standIn = later.seats.find(s => s.id === 'idle:builder')
+  expect(standIn?.station).toBe(desk)
+  // the coffee walk is now the stand-in's, so the scene hides the seat until it ends instead of drawing two
+  expect(later.tracks.some(t => t.id === 'worker:A')).toBe(false)
+  expect(trackFor('idle:builder', later.tracks, 7)?.spans).toEqual(coffee.spans)
+})

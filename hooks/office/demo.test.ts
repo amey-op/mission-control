@@ -2,6 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { DEMO_SECONDS, STAGE_STARTS, demoState } from './demo'
 import { positionAt, stage, trackEnd, trackFor } from './anim'
+import { idleErrands } from './idle'
 import { MAX_WORKERS, STATION_BY_ID, roomAt } from './map'
 import { SVG_BUDGET, layout, whiteboardSvg } from './whiteboard'
 import { SVG_BUDGET as MDR_BUDGET, counts, mdrSvg, percent } from './mdr'
@@ -102,4 +103,24 @@ test('the head raises a hand while the plan awaits approval, and a worker shows 
   expect(demoState(20).people.find(p => p.role === 'head')?.signal).toBe(undefined)
   expect(demoState(47).people.some(p => p.signal === 'stamp')).toBe(true)
   expect(demoState(20).people.some(p => p.signal === 'stamp')).toBe(false)
+})
+
+test('nobody is drawn twice at any moment of the demo, idle errands included', () => {
+  for (let i = 0; i <= DEMO_SECONDS * 4; i++) {
+    const s = demoState(i / 4)
+    const c = s.t
+    const tracks = [...s.moves.tracks, ...idleErrands(s.moves.seats, s.moves.tracks, c)]
+    const drawn: string[] = []
+    // a seat shows when its person has no walk under way; a walk shows from its start to its end
+    for (const seat of s.moves.seats) {
+      const tr = trackFor(seat.id, tracks, c)
+      if (!tr || tr.start > c) drawn.push(seat.role)
+    }
+    for (const id of new Set(tracks.map(t => t.id))) {
+      const tr = trackFor(id, tracks, c)
+      if (tr && tr.start <= c) drawn.push(tr.role)
+    }
+    const twice = drawn.filter((r, k) => drawn.indexOf(r) !== k)
+    expect([c, twice]).toEqual([c, []])
+  }
 })
