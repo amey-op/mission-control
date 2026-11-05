@@ -252,8 +252,14 @@ function sceneItems(seats: readonly Seat[], tracks: readonly Track[], clock: num
 
 /** Someone still walking appears at their seat (and their plate and bubble with them) the moment their last walk ends. */
 function afterWalk(id: string, tracks: readonly Track[], clock: number, markup: string): string {
-  if (!markup || !trackFor(id, tracks, clock)) return markup
+  const first = trackFor(id, tracks, clock)
+  if (!markup || !first) return markup
   const end = tracks.filter(t => t.id === id).reduce((m, t) => Math.max(m, trackEnd(t)), 0)
+  // a walk that starts later: seated until then, gone while walking, back when it ends
+  if (first.start > clock) {
+    const at = (x: number) => `${Math.round((x - clock) * 1000) / 1000}s`
+    return `<g><animate attributeName="opacity" values="1;0" keyTimes="0;1" calcMode="discrete" dur="0.01s" begin="${at(first.start)}" fill="freeze"/><animate attributeName="opacity" values="0;1" keyTimes="0;1" calcMode="discrete" dur="0.01s" begin="${at(end)}" fill="freeze"/>${markup}</g>`
+  }
   // (animate, not set: the app's frame runs animate and animateTransform; set did not show up there)
   return `<g opacity="0"><animate attributeName="opacity" values="0;1" keyTimes="0;1" calcMode="discrete" dur="0.01s" begin="${Math.round((end - clock) * 1000) / 1000}s" fill="freeze"/>${markup}</g>`
 }
@@ -472,7 +478,11 @@ function buildFrame(opts: SceneOpts, reg: Region): string {
       for (const f of fs) set.add(f)
       frames.set(role, set)
     }
-    for (const s of seats) if (!trackFor(s.id, tracks, clock) && seatIn(s, reg)) need(s.role, framesOfSeat(s))
+    for (const s of seats) {
+      // seated now, or seated until a walk that starts later
+      const tr = trackFor(s.id, tracks, clock)
+      if ((!tr || tr.start > clock) && seatIn(s, reg)) need(s.role, framesOfSeat(s))
+    }
     for (const t of walking) need(t.role, framesOfTrack(t, detail, win))
     const cycles = new Set<string>()
     let cycleDefs = ''

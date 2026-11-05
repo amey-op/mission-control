@@ -24,3 +24,22 @@ function hash(s: string): number {
 export function quipFor(personId: string, n = 0): string {
   return QUIPS[(hash(personId) + Math.max(0, Math.floor(n))) % QUIPS.length] as string
 }
+
+/** Short lines for the coffee corner, short enough for a bubble by the right wall. */
+export const CHAT_LINES: string[] = [
+  'more coffee?',
+  'praise Kier',
+  'melon bar day?',
+  'waffle party!',
+  'how is MDR?',
+  'nice tie',
+  'the numbers...',
+  'seen Milchick?',
+  'just one cup',
+  'Kier be with us',
+]
+
+/** The coffee-corner line for this person; `n` steps on to the next ones. */
+export function chatFor(personId: string, n = 0): string {
+  return CHAT_LINES[(hash(personId) + Math.max(0, Math.floor(n))) % CHAT_LINES.length] as string
+}

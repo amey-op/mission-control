@@ -27,7 +27,7 @@ export const PAUSE_SECONDS = 1.2
 /** Sitting with the review notes in the break room before going back to rework. */
 export const NOTES_SECONDS = 3
 /** Seconds an accepted worker spends over a coffee before going back to the desk. */
-export const COFFEE_SECONDS = 3
+export const COFFEE_SECONDS = 8
 /** Seconds a worker sent to a stronger tier stands in the head's office. */
 export const SUMMON_SECONDS = 2
 
@@ -299,10 +299,9 @@ export function planMoves(old: Board, next: Board, now: number, active: readonly
     if (fresh && STATION_BY_ID.get(n.station)?.kind === 'desk') stops.push({ station: 'board.take' })
     const from = o?.station ?? 'door.work'
     const to = n?.station ?? 'door.work'
-    if (!stops.length && from === to) continue
-    if (stops[stops.length - 1]?.station !== to) stops.push({ station: to })
     const id = n?.id ?? (o as Seat).id
-    // finish a walk already under way first, and let it carry the new id so the scene draws one person
+    // finish a walk already under way first, and let it carry the new id so the scene draws one person (also when
+    // nothing else moves: a worker whose stamp ran out mid-coffee turns back into the stand-in at that desk)
     let start = now
     if (o) {
       for (let i = 0; i < live.length; i++) {
@@ -312,6 +311,8 @@ export function planMoves(old: Board, next: Board, now: number, active: readonly
         live[i] = { ...t, id }
       }
     }
+    if (!stops.length && from === to) continue
+    if (stops[stops.length - 1]?.station !== to) stops.push({ station: to })
     tracks.push(buildTrack(id, (n ?? (o as Seat)).role, start, from, stops, n ? n.frame : null))
   }
   // whoever reads the notes in the break room has Milchick standing over them, as in the show
@@ -442,6 +443,8 @@ export function trackSvg(t: Track, clock: number, stepPx?: number): string {
   let s = `<g transform="translate(${off(first.a)})"><animateTransform attributeName="transform" type="translate"${mode} values="${pts.map(off).join(';')}" keyTimes="${times.map(x => num(x / dur)).join(';')}" dur="${sec(dur)}" begin="${begin}" fill="freeze"/>` +
     // the walker leaves the picture when the walk is over: whoever sits at the end is drawn by the scene at the right depth, behind the desk and the chair
     `<animate attributeName="opacity" values="1;0" keyTimes="0;1" calcMode="discrete" dur="0.01s" begin="${sec(t.start + t.dur - clock)}" fill="freeze"/>`
+  // a walk that has not begun yet (an idle errand drawn ahead) shows nobody until it starts: the seat is still drawn
+  if (t.start > clock) s = s.replace('<g transform=', '<g opacity="0" transform=') + `<animate attributeName="opacity" values="0;1" keyTimes="0;1" calcMode="discrete" dur="0.01s" begin="${begin}" fill="freeze"/>`
   const endLook = t.end ? `p:${t.end}` : (t.hold ?? '')
   const looks = [...new Set([...t.spans.map(x => x.look), ...(endLook ? [endLook] : [])])]
   for (const look of looks) {
