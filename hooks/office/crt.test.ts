@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { crtLines, drawCrt, statusLine, steerHandler } from './crt'
+import { NO_SIGNAL, crtLines, drawCrt, statusLine, steerHandler } from './crt'
 import type { CrtKit } from './crt'
 import { parseTranscript } from './transcript'
 
@@ -17,7 +17,7 @@ test('lines show messages, collapsed tools, hand-off and a status', () => {
   const l = crtLines({ name: 'Mark', messages })
   expect(l.map(x => x.kind)).toEqual(['user', 'assistant', 'tools', 'assistant', 'handoff', 'status'])
   expect(l[0]?.text).toBe('> build the thing')
-  expect(l[2]?.text).toBe('  [1 tool call: Bash]')
+  expect(l[2]?.text).toBe('  [1 tool call: Bash] command=ls')
   expect(l[4]?.text).toBe('HAND-OFF summary: done')
   expect(l[5]?.text).toBe(statusLine(messages))
   expect(l[5]?.text).toBe('tokens 130  cost $0.00')
@@ -25,7 +25,7 @@ test('lines show messages, collapsed tools, hand-off and a status', () => {
 
 test('rows limits the messages and a missing transcript is no signal', () => {
   expect(crtLines({ name: 'Mark', messages, rows: 1 }).filter(x => x.kind === 'assistant').length).toBe(1)
-  expect(crtLines({ name: 'Mark', messages: null })).toEqual([{ kind: 'status', text: 'NO SIGNAL' }])
+  expect(crtLines({ name: 'Mark', messages: null })).toEqual([{ kind: 'status', text: NO_SIGNAL }])
 })
 
 test('the steer handler sends trimmed notes only', () => {

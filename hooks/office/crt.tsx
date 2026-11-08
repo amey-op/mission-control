@@ -24,6 +24,11 @@ export type CrtActions = {
 const GREEN = '#7CFC9A'
 const DIM = '#3E8F5A'
 
+/** Messages the screen shows by default. */
+export const CRT_ROWS = 12
+/** What the screen says when there is no chat to show. */
+export const NO_SIGNAL = 'NO SIGNAL: this one is not running a chat (pick a worker, a taken note, or the head)'
+
 export type CrtLine = { kind: 'user' | 'assistant' | 'tools' | 'handoff' | 'status'; text: string }
 
 /** "12.3k" style token counts. */
@@ -39,14 +44,16 @@ export function statusLine(messages: readonly TranscriptMessage[]): string {
 
 /** The lines the screen shows: last messages (tools collapsed to a count and names), then hand-off, then status. */
 export function crtLines(d: CrtData): CrtLine[] {
-  if (!d.messages) return [{ kind: 'status', text: 'NO SIGNAL' }]
-  const rows = Math.max(1, d.rows ?? 6)
+  if (!d.messages) return [{ kind: 'status', text: NO_SIGNAL }]
+  const rows = Math.max(1, d.rows ?? CRT_ROWS)
   const out: CrtLine[] = []
   for (const m of d.messages.slice(-rows)) {
     if (m.text) out.push({ kind: m.role, text: `${m.role === 'user' ? '>' : '<'} ${m.text}` })
     if (m.tools?.length) {
       const names = [...new Set(m.tools.map(t => t.name))].join(', ')
-      out.push({ kind: 'tools', text: `  [${m.tools.length} tool ${m.tools.length === 1 ? 'call' : 'calls'}: ${names}]` })
+      // and what the last one did (the command, the file, the search), so the screen reads as the worker's chat
+      const last = m.tools[m.tools.length - 1]?.input ?? ''
+      out.push({ kind: 'tools', text: `  [${m.tools.length} tool ${m.tools.length === 1 ? 'call' : 'calls'}: ${names}]${last ? ` ${last}` : ''}` })
     }
   }
   const h = handoff(d.messages)
