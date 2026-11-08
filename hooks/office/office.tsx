@@ -158,6 +158,21 @@ export function selectedPerson(sel: OfficeSel, people: readonly Person[]): Perso
   return sel.kind === 'person' ? people.find(p => p.id === sel.id) : people.find(p => p.itemId === sel.id)
 }
 
+/** Whose chat the CRT shows for the selection: the main chat for the head, the worker's own chat (a subagent) for a
+ *  person working or a note whose item an agent took, finished or not; null for someone running nothing (a stand-in,
+ *  Milchick) or a note nobody has taken. */
+export function crtSource(sel: OfficeSel, people: readonly Person[], items: readonly Item[]): 'main' | { agentId: string } | null {
+  if (sel === null) return null
+  if (sel.kind === 'person') {
+    const p = people.find(x => x.id === sel.id)
+    if (p === undefined) return null
+    if (p.id === 'head') return 'main'
+    return p.agentId === undefined ? null : { agentId: p.agentId }
+  }
+  const it = items.find(i => i.id === sel.id)
+  return it?.ownerKind === 'agent' && it.owner ? { agentId: it.owner } : null
+}
+
 /** The demo's CRT: no transcripts exist, so the item's notes stand in as the person's last message. */
 export function demoMessages(sel: OfficeSel, people: readonly Person[], items: readonly Item[]): TranscriptMessage[] {
   const p = selectedPerson(sel, people)
@@ -222,6 +237,9 @@ export function drawOffice(kit: OfficeKit, d: OfficeData, a: OfficeActions): JSX
     <Box flexDirection="column" gap={1} key="office">
       {drawDemoBar(kit, d, a)}
       {approve}
+      {/* who to pick and their chat come first, where they are seen without scrolling past the floor */}
+      {drawHit(kit, { people: d.people, items: d.items, selected: d.selected, where: whereOf(d.seats) }, { select: a.select, ...(a.clear ? { clear: a.clear } : {}) })}
+      {d.crt === null ? null : drawCrt(kit, { name: d.crt.name, messages: d.crt.messages }, { steer: a.steer })}
       <Box key="office-floor" flexDirection="column">
         {FRAME_REGIONS.map((reg, i) => (
           <Svg
@@ -233,8 +251,6 @@ export function drawOffice(kit: OfficeKit, d: OfficeData, a: OfficeActions): JSX
           />
         ))}
       </Box>
-      {drawHit(kit, { people: d.people, items: d.items, selected: d.selected, where: whereOf(d.seats) }, { select: a.select, ...(a.clear ? { clear: a.clear } : {}) })}
-      {d.crt === null ? null : drawCrt(kit, { name: d.crt.name, messages: d.crt.messages }, { steer: a.steer })}
     </Box>
   )
 }

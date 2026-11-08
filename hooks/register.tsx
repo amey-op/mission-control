@@ -55,7 +55,7 @@ import { drawBoard } from './ui/board'
 import { drawLedger } from './ui/ledger'
 import { drawSkills } from './ui/skills'
 import { drawWork } from './ui/work'
-import { demoMessages, drawBoardTab, drawOffice, nextFloor, nextStep, selectedPerson, selectionName } from './office/office'
+import { crtSource, demoMessages, drawBoardTab, drawOffice, nextFloor, nextStep, selectedPerson, selectionName } from './office/office'
 import type { OfficeData } from './office/office'
 import { CHANGES, DEMO_SECONDS, demoState } from './office/demo'
 import { buildPeople } from './office/people'
@@ -790,15 +790,16 @@ async function officeCalls($: EngineInterface) {
   return Object.entries(await read($, officeCallsAtom)).map(([k, c]) => (k === 'main' ? { tool: c.tool, input: c.input } : { tool: c.tool, input: c.input, agentId: k }))
 }
 
-async function readCrt($: EngineInterface, p: Person | undefined) {
-  if (p === undefined) return null
+async function readCrt($: EngineInterface, src: ReturnType<typeof crtSource>) {
+  if (src === null) return null
   try {
     // a chat keeps its transcripts in the project folder where it started, which need not be today's cwd
     const root = `${await homeOf($)}/.claude/projects`
     const folders = (await $.fs.list(root)).map(e => e.name)
-    for (const file of transcriptCandidates(root, String(await $.session.cwd()), folders, await $.session.id(), p.agentId)) {
+    for (const file of transcriptCandidates(root, String(await $.session.cwd()), folders, await $.session.id(), src === 'main' ? undefined : src.agentId)) {
       try {
-        return parseTranscript(String(await $.fs.read(file)), 200).slice(-6)
+        // enough for the screen's rows and the hand-off at the end
+        return parseTranscript(String(await $.fs.read(file)), 200).slice(-30)
       } catch {
         // not in this folder
       }
@@ -892,7 +893,6 @@ async function officeData($: EngineInterface, px: number): Promise<OfficeData> {
   const imageMode = await read($, officeImageAtom)
   const clock = imageMode ? asOfNow(nowMs) : floor.at
   const name = selectionName(selected, people, items)
-  const who = selectedPerson(selected, people)
   return {
     px,
     clock,
@@ -904,7 +904,7 @@ async function officeData($: EngineInterface, px: number): Promise<OfficeData> {
     tracks: floor.tracks as Track[],
     moves: { prev: floor.prevItems, at: floor.at, clock },
     selected,
-    crt: name === null ? null : { name, messages: await readCrt($, who) },
+    crt: name === null ? null : { name, messages: await readCrt($, crtSource(selected, people, items)) },
     demo: null,
     imageMode,
     stepPx: await read($, officeStepAtom),

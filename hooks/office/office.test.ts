@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { floorFits, floorSig, nextFloor, selectionName, splitRow, svgSize, GAP_PX } from './office'
+import { crtSource, floorFits, floorSig, nextFloor, selectionName, splitRow, svgSize, GAP_PX } from './office'
 import { FRAME_REGIONS } from './scene'
 import { buildPeople } from './people'
 import type { Item } from '../../types'
@@ -230,4 +230,17 @@ test('in image mode the walk-step switch cycles glide, 3, 4 and 8 pixels', async
   }
   expect(labels).toEqual(['Walk: glide', 'Walk: 3px steps', 'Walk: 4px steps', 'Walk: 8px steps'])
   await ui.unmount()
+})
+
+test('the CRT shows the head the main chat, and a worker or a taken note the chat of whoever took it, finished or not', () => {
+  const items = [{ ...item('A1', 'doing'), owner: 'agent-a', ownerKind: 'agent' as const }, { ...item('B1', 'done'), owner: 'agent-b', ownerKind: 'agent' as const }, item('C1', 'todo')]
+  const people = buildPeople({ items })
+  expect(crtSource({ kind: 'person', id: 'head' }, people, items)).toBe('main')
+  // B1's worker left the floor when it was accepted, but its note still opens their chat
+  expect(people.some(p => p.itemId === 'B1')).toBe(false)
+  expect(crtSource({ kind: 'note', id: 'B1' }, people, items)).toEqual({ agentId: 'agent-b' })
+  expect(crtSource({ kind: 'note', id: 'C1' }, people, items)).toBe(null)
+  expect(crtSource({ kind: 'person', id: 'worker:A1' }, people, items)).toEqual({ agentId: 'agent-a' })
+  expect(crtSource({ kind: 'note', id: 'A1' }, people, items)).toEqual({ agentId: 'agent-a' })
+  expect(crtSource(null, people, items)).toBe(null)
 })
