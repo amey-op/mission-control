@@ -12,6 +12,8 @@ import {
   validatePlan,
   applyAgentDone,
   briefFor,
+  reviewBriefFor,
+  tierModel,
   mirrorEvents,
   parseProjectConfig,
   orchText,
@@ -316,4 +318,30 @@ test('reviewWake fires per handoff even while others run', () => {
   expect(w2?.text).toContain('B (sonnet)')
   expect(w2?.text).not.toContain('A (sonnet)')
   expect(reviewWake([mk('A')], '')).toBe(null)
+})
+
+test('briefs carry only the item and cap hand-off summaries at 400 chars', () => {
+  const dep = mk('A', { handoff: { summary: 'x'.repeat(900), files: '', checks: '', issues: 'none' } })
+  const brief = briefFor('goal', mk('B', { deps: ['A'] }), undefined, [dep])
+  const line = brief.split('\n').find(l => l.startsWith('Hand-off from A: ')) ?? ''
+  expect(line.length).toBeLessThanOrEqual('Hand-off from A: '.length + 400)
+  expect(line.includes('x'.repeat(401))).toBe(false)
+  expect(briefFor('goal', mk('B')).includes('Hand-off from')).toBe(false)
+})
+
+test('reviewer brief points at the diff of the item files only', () => {
+  const it = mk('A', { files: ['a.ts', 'b.ts'], check: 'plugin test .', handoff: { summary: 'did it', files: 'a.ts', checks: 'ok', issues: 'none' } })
+  const b = reviewBriefFor(it)
+  expect(b).toContain('git diff -- a.ts b.ts')
+  expect(b).toContain('read-only')
+  expect(b).toContain('cheapest command')
+  expect(b).toContain('did it')
+  expect(b).toContain('plugin test .')
+})
+
+test('tierModel maps tiers to model ids', () => {
+  expect(tierModel('haiku')).toContain('haiku')
+  expect(tierModel('sonnet')).toContain('sonnet')
+  expect(tierModel('opus')).toContain('opus')
+  expect(tierModel('inline')).toBeUndefined()
 })
