@@ -150,7 +150,17 @@ export const escalate = (tier: TierName): TierName =>
 
 // ---------- worker briefs and handoffs ----------
 
-export function briefFor(goal: string, it: Item, workdir?: string): string {
+/** Model ids for the spawn hook, kept in one place. */
+export const TIER_MODELS = { haiku: 'claude-haiku-5-5', sonnet: 'claude-sonnet-5-5', opus: 'claude-opus-5-5' } as const
+/** The model id to spawn for a tier; inline work stays on the main chat, so it has none. */
+export const tierModel = (tier: TierName): string | undefined => (tier === 'inline' ? undefined : TIER_MODELS[tier])
+
+export const HANDOFF_CAP = 400
+const cap = (s: string): string => (s.length > HANDOFF_CAP ? `${s.slice(0, HANDOFF_CAP - 1)}…` : s)
+
+/** The brief carries the item only; deps' hand-off summaries are the only outside context, each capped. */
+export function briefFor(goal: string, it: Item, workdir?: string, deps: readonly Item[] = []): string {
+  const depLines = deps.filter(d => d.handoff?.summary).map(d => `Hand-off from ${d.id}: ${cap(d.handoff!.summary)}`)
   const lines = [
     it.role ? `Role: you are the ${PERSONA[it.role]}.` : '',
     `You are a worker on item ${it.id} of a larger job: ${goal.slice(0, 200)}`,
@@ -163,14 +173,34 @@ export function briefFor(goal: string, it: Item, workdir?: string): string {
     'Never run git write commands (add, commit, checkout, switch, branch, reset, stash, push, merge, rebase). Leave other uncommitted changes alone; the harness handles git.',
     NO_AI_CREDIT,
     it.check ? `Acceptance check: ${it.check}` : '',
-    it.notes ? `Earlier review notes to address: ${it.notes}` : '',
-    it.handoff ? `Your previous attempt said: ${it.handoff.summary}` : '',
+    ...depLines,
+    it.notes ? `Earlier review notes to address: ${cap(it.notes)}` : '',
+    it.handoff ? `Your previous attempt said: ${cap(it.handoff.summary)}` : '',
     'Do not spawn other agents. Keep tool output short. When finished, end with exactly this block (under 120 words in total):',
     'HANDOFF',
     'summary: <what you did>',
     'files: <files changed, from git status or git diff --stat>',
     'checks: <what you ran and the result>',
     'issues: <anything unfinished or risky, or none>',
+  ]
+  return lines.filter(Boolean).join('\n')
+}
+
+/** Reviewer brief: item, its hand-off, files and check; read the diff of those files, not the tree. */
+export function reviewBriefFor(it: Item, workdir?: string): string {
+  const files = it.files.join(' ')
+  const lines = [
+    `Role: you are the ${PERSONA.reviewer}.`,
+    `Review item ${it.id}: ${it.title}`,
+    it.goal ? `Goal: ${it.goal}` : '',
+    it.handoff ? `Hand-off: ${cap(it.handoff.summary)}${it.handoff.checks ? ` | checks: ${cap(it.handoff.checks)}` : ''}` : '',
+    workdir ? `Project folder: ${workdir}. Work ONLY inside it.` : '',
+    it.files.length > 0
+      ? `Files: ${it.files.join(', ')}. Read the diff of those files only: git diff -- ${files} (read-only). Do not read the whole tree.`
+      : 'Read only the diff of what changed (git diff, read-only). Do not read the whole tree.',
+    it.check ? `Check: ${it.check}. Run it with the cheapest command that proves it (one test file or one type check, not the full suite).` : '',
+    'Never edit files or run git write commands. Keep tool output short.',
+    'Report what is wrong, not what is fine. End with a line "VERDICT: pass" or "VERDICT: rework" plus the notes.',
   ]
   return lines.filter(Boolean).join('\n')
 }
