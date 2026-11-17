@@ -62,6 +62,7 @@ import { buildPeople } from './office/people'
 import type { Person } from './office/people'
 import type { Seat, Track } from './office/anim'
 import { parseTranscript, transcriptCandidates } from './office/transcript'
+import { formatSpike, runSpike } from './agentspike'
 import type { LedgerInfo } from './office/ledgerwall'
 import { C } from './theme'
 import {
@@ -810,6 +811,25 @@ async function readCrt($: EngineInterface, src: ReturnType<typeof crtSource>) {
   }
 }
 
+/** Wave A gate GA: try each engine agent feature once (agentspike.ts) and hand the report to the chat, which records it
+ *  in memory/spike-agents.md. Another chat to message is not looked up yet, so that step reports skipped. */
+async function spikeAgents($: EngineInterface) {
+  const rows = await runSpike({
+    fork: req => $.model.fork(req),
+    classify: (text, labels) => $.model.classify(text, labels),
+    spawn: args => $.agent.spawn(args),
+    send: args => $.session.send(args),
+    messages: args => (args?.agentId === undefined ? $.session.messages() : $.session.messages({ agentId: args.agentId })),
+    listAgents: () => $.agent.list(),
+  })
+  const ok = rows.filter(r => r.ok).length
+  await $.prompt.submit({ text: `Mission Control agent spike: ${ok}/${rows.length} steps worked.
+
+${formatSpike(rows)}
+
+Record these results under Results in memory/spike-agents.md.`, asUser: true })
+}
+
 /** A steering note from the CRT goes to the main chat, addressed to the person picked. */
 async function steerOffice($: EngineInterface, p: Person | undefined, note: string) {
   const to = p === undefined || p.id === 'head' ? '' : `Steering note for ${p.name}${p.agentId === undefined ? '' : ` (agent ${p.agentId})`}: `
@@ -941,6 +961,10 @@ export const register: Register = on => {
       description: 'Launch a subagent: [Explore|general-purpose|Plan] <task>',
       argumentHint: '[type] <task>',
     })
+    await $.command.register({
+      name: 'mc-spike-agents',
+      description: "Try the engine's agent features once (forks, teammates, messages) and report what works",
+    })
 
     try {
       await registerOrchestration($)
@@ -1028,6 +1052,11 @@ export const register: Register = on => {
     if (goal === '') return { text: 'Usage: /browse <site and goal>' }
     void $.prompt.submit({ text: `${BROWSE_TEXT}\n\nTask: ${goal}`, asUser: true })
     return { text: `Browsing: ${goal}` }
+  })
+
+  on('command.run', { command: 'mc-spike-agents' }, async $ => {
+    void spikeAgents($)
+    return { text: 'Agent spike started: forks, a teammate, messages. The report follows when it is done.' }
   })
 
   on('command.run', { command: 'mc-spawn' }, async ($, e) => {
