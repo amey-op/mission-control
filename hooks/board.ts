@@ -34,6 +34,9 @@ export const MAX_ITEMS = 12
 export const MAX_PARALLEL_WORKERS = 4
 export const REWORK_CAP = 2
 
+/** An item's goal is the worker's whole brief, so it may be long; past this it is cut (700 cut real briefs mid-sentence). */
+export const GOAL_CAP = 2400
+
 const str = (v: unknown, max: number): string => (typeof v === 'string' ? v.trim().slice(0, max) : '')
 const strs = (v: unknown, max: number, each: number): string[] =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').map(x => x.trim().slice(0, each)).slice(0, max) : []
@@ -49,7 +52,7 @@ export function normalizeItems(raw: unknown, now: number): Item[] {
     const o = (typeof r === 'object' && r !== null ? r : {}) as Record<string, unknown>
     const tier = TIERS.find(t => t === o.tier) ?? 'sonnet'
     const size = o.size === 'S' || o.size === 'L' ? o.size : 'M'
-    const parsed = parseGoalPrefix(str(o.goal, 700))
+    const parsed = parseGoalPrefix(str(o.goal, GOAL_CAP))
     const role = ROLES.find(r => r === o.role) ?? parsed.role
     return {
       id: str(o.id, 12) || `P${i + 1}`,
