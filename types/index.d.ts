@@ -94,6 +94,15 @@ export type LedgerTask = {
 }
 /** One tool call as the Office's say bubbles take it: the tool and the input fields it is about. */
 export type OfficeCall = { tool: string; input: Record<string, string> }
+/** A /ship run: the goal, its phase (ship.ts ShipPhase), each scout's answer by agent id (null while it runs), the
+ *  auto-approve limit and the plan's estimate. */
+export type ShipRun = { goal: string; phase: string; scouts: Record<string, string | null>; limitUsd?: number; estimate?: number }
+/** The circuit breaker (breaker.ts): recent worker calls, the verdict already acted on per agent, and the budgets. */
+export type BreakerState = {
+  calls: { agentId: string; tool: string; inputKey: string; ok: boolean; tokens: number; at: number }[]
+  acted: Record<string, string>
+  budgets: { agentTokens?: number; runTokens?: number; allowStop?: boolean }
+}
 export type Tab = 'office' | 'work' | 'board' | 'skills' | 'ledger' | 'spike' | 'camera' | 'floor' | 'whiteboard'
 export type BoardView = 'plan' | 'shared'
 /** what the Office has picked: a person (Person.id) or a plan item's note (Item.id) */
@@ -144,6 +153,10 @@ declare module 'claude-code' {
       officeStep: number
       /** the latest tool call of the main chat ('main') and of each agent, for the Office's say bubbles */
       officeCalls: Record<string, OfficeCall>
+      /** a /ship run (hooks/ship.ts), null when none is under way */
+      ship: ShipRun | null
+      /** the circuit breaker's recent worker calls, what it did per agent, and the budgets */
+      breaker: BreakerState
     }
   }
 }
