@@ -22,6 +22,7 @@ import {
   timelineSegments,
   wakeText,
   reviewWake,
+  GOAL_CAP,
 } from './board'
 import type { BoardEvent, Item } from './board'
 
@@ -344,4 +345,12 @@ test('tierModel maps tiers to model ids', () => {
   expect(tierModel('sonnet')).toContain('sonnet')
   expect(tierModel('opus')).toContain('opus')
   expect(tierModel('inline')).toBeUndefined()
+})
+
+test('a long item goal reaches the worker whole', () => {
+  const goal = 'x'.repeat(1500)
+  const [it] = normalizeItems([{ id: 'A', title: 'a', goal }], 0)
+  expect(it?.goal.length).toBe(1500)
+  const [cut] = normalizeItems([{ id: 'B', title: 'b', goal: 'y'.repeat(GOAL_CAP + 50) }], 0)
+  expect(cut?.goal.length).toBe(GOAL_CAP)
 })
