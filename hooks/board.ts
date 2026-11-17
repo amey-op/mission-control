@@ -203,7 +203,7 @@ export function reviewBriefFor(it: Item, workdir?: string): string {
       : 'Read only the diff of what changed (git diff, read-only). Do not read the whole tree.',
     it.check ? `Check: ${it.check}. Run it with the cheapest command that proves it (one test file or one type check, not the full suite).` : '',
     'Never edit files or run git write commands. Keep tool output short.',
-    'Report what is wrong, not what is fine. End with a line "VERDICT: pass" or "VERDICT: rework" plus the notes.',
+    'Report what is wrong, not what is fine. End with a line "VERDICT: accept" or "VERDICT: rework" plus the notes.',
   ]
   return lines.filter(Boolean).join('\n')
 }
@@ -608,7 +608,10 @@ export function mirrorEvents(
 
 // ---------- a project can pin its own board, git rule and orchestrate mode ----------
 
-export type ProjectConfig = { board?: string; git?: GitMode; orchestrate?: boolean }
+/** Budgets for the circuit breaker (hooks/breaker.ts): context tokens a worker or the whole run may add, and whether a
+ *  worker past every warning may be stopped. */
+export type Budgets = { agentTokens?: number; runTokens?: number; allowStop?: boolean }
+export type ProjectConfig = { board?: string; git?: GitMode; orchestrate?: boolean; budgets?: Budgets; shipLimitUsd?: number }
 
 /** Reads the text of .mission-control.json; anything malformed is ignored. */
 export function parseProjectConfig(text: string): ProjectConfig {
@@ -624,5 +627,18 @@ export function parseProjectConfig(text: string): ProjectConfig {
   if (typeof o.board === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(o.board.trim())) out.board = o.board.trim()
   if (o.git === 'leave' || o.git === 'commit' || o.git === 'branch' || o.git === 'pr' || o.git === 'items') out.git = o.git
   if (typeof o.orchestrate === 'boolean') out.orchestrate = o.orchestrate
+  const pos = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined)
+  if (typeof o.budgets === 'object' && o.budgets !== null) {
+    const bu = o.budgets as Record<string, unknown>
+    const budgets: Budgets = {}
+    const agent = pos(bu.agentTokens)
+    const run = pos(bu.runTokens)
+    if (agent !== undefined) budgets.agentTokens = agent
+    if (run !== undefined) budgets.runTokens = run
+    if (typeof bu.allowStop === 'boolean') budgets.allowStop = bu.allowStop
+    out.budgets = budgets
+  }
+  const limit = pos(o.shipLimitUsd)
+  if (limit !== undefined) out.shipLimitUsd = limit
   return out
 }

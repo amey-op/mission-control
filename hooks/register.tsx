@@ -14,6 +14,8 @@ import type {
   LedgerTask,
   Now,
   OfficeCall,
+  ShipRun,
+  BreakerState,
   OfficeFloor,
   OfficeSel,
   Presence,
@@ -34,6 +36,8 @@ import {
   applyAgentDone,
   approvedText,
   briefFor,
+  reviewBriefFor,
+  tierModel,
   canStart,
   escalate,
   estimateSavings,
@@ -63,6 +67,8 @@ import type { Person } from './office/people'
 import type { Seat, Track } from './office/anim'
 import { parseTranscript, transcriptCandidates } from './office/transcript'
 import { formatSpike, runSpike } from './agentspike'
+import { STEER_TEXT, report as breakerReport } from './breaker'
+import { autoApprove, estimateUsd, planPrompt, scoutBriefs, shipReport } from './ship'
 import type { LedgerInfo } from './office/ledgerwall'
 import { C } from './theme'
 import {
@@ -131,6 +137,8 @@ const officeDemoAtom = atom({ plugin: 'mission-control', key: 'officeDemo' } as 
 const officeImageAtom = atom({ plugin: 'mission-control', key: 'officeImage' } as const, true as boolean)
 const officeStepAtom = atom({ plugin: 'mission-control', key: 'officeStep' } as const, 0 as number)
 const officeCallsAtom = atom({ plugin: 'mission-control', key: 'officeCalls' } as const, {} as Record<string, OfficeCall>)
+const shipAtom = atom({ plugin: 'mission-control', key: 'ship' } as const, null as ShipRun | null)
+const breakerAtom = atom({ plugin: 'mission-control', key: 'breaker' } as const, { calls: [], acted: {}, budgets: {} } as BreakerState)
 
 const rulesAtom = atom({ plugin: 'mission-control', key: 'rules' } as const, { git: 'leave' } as Rules)
 
@@ -355,9 +363,11 @@ async function startWorker($: EngineInterface, id: string): Promise<string> {
   const it = b?.items.find(i => i.id === id)
   if (!b || !it) return `${id}: no such item.`
   const out = await $.agent.spawn({
-    prompt: briefFor(b.goal, it, b.workdir),
+    prompt: briefFor(b.goal, it, b.workdir, b.items.filter(d => it.deps.includes(d.id))),
     description: `${it.id}: ${it.title}`.slice(0, 60),
     subagentType: `mission-control:worker-${it.tier}`,
+    // the exact model of the tier, so a session-wide default cannot put a haiku item on opus
+    ...(tierModel(it.tier) ? { model: tierModel(it.tier) } : {}),
     cwd: b.workdir,
   })
   if (out.deny !== undefined) return `${id}: could not start (${out.deny}).`
@@ -390,13 +400,8 @@ async function askReviewer($: EngineInterface, id: string) {
   const it = b?.items.find(i => i.id === id)
   if (!b || !it) return
   const out = await $.agent.spawn({
-    prompt: [
-      `Item ${it.id}: ${it.title}`,
-      `Goal: ${it.goal}`,
-      `Acceptance check: ${it.check || '(none given)'}`,
-      `Files: ${it.files.join(', ') || '(unspecified)'}`,
-      `Worker handoff: ${it.handoff?.summary ?? ''} | checks: ${it.handoff?.checks ?? ''} | issues: ${it.handoff?.issues ?? ''}`,
-    ].join('\n'),
+    // the item, its hand-off and the diff of its files only, not the whole tree
+    prompt: reviewBriefFor(it, b.workdir),
     description: `review ${it.id}`,
     subagentType: 'mission-control:reviewer',
     cwd: b.workdir,
@@ -649,6 +654,8 @@ async function ensureProjectConfig($: EngineInterface, force = false): Promise<s
   }
   const cfg = parseProjectConfig(text)
   const did: string[] = []
+  await update($, breakerAtom, x => ({ ...x, budgets: cfg.budgets ?? {} }))
+  if (cfg.budgets !== undefined) did.push('budgets')
   if (cfg.git !== undefined) {
     try {
       await setGit($, cfg.git)
@@ -811,6 +818,74 @@ async function readCrt($: EngineInterface, src: ReturnType<typeof crtSource>) {
   }
 }
 
+/** /ship: Orchestrate on, three haiku scouts research the goal; their answers come back in turn.complete (shipScoutDone),
+ *  which asks the lead to plan. The plan, the reviews and the report go through the usual board flow. A limit given with
+ *  the command wins over shipLimitUsd in .mission-control.json; without one the plan waits for the user. */
+async function startShipRun($: EngineInterface, goal: string, limit?: number): Promise<string> {
+  const run = await read($, shipAtom)
+  if (run !== null && run.phase !== 'done' && run.phase !== 'stopped') return `A /ship run is already under way: ${run.goal}`
+  let limitUsd = limit
+  if (limitUsd === undefined) {
+    try {
+      const cwd = String(await $.session.cwd()).replace(/\\/g, '/').replace(/\/+$/, '')
+      limitUsd = parseProjectConfig(String(await $.fs.read(`${cwd}/.mission-control.json`))).shipLimitUsd
+    } catch {
+      // no project config
+    }
+  }
+  await setOrchestrate($, true)
+  const scouts: Record<string, string | null> = {}
+  for (const sc of scoutBriefs(goal)) {
+    const out = await $.agent.spawn({ prompt: sc.brief, description: `${sc.id}: ${goal}`.slice(0, 60), subagentType: 'Explore', model: tierModel('haiku') ?? 'haiku' })
+    if (out.deny === undefined && out.agentId !== undefined) scouts[out.agentId] = null
+  }
+  await update($, shipAtom, () => ({ goal, phase: 'scout', scouts, ...(limitUsd !== undefined ? { limitUsd } : {}) }))
+  if (Object.keys(scouts).length === 0) await shipPlan($)
+  const when = limitUsd === undefined ? 'The plan will wait for your approval.' : `A plan estimated under $${limitUsd} starts by itself.`
+  return `Shipping: ${goal}. ${Object.keys(scouts).length} haiku scouts are researching. ${when}`
+}
+
+/** A scout finished: keep its answer, and once all are back ask the lead to plan. */
+async function shipScoutDone($: EngineInterface, agentId: string, answer: string) {
+  const run = await read($, shipAtom)
+  if (run === null || run.phase !== 'scout' || !(agentId in run.scouts)) return
+  await update($, shipAtom, r => (r === null ? r : { ...r, scouts: { ...r.scouts, [agentId]: answer.replace(/\s+/g, ' ').trim().slice(0, 1200) } }))
+  const now = await read($, shipAtom)
+  if (now !== null && Object.values(now.scouts).every(v => v !== null)) await shipPlan($)
+}
+
+async function shipPlan($: EngineInterface) {
+  const run = await read($, shipAtom)
+  if (run === null) return
+  await update($, shipAtom, r => (r === null ? r : { ...r, phase: 'plan' }))
+  const notes = Object.values(run.scouts).filter((v): v is string => typeof v === 'string' && v !== '')
+  void $.prompt.submit({ text: planPrompt(run.goal, notes), asUser: true })
+}
+
+/** The circuit breaker on a worker's tool call: record it, and act once per new verdict. steer messages the worker,
+ *  limit tells the lead, stop (only with allowStop) makes every later call of that worker refused. */
+async function breakerCheck($: EngineInterface, agentId: string, tool: string, input: Record<string, unknown>, ok: boolean, text: string) {
+  const at = await $.clock.now()
+  const inputKey = JSON.stringify(input).slice(0, 300)
+  // context the call added, in rough tokens: what was sent plus what came back
+  const tokens = Math.ceil((inputKey.length + text.length) / 4)
+  await update($, breakerAtom, x => ({ ...x, calls: [...x.calls, { agentId, tool, inputKey, ok, tokens, at }].slice(-400) }))
+  const st = await read($, breakerAtom)
+  const d = breakerReport(st.calls, st.budgets)[agentId]
+  if (d === undefined || d.verdict === 'none' || st.acted[agentId] === d.verdict) return
+  await update($, breakerAtom, x => ({ ...x, acted: { ...x.acted, [agentId]: d.verdict } }))
+  const item = (await read($, boardAtom))?.items.find(i => i.owner === agentId)
+  const who = item ? `the worker on ${item.id}` : `agent ${agentId}`
+  if (d.verdict === 'steer') {
+    await $.session.send({ to: { agentId }, text: `Mission Control: you look stuck (${d.reason}). ${d.steer ?? STEER_TEXT} (If you are re-running a check on purpose after a fix, carry on.)` })
+  } else if (d.verdict === 'limit') {
+    void $.prompt.submit({ text: `Mission Control breaker: ${who} is still stuck (${d.reason}) after a warning. Give it no new work; when it hands off, rework it with clear notes or escalate it.`, asUser: true })
+  } else {
+    $.ui.toast(`Mission Control stopped ${who} (${d.reason}).`)
+    void $.prompt.submit({ text: `Mission Control breaker stopped ${who} (${d.reason}): its tool calls are refused from now on. Review or escalate the item.`, asUser: true })
+  }
+}
+
 /** Wave A gate GA: try each engine agent feature once (agentspike.ts) and hand the report to the chat, which records it
  *  in memory/spike-agents.md. Another chat to message is not looked up yet, so that step reports skipped. */
 async function spikeAgents($: EngineInterface) {
@@ -962,6 +1037,11 @@ export const register: Register = on => {
       argumentHint: '[type] <task>',
     })
     await $.command.register({
+      name: 'ship',
+      description: 'One shot: scouts research, a plan, workers build, each hand-off is reviewed, then a report',
+      argumentHint: '[$limit] <goal>',
+    })
+    await $.command.register({
       name: 'mc-spike-agents',
       description: "Try the engine's agent features once (forks, teammates, messages) and report what works",
     })
@@ -1054,6 +1134,13 @@ export const register: Register = on => {
     return { text: `Browsing: ${goal}` }
   })
 
+  on('command.run', { command: 'ship' }, async ($, e) => {
+    const m = /^\s*\$(\d+(?:\.\d+)?)\s+/.exec(e.args)
+    const goal = (m ? e.args.slice(m[0].length) : e.args).trim()
+    if (goal === '') return { text: 'Usage: /ship [$limit] <goal>   e.g. /ship $2 add a dark mode toggle' }
+    return { text: await startShipRun($, goal, m ? Number(m[1]) : undefined) }
+  })
+
   on('command.run', { command: 'mc-spike-agents' }, async $ => {
     void spikeAgents($)
     return { text: 'Agent spike started: forks, a teammate, messages. The report follows when it is done.' }
@@ -1097,8 +1184,20 @@ export const register: Register = on => {
     await update($, boardViewAtom, () => 'plan' as BoardView)
     await openPane($, 'board')
     $.ui.toast(isElsewhere ? 'Plan ready. Its folder differs from this chat\'s folder, check it before approving.' : 'Plan ready: approve it in Mission Control')
+    // a /ship run: approve by itself when the estimate is under the limit the user set
+    const ship = await read($, shipAtom)
+    let shipNote = ''
+    if (ship !== null && (ship.phase === 'scout' || ship.phase === 'plan')) {
+      const estimate = estimateUsd(items)
+      const go = !isElsewhere && autoApprove(ship.limitUsd, estimate)
+      await update($, shipAtom, r => (r === null ? r : { ...r, phase: go ? 'build' : 'approve', estimate }))
+      if (go) $.clock.after(800, () => void approvePlan($))
+      shipNote = go
+        ? ` /ship: estimated $${estimate.toFixed(2)}, under the $${ship.limitUsd} limit, so it is approved automatically; wait for the go message.`
+        : ` /ship: estimated $${estimate.toFixed(2)}${ship.limitUsd === undefined ? ', no limit set' : `, over the $${ship.limitUsd} limit`}, so the user approves it.`
+    }
     return {
-      result: `Plan shown to the user (${items.length} items), folder ${workdir}.${isElsewhere ? ' Note: that is not this chat\'s own folder; the user will confirm it.' : ''}${warnings.length > 0 ? ' Notes: ' + warnings.join(' ') : ''} STOP now. Do not start any work. The user will reply when they approve or reject.`,
+      result: `Plan shown to the user (${items.length} items), folder ${workdir}.${isElsewhere ? ' Note: that is not this chat\'s own folder; the user will confirm it.' : ''}${warnings.length > 0 ? ' Notes: ' + warnings.join(' ') : ''} STOP now. Do not start any work. The user will reply when they approve or reject.${shipNote}`,
     }
   })
 
@@ -1164,7 +1263,11 @@ export const register: Register = on => {
     const after = (await read($, boardAtom))?.items ?? []
     if (after.length > 0 && after.every(i => i.status === 'done')) {
       await update($, boardAtom, b => (b === null ? b : { ...b, state: 'done' as const }))
-      lines.push('All items are done. Give the user a short final report.')
+      const ship = await read($, shipAtom)
+      if (ship !== null && ship.phase !== 'done' && ship.phase !== 'stopped') {
+        await update($, shipAtom, r => (r === null ? r : { ...r, phase: 'done' }))
+        lines.push(`This was a /ship run. Run the project's checks once on the merged result, then give the user this report with what the checks said:\n${shipReport(ship.goal, after, ship.estimate !== undefined ? { estimate: ship.estimate } : {})}`)
+      } else lines.push('All items are done. Give the user a short final report.')
     } else {
       const next = nextRunnable(after)
       lines.push(next.length > 0 ? `Runnable now: ${next.join(', ')}. Dispatch them in one call.` : 'Nothing runnable right now.')
@@ -1228,10 +1331,17 @@ export const register: Register = on => {
       }
     }
 
+    // a worker the breaker stopped gets no more tool calls
+    if (!isMain && e.agentId !== undefined && (await read($, breakerAtom)).acted[e.agentId] === 'stop') {
+      return { deny: 'Mission Control stopped this worker (circuit breaker). Stop and reply with a HANDOFF block saying what you tried.' }
+    }
+
     const ran = await next(e)
 
     if (isMain) {
       await update($, nowAtom, cur => (cur === null ? cur : { ...cur, isDone: true }))
+    } else if (e.agentId !== undefined) {
+      await breakerCheck($, e.agentId, tool, said, !('deny' in ran && ran.deny) && !('isError' in ran && ran.isError), ran.text ?? '')
     }
 
     return ran
@@ -1249,6 +1359,8 @@ export const register: Register = on => {
         await update($, agentModelsAtom, m => ({ ...m, [id]: usage.model }))
       }
     }
+
+    if (!isMain && e.agentId !== undefined) await shipScoutDone($, e.agentId, e.answer ?? '')
 
     if (!isMain && e.agentId !== undefined) {
       const agentId = e.agentId

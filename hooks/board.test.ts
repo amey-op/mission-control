@@ -354,3 +354,10 @@ test('a long item goal reaches the worker whole', () => {
   const [cut] = normalizeItems([{ id: 'B', title: 'b', goal: 'y'.repeat(GOAL_CAP + 50) }], 0)
   expect(cut?.goal.length).toBe(GOAL_CAP)
 })
+
+test('the project config carries breaker budgets and the /ship limit, ignoring junk', () => {
+  const c = parseProjectConfig(JSON.stringify({ budgets: { agentTokens: 200000, runTokens: -5, allowStop: true }, shipLimitUsd: 2 }))
+  expect(c.budgets).toEqual({ agentTokens: 200000, allowStop: true })
+  expect(c.shipLimitUsd).toBe(2)
+  expect(parseProjectConfig(JSON.stringify({ shipLimitUsd: 'lots' })).shipLimitUsd).toBe(undefined)
+})
