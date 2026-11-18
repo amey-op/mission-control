@@ -153,8 +153,9 @@ export const escalate = (tier: TierName): TierName =>
 
 // ---------- worker briefs and handoffs ----------
 
-/** Model ids for the spawn hook, kept in one place. */
-export const TIER_MODELS = { haiku: 'claude-haiku-5-5', sonnet: 'claude-sonnet-5-5', opus: 'claude-opus-5-5' } as const
+/** Models for the worker spawn, kept in one place. The Agent tool takes only the aliases (sonnet, opus, haiku, fable)
+ *  and refuses an exact id, so the spawn fails before the worker starts. */
+export const TIER_MODELS = { haiku: 'haiku', sonnet: 'sonnet', opus: 'opus' } as const
 /** The model id to spawn for a tier; inline work stays on the main chat, so it has none. */
 export const tierModel = (tier: TierName): string | undefined => (tier === 'inline' ? undefined : TIER_MODELS[tier])
 

@@ -340,10 +340,10 @@ test('reviewer brief points at the diff of the item files only', () => {
   expect(b).toContain('plugin test .')
 })
 
-test('tierModel maps tiers to model ids', () => {
-  expect(tierModel('haiku')).toContain('haiku')
-  expect(tierModel('sonnet')).toContain('sonnet')
-  expect(tierModel('opus')).toContain('opus')
+test('tierModel maps tiers to the aliases the Agent tool accepts', () => {
+  expect(tierModel('haiku')).toBe('haiku')
+  expect(tierModel('sonnet')).toBe('sonnet')
+  expect(tierModel('opus')).toBe('opus')
   expect(tierModel('inline')).toBeUndefined()
 })
 
