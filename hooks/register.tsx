@@ -818,12 +818,20 @@ async function readCrt($: EngineInterface, src: ReturnType<typeof crtSource>) {
   }
 }
 
-/** /ship: Orchestrate on, three haiku scouts research the goal; their answers come back in turn.complete (shipScoutDone),
- *  which asks the lead to plan. The plan, the reviews and the report go through the usual board flow. A limit given with
- *  the command wins over shipLimitUsd in .mission-control.json; without one the plan waits for the user. */
+/** A prompt for the lead once whatever hook is running has returned. A prompt submitted from inside a command or a
+ *  tool call waits for the session to go idle, and is lost when that hook's frame ends first; a timer runs later in a
+ *  fresh frame (the review wakes work this way). */
+function submitSoon($: EngineInterface, text: string) {
+  $.clock.after(300, () => void $.prompt.submit({ text, asUser: true }))
+}
+
+/** /ship: Orchestrate on and one prompt to the lead: start three haiku scouts with the Agent tool in one message, read
+ *  their answers, then propose_plan. The lead runs the scouts itself (a spawn from a command, outside a turn, never
+ *  started). propose_plan auto-approves under the limit; the last review hands over the report. A limit given with the
+ *  command wins over shipLimitUsd in .mission-control.json; without one the plan waits for the user. */
 async function startShipRun($: EngineInterface, goal: string, limit?: number): Promise<string> {
   const run = await read($, shipAtom)
-  if (run !== null && run.phase !== 'done' && run.phase !== 'stopped') return `A /ship run is already under way: ${run.goal}`
+  if (run !== null && run.phase !== 'done' && run.phase !== 'stopped') return `A /ship run is already under way: ${run.goal}. Type /ship stop to drop it.`
   let limitUsd = limit
   if (limitUsd === undefined) {
     try {
@@ -834,32 +842,18 @@ async function startShipRun($: EngineInterface, goal: string, limit?: number): P
     }
   }
   await setOrchestrate($, true)
-  const scouts: Record<string, string | null> = {}
-  for (const sc of scoutBriefs(goal)) {
-    const out = await $.agent.spawn({ prompt: sc.brief, description: `${sc.id}: ${goal}`.slice(0, 60), subagentType: 'Explore', model: tierModel('haiku') ?? 'haiku' })
-    if (out.deny === undefined && out.agentId !== undefined) scouts[out.agentId] = null
-  }
-  await update($, shipAtom, () => ({ goal, phase: 'scout', scouts, ...(limitUsd !== undefined ? { limitUsd } : {}) }))
-  if (Object.keys(scouts).length === 0) await shipPlan($)
+  await update($, shipAtom, () => ({ goal, phase: 'scout', scouts: {}, ...(limitUsd !== undefined ? { limitUsd } : {}) }))
+  const scouts = scoutBriefs(goal)
+    .map((sc, i) => `${i + 1}. description "${sc.id}", prompt:\n${sc.brief}`)
+    .join('\n\n')
+  submitSoon(
+    $,
+    `/ship run. Goal: ${goal}\n\n` +
+      `Step 1, research cheaply. In ONE message, start these ${scoutBriefs(goal).length} agents in parallel with the Agent tool (subagent_type "Explore", model "haiku") and wait for all of their answers:\n\n${scouts}\n\n` +
+      `Step 2, plan from what they found.\n${planPrompt(goal, ['The scout answers above.'])}`,
+  )
   const when = limitUsd === undefined ? 'The plan will wait for your approval.' : `A plan estimated under $${limitUsd} starts by itself.`
-  return `Shipping: ${goal}. ${Object.keys(scouts).length} haiku scouts are researching. ${when}`
-}
-
-/** A scout finished: keep its answer, and once all are back ask the lead to plan. */
-async function shipScoutDone($: EngineInterface, agentId: string, answer: string) {
-  const run = await read($, shipAtom)
-  if (run === null || run.phase !== 'scout' || !(agentId in run.scouts)) return
-  await update($, shipAtom, r => (r === null ? r : { ...r, scouts: { ...r.scouts, [agentId]: answer.replace(/\s+/g, ' ').trim().slice(0, 1200) } }))
-  const now = await read($, shipAtom)
-  if (now !== null && Object.values(now.scouts).every(v => v !== null)) await shipPlan($)
-}
-
-async function shipPlan($: EngineInterface) {
-  const run = await read($, shipAtom)
-  if (run === null) return
-  await update($, shipAtom, r => (r === null ? r : { ...r, phase: 'plan' }))
-  const notes = Object.values(run.scouts).filter((v): v is string => typeof v === 'string' && v !== '')
-  void $.prompt.submit({ text: planPrompt(run.goal, notes), asUser: true })
+  return `Shipping: ${goal}. Three haiku scouts research first, then a plan. ${when}`
 }
 
 /** The circuit breaker on a worker's tool call: record it, and act once per new verdict. steer messages the worker,
@@ -879,10 +873,10 @@ async function breakerCheck($: EngineInterface, agentId: string, tool: string, i
   if (d.verdict === 'steer') {
     await $.session.send({ to: { agentId }, text: `Mission Control: you look stuck (${d.reason}). ${d.steer ?? STEER_TEXT} (If you are re-running a check on purpose after a fix, carry on.)` })
   } else if (d.verdict === 'limit') {
-    void $.prompt.submit({ text: `Mission Control breaker: ${who} is still stuck (${d.reason}) after a warning. Give it no new work; when it hands off, rework it with clear notes or escalate it.`, asUser: true })
+    submitSoon($, `Mission Control breaker: ${who} is still stuck (${d.reason}) after a warning. Give it no new work; when it hands off, rework it with clear notes or escalate it.`)
   } else {
     $.ui.toast(`Mission Control stopped ${who} (${d.reason}).`)
-    void $.prompt.submit({ text: `Mission Control breaker stopped ${who} (${d.reason}): its tool calls are refused from now on. Review or escalate the item.`, asUser: true })
+    submitSoon($, `Mission Control breaker stopped ${who} (${d.reason}): its tool calls are refused from now on. Review or escalate the item.`)
   }
 }
 
@@ -1039,7 +1033,7 @@ export const register: Register = on => {
     await $.command.register({
       name: 'ship',
       description: 'One shot: scouts research, a plan, workers build, each hand-off is reviewed, then a report',
-      argumentHint: '[$limit] <goal>',
+      argumentHint: '[$limit] <goal> | stop',
     })
     await $.command.register({
       name: 'mc-spike-agents',
@@ -1123,18 +1117,22 @@ export const register: Register = on => {
   on('command.run', { command: 'research' }, async ($, e) => {
     const topic = e.args.trim()
     if (topic === '') return { text: 'Usage: /research <topic>' }
-    void $.prompt.submit({ text: `${RESEARCH_TEXT}\n\nTopic: ${topic}`, asUser: true })
+    submitSoon($, `${RESEARCH_TEXT}\n\nTopic: ${topic}`)
     return { text: `Researching: ${topic}` }
   })
 
   on('command.run', { command: 'browse' }, async ($, e) => {
     const goal = e.args.trim()
     if (goal === '') return { text: 'Usage: /browse <site and goal>' }
-    void $.prompt.submit({ text: `${BROWSE_TEXT}\n\nTask: ${goal}`, asUser: true })
+    submitSoon($, `${BROWSE_TEXT}\n\nTask: ${goal}`)
     return { text: `Browsing: ${goal}` }
   })
 
   on('command.run', { command: 'ship' }, async ($, e) => {
+    if (e.args.trim() === 'stop') {
+      await update($, shipAtom, r => (r === null ? r : { ...r, phase: 'stopped' }))
+      return { text: 'The /ship run is dropped. The board is left as it is.' }
+    }
     const m = /^\s*\$(\d+(?:\.\d+)?)\s+/.exec(e.args)
     const goal = (m ? e.args.slice(m[0].length) : e.args).trim()
     if (goal === '') return { text: 'Usage: /ship [$limit] <goal>   e.g. /ship $2 add a dark mode toggle' }
@@ -1359,8 +1357,6 @@ export const register: Register = on => {
         await update($, agentModelsAtom, m => ({ ...m, [id]: usage.model }))
       }
     }
-
-    if (!isMain && e.agentId !== undefined) await shipScoutDone($, e.agentId, e.answer ?? '')
 
     if (!isMain && e.agentId !== undefined) {
       const agentId = e.agentId
