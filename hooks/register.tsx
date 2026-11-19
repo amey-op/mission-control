@@ -68,7 +68,7 @@ import type { Seat, Track } from './office/anim'
 import { parseTranscript, transcriptCandidates } from './office/transcript'
 import { formatSpike, runSpike } from './agentspike'
 import { STEER_TEXT, report as breakerReport } from './breaker'
-import { autoApprove, estimateUsd, shipReport } from './ship'
+import { autoApprove, estimateUsd, shipReport, shipSkillText, typedShip } from './ship'
 import type { LedgerInfo } from './office/ledgerwall'
 import { C } from './theme'
 import {
@@ -1370,6 +1370,12 @@ export const register: Register = on => {
     }
     // /ship (commands/ship.md) reaching the model: record the run
     if (e.command !== undefined && /(^|:)ship$/.test(e.command.name)) await beginShip($, e.command.args)
+    // a typed /ship the engine did not resolve (it knows the command only as /mission-control:ship)
+    const typed = e.command === undefined && e.origin.kind !== 'plugin' ? typedShip(e.text) : undefined
+    if (typed !== undefined) {
+      await beginShip($, typed)
+      return next({ ...e, text: shipSkillText(typed) })
+    }
     if (e.origin.kind === 'plugin') return next(e)
     await update($, adviceAtom, () => null)
 

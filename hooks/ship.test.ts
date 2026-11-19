@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { Item } from './board'
-import { autoApprove, estimateUsd, nextPhase, parseShip, planPrompt, scoutBriefs, shipReport, startShip, type ShipEvent, type ShipPhase } from './ship'
+import { autoApprove, estimateUsd, nextPhase, parseShip, planPrompt, scoutBriefs, shipReport, shipSkillText, startShip, typedShip, type ShipEvent, type ShipPhase } from './ship'
 
 const at = (phase: ShipPhase) => ({ goal: 'g', phase })
 const step = (phase: ShipPhase, e: ShipEvent) => nextPhase(at(phase), e).phase
@@ -69,4 +69,18 @@ test('report text', () => {
   expect(r).toContain('Left open: b (todo)')
   expect(r).toContain('Cost: spent $0.30, estimated $0.50.')
   expect(shipReport('g', [item('a', 'done')])).not.toContain('Cost:')
+})
+
+test('typedShip catches a bare or full /ship that the engine left as text', () => {
+  expect(typedShip('/ship $65 a small site')).toBe('$65 a small site')
+  expect(typedShip('/mission-control:ship stop')).toBe('stop')
+  expect(typedShip('/ship')).toBe('')
+  expect(typedShip('/shipping now')).toBeUndefined()
+  expect(typedShip('please /ship it')).toBeUndefined()
+})
+
+test('shipSkillText names the skill and quotes the arguments', () => {
+  const t = shipSkillText('$65 a "fun" site')
+  expect(t).toContain('mission-control:ship')
+  expect(t).toContain('"$65 a \\"fun\\" site"')
 })
