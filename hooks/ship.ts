@@ -48,6 +48,17 @@ export const parseShip = (text: string): string | undefined => {
   return goal ? goal : undefined
 }
 
+/** A typed '/ship ...' the engine did not resolve: a plugin's markdown command answers only to its full name
+ *  (/mission-control:ship), so a bare /ship reaches prompt.submit as plain text. Returns the arguments, '' for none. */
+export const typedShip = (text: string): string | undefined => {
+  const m = /^\s*\/(?:mission-control:)?ship(?:\s+([\s\S]*))?$/.exec(text)
+  return m ? (m[1] ?? '').trim() : undefined
+}
+
+/** What the model gets instead of an unresolved /ship: run the command's own steps through the Skill tool. */
+export const shipSkillText = (args: string): string =>
+  `Run Mission Control /ship now: call the Skill tool with skill "mission-control:ship" and args ${JSON.stringify(args)}, then follow its steps.`
+
 /** 2-3 short haiku research briefs. Each answers in 150 words or fewer. */
 export function scoutBriefs(goal: string): { id: string; tier: TierName; brief: string }[] {
   const tail = 'Answer in 150 words or fewer. Read only, change nothing.'
