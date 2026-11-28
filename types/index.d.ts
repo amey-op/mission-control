@@ -68,6 +68,8 @@ export type Shared = { name: string | null; events: BoardEvent[]; chats: Presenc
 export type LedgerTask = {
   id: string
   title: string
+  chat?: string
+  chatTitle?: string
   level: Level
   score: number
   startedAt: number

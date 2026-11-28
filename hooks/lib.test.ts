@@ -9,6 +9,9 @@ import {
   fmtDuration,
   fmtTokens,
   fmtUsd,
+  groupByChat,
+  ledgerMarkdown,
+  migrateHistory,
   newTask,
   parseFrontmatter,
   recommend,
@@ -107,4 +110,21 @@ test('formats', () => {
   expect(bar(3, 5, 10)).toBe('▰▰▰▰▰▰▱▱▱▱')
   expect(tierOf('claude-haiku-4-5-20251001')).toBe('haiku')
   expect(tierOf('claude-opus-5-5')).toBe('opus')
+})
+
+test('groups history by chat and migrates old rows', () => {
+  const adv = { score: 1, level: 'small' as const }
+  const a = newTask('1', 'one', 1, undefined, adv, { id: 'a', title: 'Alpha' })
+  const b = newTask('2', 'two', 2, undefined, adv, { id: 'b', title: 'Beta' })
+  const a2 = newTask('3', 'three', 3, undefined, adv, { id: 'a', title: 'Alpha' })
+  const g = groupByChat([a2, b, a])
+  expect(g.map(x => x.chat)).toEqual(['a', 'b'])
+  expect(g[0]!.tasks.length).toBe(2)
+  const { chat: _c, chatTitle: _t, ...old } = a
+  const m = migrateHistory([old, b])
+  expect(m[0]!.chat).toBe('old')
+  expect(m[0]!.chatTitle).toBe('Earlier chats')
+  expect(m[1]!.chat).toBe('b')
+  expect(ledgerMarkdown(m, 'b')).toContain('two')
+  expect(ledgerMarkdown(m, 'b')).not.toContain('one')
 })

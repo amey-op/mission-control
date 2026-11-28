@@ -233,15 +233,45 @@ export type UsageLike = {
   model: string
 }
 
+export const LEGACY_CHAT = 'old'
+export const LEGACY_CHAT_TITLE = 'Earlier chats'
+
+/** Old saved history has no chat fields: put those tasks in one 'Earlier chats' group. */
+export function migrateHistory(saved: readonly unknown[]): LedgerTask[] {
+  return saved
+    .filter((t): t is LedgerTask => typeof t === 'object' && t !== null)
+    .map(t => ({
+      ...t,
+      chat: typeof t.chat === 'string' && t.chat !== '' ? t.chat : LEGACY_CHAT,
+      chatTitle: typeof t.chatTitle === 'string' && t.chatTitle !== '' ? t.chatTitle : LEGACY_CHAT_TITLE,
+    }))
+}
+
+export type ChatGroup = { chat: string; chatTitle: string; tasks: LedgerTask[] }
+
+/** Group history by chat, keeping first-seen order (history is newest first, so newest chat first). */
+export function groupByChat(tasks: readonly LedgerTask[]): ChatGroup[] {
+  const groups = new Map<string, ChatGroup>()
+  for (const t of tasks) {
+    const g = groups.get(t.chat ?? LEGACY_CHAT)
+    if (g) g.tasks.push(t)
+    else groups.set(t.chat ?? LEGACY_CHAT, { chat: t.chat ?? LEGACY_CHAT, chatTitle: t.chatTitle ?? LEGACY_CHAT_TITLE, tasks: [t] })
+  }
+  return [...groups.values()]
+}
+
 export function newTask(
   id: string,
   title: string,
   startedAt: number,
   startUsd: number | undefined,
   advice: { score: number; level: Level },
+  chat: { id: string; title: string } = { id: LEGACY_CHAT, title: LEGACY_CHAT_TITLE },
 ): LedgerTask {
   return {
     id,
+    chat: chat.id,
+    chatTitle: chat.title.replace(/\s+/g, ' ').slice(0, 50) || chat.id,
     title: title.replace(/\s+/g, ' ').slice(0, 50),
     level: advice.level,
     score: advice.score,
@@ -314,8 +344,8 @@ export function summarizeByLevel(tasks: readonly LedgerTask[]): LevelSummary[] {
     .filter(s => s.count > 0)
 }
 
-export function ledgerMarkdown(tasks: readonly LedgerTask[]): string {
-  const rows = tasks.map(
+export function ledgerMarkdown(tasks: readonly LedgerTask[], chat: string): string {
+  const rows = tasks.filter(t => (t.chat ?? LEGACY_CHAT) === chat).map(
     t =>
       `| ${t.title.replace(/\|/g, '/')} | ${t.level} (${t.score}) | ${t.usd === undefined ? '?' : fmtUsd(t.usd)} | ${fmtTokens(totalTokens(t.main))} | ${fmtTokens(totalTokens(t.sub))} | ${t.toolCalls}+${t.subToolCalls} | ${t.agents} | ${t.endedAt ? fmtDuration(t.endedAt - t.startedAt) : '…'} |`,
   )

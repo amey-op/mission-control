@@ -148,3 +148,25 @@ export type LedgerActs = {
 }
 
 export type Drawn = JSX.Element
+
+// ---------- usage tab ----------
+
+export type UsagePeriod = 'today' | '7d' | '30d' | 'all'
+
+export type UsageData = {
+  width: number
+  period: UsagePeriod
+  /** false until the transcripts have been read once */
+  isLoaded: boolean
+  /** all tokens in the period: one number, no split, no dollars */
+  total: number
+  /** oldest first; day is YYYY-MM-DD */
+  days: { day: string; tokens: number }[]
+  /** biggest first */
+  projects: { name: string; tokens: number }[]
+}
+
+export type UsageActs = {
+  setPeriod: (p: UsagePeriod) => unknown
+  refresh: Act
+}

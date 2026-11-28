@@ -109,15 +109,13 @@ test('the ledger draws the versus table', () => {
   const lacking = JSON.stringify(
     drawLedger(kit, { width: 70, usd: 1, pct: 10, task: null, history: [task('a', 'small', 2, 10)] }, acts),
   )
-  expect(lacking).toContain('No normal task of the same size')
+  expect(lacking).toContain('Needs both kinds of task')
 
   const history = [task('d', 'small', 2.99, 15.7, true), task('b', 'small', 2.94, 15.4)]
   const text = JSON.stringify(drawLedger(kit, { width: 70, usd: 3, pct: 40, task: null, history }, acts))
-  expect(text).toContain('THIS RUN VS INLINE')
-  expect(text).toContain('by orchestrating (estimate)')
-  expect(text).toContain('LAST ORCHESTRATED RUN')
-  expect(text).toContain('PAST TASKS, SAME SIZE')
-  expect(text).toContain('parallel')
+  expect(text).toContain('ORCHESTRATED VS INLINE')
+  expect(text).toContain('total tokens')
+  expect(text).not.toContain('$')
 })
 
 test('one orchestrated run against its own inline estimate', () => {
