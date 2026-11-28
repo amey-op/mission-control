@@ -58,6 +58,10 @@ import { drawLine } from './ui/parts'
 import { drawBoard } from './ui/board'
 import { drawLedger } from './ui/ledger'
 import { drawSkills } from './ui/skills'
+import { drawUsage } from './ui/usage'
+import type { UsagePeriod } from './ui/contract'
+import { byChat, byDay, byProject, lastDays, scanFiles, sumTotal } from './usage'
+import type { UsageRow } from './usage'
 import { drawWork } from './ui/work'
 import { crtSource, demoMessages, drawBoardTab, drawOffice, nextFloor, nextStep, selectedPerson, selectionName } from './office/office'
 import type { OfficeData } from './office/office'
@@ -86,10 +90,12 @@ import {
   finishTask,
   findOneText,
   fmtDuration,
+  fmtTokens,
   fmtUsd,
   isBrowserTool,
   labelFor,
   ledgerMarkdown,
+  migrateHistory,
   newTask,
   parseFrontmatter,
   recommend,
@@ -119,6 +125,13 @@ const tabAtom = atom({ plugin: 'mission-control', key: 'tab' } as const, 'work' 
 const adviceAtom = atom({ plugin: 'mission-control', key: 'advice' } as const, null as Advice | null)
 const taskAtom = atom({ plugin: 'mission-control', key: 'task' } as const, null as LedgerTask | null)
 const historyAtom = atom({ plugin: 'mission-control', key: 'history' } as const, [] as LedgerTask[])
+// usage state lives here, not in atoms: the atom key list is in types/index.d.ts, which this item does not own
+let usageRows: UsageRow[] | null = null
+let usagePeriod: UsagePeriod = '7d'
+// the chat picked in Usage; the ledger shows it until another is picked
+let ledgerPick: string | null = null
+// the Tab union lives in types/index.d.ts, which this item does not own
+const USAGE_TAB = 'usage' as string as Tab
 const sessionUsdAtom = atom({ plugin: 'mission-control', key: 'sessionUsd' } as const, null as number | null)
 const contextPctAtom = atom({ plugin: 'mission-control', key: 'contextPct' } as const, null as number | null)
 const orchestrateAtom = atom({ plugin: 'mission-control', key: 'orchestrate' } as const, false)
@@ -163,6 +176,9 @@ const sameList = (a: readonly string[], b: readonly string[]) =>
 const resolvePinned = (name: string, list: readonly SkillRow[]): SkillRow | undefined =>
   list.find(s => s.name === name) ?? list.find(s => s.name.toLowerCase().includes(name))
 
+/** The chat folder the skills were last scanned for. */
+let skillsFor = ''
+
 async function scanSkills($: EngineInterface) {
   const home = ((await $.env.get('USERPROFILE')) ?? '').replace(/\\/g, '/')
   const appData = ((await $.env.get('APPDATA')) ?? '').replace(/\\/g, '/')
@@ -202,7 +218,12 @@ async function scanSkills($: EngineInterface) {
     await addDir(`${home}/.claude/skills`, 'Yours', '')
     await addDir(`${home}/.agents/skills`, 'Yours', '')
   }
-  await addDir('.claude/skills', 'Project', '')
+  // the chat's own folder, by absolute path (a relative one resolves against wherever the app was started)
+  const cwd = String(await $.session.cwd()).replace(/\\/g, '/').replace(/\/+$/, '')
+  if (cwd !== '') {
+    await addDir(`${cwd}/.claude/skills`, 'Project', '')
+    await addDir(`${cwd}/.agents/skills`, 'Project', '')
+  }
 
   if (appData) {
     const root = `${appData}/Claude/local-agent-mode-sessions`
@@ -256,6 +277,50 @@ async function pressPinned($: EngineInterface, name: string) {
   const skill = resolvePinned(name, await read($, skillsAtom))
   if (skill !== undefined) return insertSkill($, skill.name)
   return $.prompt.submit({ text: findOneText(name === 'commit' ? 'git commit' : name), asUser: true })
+}
+
+/** Usage rows for the chosen period, read once on first use. */
+async function periodRows($: EngineInterface): Promise<UsageRow[]> {
+  let all: UsageRow[] = usageRows ?? []
+  if (usageRows === null) {
+    usageRows = [] // started: a slow read is not begun twice
+    all = await loadUsage($).catch(() => [] as UsageRow[])
+  }
+  const today = new Date(await $.clock.now()).toISOString().slice(0, 10)
+  const p = usagePeriod
+  return p === 'all' ? all : lastDays(all, today, p === 'today' ? 1 : p === '7d' ? 7 : 30)
+}
+
+/** Reads every transcript under ~/.claude/projects once; rows are one per project, chat and day. */
+async function loadUsage($: EngineInterface) {
+  const root = `${await homeOf($)}/.claude/projects`
+  const list = async (dir: string) => {
+    try {
+      return (await $.fs.list(dir)).map(e => e.name)
+    } catch {
+      return [] as string[]
+    }
+  }
+  const files: Record<string, string> = {}
+  const take = async (rel: string) => {
+    try {
+      files[rel] = String(await $.fs.read(`${root}/${rel}`))
+    } catch {
+      // unreadable transcript: skip
+    }
+  }
+  for (const proj of await list(root)) {
+    for (const name of await list(`${root}/${proj}`)) {
+      if (name.endsWith('.jsonl')) await take(`${proj}/${name}`)
+      else
+        for (const f of await list(`${root}/${proj}/${name}/subagents`))
+          if (f.endsWith('.jsonl')) await take(`${proj}/${name}/subagents/${f}`)
+    }
+  }
+  const rows = scanFiles(files)
+  usageRows = rows
+  $.ui.invalidate('ui.render')
+  return rows
 }
 
 async function openPane($: EngineInterface, tab?: Tab) {
@@ -1042,7 +1107,7 @@ export const register: Register = on => {
     if (savedRules && typeof savedRules.git === 'string') await update($, rulesAtom, () => savedRules)
 
     const saved = await $.store.get('history')
-    if (Array.isArray(saved)) await update($, historyAtom, () => saved as LedgerTask[])
+    if (Array.isArray(saved)) await update($, historyAtom, () => migrateHistory(saved))
 
     const forced = (await $.env.get('CLAUDE_CODE_SUBAGENT_MODEL')) ?? (await $.env.get('CLAUDE_CODE_SUBAGENT_MODEL_FORCE'))
     if (forced) $.ui.toast('Mission Control: a subagent model override is set in your environment.')
@@ -1369,6 +1434,15 @@ export const register: Register = on => {
     } catch {
       // never block a prompt
     }
+    try {
+      const here = String(await $.session.cwd())
+      if (here !== skillsFor) {
+        skillsFor = here
+        await scanSkills($)
+      }
+    } catch {
+      // the next prompt tries again
+    }
     // /ship (commands/ship.md) reaching the model: record the run
     if (e.command !== undefined && /(^|:)ship$/.test(e.command.name)) await beginShip($, e.command.args)
     // a typed /ship the engine did not resolve (it knows the command only as /mission-control:ship)
@@ -1389,7 +1463,13 @@ export const register: Register = on => {
     const sized = scoreBigness(e.text, { contextPercent: usage.context.percent })
     if ((await read($, taskAtom)) === null) {
       const startedAt = await $.clock.now()
-      await update($, taskAtom, () => newTask(`t${startedAt}`, e.text, startedAt, usage.cost?.usd, sized))
+      const chatId = await $.session.id()
+      const chatTitle = String(await $.session.cwd()).split(/[\\/]/).filter(Boolean).pop() ?? ''
+      await update($, taskAtom, () => newTask(`t${startedAt}`, e.text, startedAt, usage.cost?.usd, sized, {
+          id: chatId,
+          title: chatTitle,
+        }),
+      )
     }
 
     const { isResearch, isBrowse } = detectIntent(withoutPastes(e.text))
@@ -1520,6 +1600,7 @@ export const register: Register = on => {
               ['board', 'Board'],
               ['skills', 'Skills'],
               ['ledger', 'Ledger'],
+              [USAGE_TAB, 'Usage'],
             ] as const
           ).map(([id, label]) => (
             <Button
@@ -1527,7 +1608,10 @@ export const register: Register = on => {
               label={tab === id ? `▸ ${label}` : `  ${label}`}
               plain
               dimColor={tab !== id}
-              onPress={() => update($, tabAtom, () => id)}
+              onPress={() => {
+                if (id === 'skills') void scanSkills($).catch(() => undefined)
+                return update($, tabAtom, () => id)
+              }}
             />
           ))}
         </Box>
@@ -1653,18 +1737,69 @@ export const register: Register = on => {
           toggleAll: () => update($, showAllAtom, v => !v),
         },
       )
+    } else if (tab === USAGE_TAB) {
+      const period = usagePeriod
+      const rows = await periodRows($)
+      body = drawUsage(
+        kit,
+        {
+          width,
+          period,
+          isLoaded: true,
+          total: sumTotal(rows),
+          days: byDay(rows).map(b => ({ day: b.key, tokens: b.tokens })),
+          projects: byProject(rows).map(b => ({
+            name: b.key,
+            tokens: b.tokens,
+            chat: byChat(rows.filter(r => r.project === b.key))[0]?.key,
+          })),
+          chats: byChat(rows).map(b => ({ id: b.key, tokens: b.tokens })),
+        },
+        {
+          open: chat => {
+            ledgerPick = chat
+            return update($, tabAtom, () => 'ledger' as Tab)
+          },
+          setPeriod: p => {
+            usagePeriod = p
+            $.ui.invalidate('ui.render')
+          },
+          refresh: async () => void (await loadUsage($).catch(() => null)),
+        },
+      )
     } else {
       const history = await read($, historyAtom)
-      body = drawLedger(
+      const ledgerChat = ledgerPick ?? (await Promise.resolve($.session.id()).catch(() => ''))
+      const usageAll = await periodRows($)
+      const total = sumTotal(usageAll)
+      const mine = sumTotal(usageAll.filter(r => r.chat === ledgerChat))
+      const share = (
+        <Box columnGap={1}>
+          <Text dimColor>This chat</Text>
+          <Text bold color={C.amber}>
+            {fmtTokens(mine)}
+          </Text>
+          <Text dimColor>
+            tokens · {total > 0 ? Math.round((mine / total) * 100) : 0}% of {fmtTokens(total)} total
+          </Text>
+        </Box>
+      )
+      const ledger = drawLedger(
         kit,
-        { width, usd, pct, task: await read($, taskAtom), history },
+        { width, usd, pct, task: await read($, taskAtom), history, chat: ledgerChat },
         {
-          copy: surface => $.ui.copy({ text: ledgerMarkdown(history), surface: surface as never }),
+          copy: surface => $.ui.copy({ text: ledgerMarkdown(history, ledgerChat), surface: surface as never }),
           clear: async () => {
             await update($, historyAtom, () => [])
             await $.store.set('history', [])
           },
         },
+      )
+      body = (
+        <Box flexDirection="column" gap={1}>
+          {share}
+          {ledger}
+        </Box>
       )
     }
 

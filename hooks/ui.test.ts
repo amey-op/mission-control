@@ -1,5 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
+import { drawLedger } from './ui/ledger'
+
 const PANE = {
   plugin: 'mission-control',
   component: 'Pane',
@@ -158,4 +160,55 @@ test('the project config is applied on the first prompt even when no window is a
   expect(await pane.find({ text: /Shared: proj-board/ })).toBeDefined()
   await pane.press({ key: 'v-plan' })
   expect(await pane.find({ text: /On\. Send your task/ })).toBeDefined()
+})
+
+test('the ledger shows one chat in tokens with no dollars', () => {
+  const part = (name: string) => (props: Record<string, unknown>) => ({ name, props })
+  const kit = { Box: part('Box'), Text: part('Text'), Button: part('Button') } as never
+  const tok = (n: number) => ({ input: n, output: 0, cacheRead: 0, cacheWrite: 0 })
+  const mk = (id: string, chat: string, orch: boolean) =>
+    ({
+      id,
+      title: `task ${id}`,
+      chat,
+      chatTitle: `chat ${chat}`,
+      level: 'small',
+      score: 1,
+      startedAt: 0,
+      endedAt: 60000,
+      usd: 4.5,
+      toolCalls: 2,
+      subToolCalls: 1,
+      main: tok(1000),
+      sub: tok(500),
+      agents: 0,
+      models: [],
+      orch: orch ? { items: 1, saved: 1, coord: 1, verdict: 'x' } : undefined,
+    }) as never
+  const history = [mk('a', 'c1', true), mk('b', 'c1', false), mk('c', 'c2', false)]
+  const acts = { copy: () => undefined, clear: () => undefined }
+  const text = JSON.stringify(
+    drawLedger(kit, { width: 70, usd: 9, pct: 10, task: null, history, chat: 'c1' }, acts as never),
+  )
+  expect(text).toContain('task a')
+  expect(text).toContain('task b')
+  expect(text.includes('task c')).toBe(false)
+  expect(text).toContain('ORCHESTRATED VS INLINE')
+  expect(text.includes('$')).toBe(false)
+})
+
+test('the Usage tab draws on both surfaces with no dollars', async ($, on) => {
+  mock.clock(on)
+  on('session.id' as never, (() => ({ value: 'abc123def' })) as never)
+  for (const surface of ['terminal', 'desktop']) {
+    const pane = (await $.ui.mount({ ...PANE, surface } as never)) as unknown as {
+      press: (a: { key: string }) => Promise<void>
+      find: (q: { text: RegExp }) => Promise<unknown>
+    }
+    await pane.press({ key: 'tab-usage' })
+    const shown = await pane.find({ text: /tokens|Reading transcripts|No usage in this period/ }).catch(() => null)
+    expect(shown == null).toBe(false)
+    const dollar = await pane.find({ text: /\$[0-9]/ }).catch(() => null)
+    expect(dollar == null).toBe(true)
+  }
 })
