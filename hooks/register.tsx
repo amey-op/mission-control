@@ -68,6 +68,7 @@ import type { Seat, Track } from './office/anim'
 import { parseTranscript, transcriptCandidates } from './office/transcript'
 import { formatSpike, runSpike } from './agentspike'
 import { STEER_TEXT, report as breakerReport } from './breaker'
+import { isStaleWake, withoutPastes } from './paste'
 import { autoApprove, estimateUsd, shipReport, shipSkillText, typedShip } from './ship'
 import type { LedgerInfo } from './office/ledgerwall'
 import { C } from './theme'
@@ -1376,7 +1377,12 @@ export const register: Register = on => {
       await beginShip($, typed)
       return next({ ...e, text: shipSkillText(typed) })
     }
-    if (e.origin.kind === 'plugin') return next(e)
+    if (e.origin.kind === 'plugin') {
+      // a review wake queued behind a turn that already reviewed its items
+      const b = await read($, boardAtom)
+      if (b !== null && isStaleWake(e.text, b.items)) return { drop: 'Mission Control: those hand-offs are already reviewed.' }
+      return next(e)
+    }
     await update($, adviceAtom, () => null)
 
     const usage = await $.session.usage()
@@ -1386,7 +1392,7 @@ export const register: Register = on => {
       await update($, taskAtom, () => newTask(`t${startedAt}`, e.text, startedAt, usage.cost?.usd, sized))
     }
 
-    const { isResearch, isBrowse } = detectIntent(e.text)
+    const { isResearch, isBrowse } = detectIntent(withoutPastes(e.text))
     const extra = [isResearch ? RESEARCH_TEXT : '', isBrowse ? BROWSE_TEXT : ''].filter(Boolean).join('\n\n')
     if (extra === '') return next(e)
     $.ui.toast(`Mission Control: ${isResearch ? 'research' : 'browse'} mode`)
