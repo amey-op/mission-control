@@ -1,6 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
+import type { Budget, LaterItem, Reading } from './budget'
 import type { Advice, AgentRow, Rules, Board, BoardView, BrowserEvent, LedgerTask, Now, OfficeCall, ShipRun, BreakerState, OfficeFloor, OfficeSel, Shared, SkillRow, Tab, TierName, Todo } from '../types'
 import { MAX_PARALLEL_WORKERS, orchText, REWORK_CAP, applyAgentDone, canStart, escalate, nextRunnable, normalizeItems, parseProjectConfig, planTable, replayEvents, validatePlan } from './board'
 import { drawBand } from './ui/band'
@@ -20,7 +21,7 @@ import { isStaleWake, withoutPastes } from './paste'
 import { autoApprove, dispatchDenied, estimateUsd, shipReport, shipSkillText, stopShip, typedShip, type ShipPhase } from './ship'
 import { C } from './theme'
 import { BIG_AT, BROWSE_TEXT, FIND_SKILLS_TEXT, HEAVY_TEXT, PLAN_FIRST_PREFIX, PLAN_TEXT, RESEARCH_TEXT, addUsage, detectIntent, findOneText, fmtTokens, fmtUsd, isBrowserTool, labelFor, ledgerMarkdown, migrateHistory, newTask, parseFrontmatter, recommend, scoreBigness, summarizeBrowserCall } from './lib'
-import { approvePlan, askReviewer, recordTurnUsage, closeOutBoard, endOrchestration, maybeWake, registerOrchestration, rejectPlan, removeItem, resetWake, scheduleAutoApprove, setItem, startWorker, steerAgent, type OrchHost } from './orch'
+import { approvePlan, askReviewer, budgetAllowsAuto, budgetProtocolLine, dispatchWithBudget, onMeasure, runBudgetCommand, recordTurnUsage, closeOutBoard, endOrchestration, maybeWake, registerOrchestration, rejectPlan, removeItem, resetWake, scheduleAutoApprove, setItem, steerAgent, type OrchHost } from './orch'
 import { SAID_FIELDS, officeData, officeEnabled, playDemo, refreshFloor, stopDemo } from './pane'
 import { PANE, addSharedItem, ensureProjectConfig, finishCurrentTask, handoffShared, homeOf, joinBoard, leaveBoard, openPane, pollShared, postEvent, publishPlan, setGit, setOrchestrate, sharedStatus, startShared } from './shared'
 
@@ -54,6 +55,11 @@ const officeStepAtom = atom({ plugin: 'mission-control', key: 'officeStep' } as 
 const officeCallsAtom = atom({ plugin: 'mission-control', key: 'officeCalls' } as const, {} as Record<string, OfficeCall>)
 const shipAtom = atom({ plugin: 'mission-control', key: 'ship' } as const, null as ShipRun | null)
 const breakerAtom = atom({ plugin: 'mission-control', key: 'breaker' } as const, { calls: [], acted: {}, budgets: {} } as BreakerState)
+
+const budgetAtom = atom({ plugin: 'mission-control', key: 'budget' } as const, null as Budget | null)
+const rateLimitsAtom = atom({ plugin: 'mission-control', key: 'rateLimits' } as const, [] as Reading)
+const laterAtom = atom({ plugin: 'mission-control', key: 'later' } as const, [] as LaterItem[])
+const budgetForAtom = atom({ plugin: 'mission-control', key: 'budgetFor' } as const, '')
 
 const rulesAtom = atom({ plugin: 'mission-control', key: 'rules' } as const, { git: 'leave' } as Rules)
 
@@ -292,7 +298,8 @@ async function beginShip($: EngineInterface, args: string) {
     }
   }
   await setOrchestrate(host($), true)
-  await update($, shipAtom, () => ({ goal, phase: 'scout', scouts: {}, ...(limitUsd !== undefined ? { limitUsd } : {}) }))
+  const startedAt = await $.clock.now()
+  await update($, shipAtom, () => ({ goal, phase: 'scout', startedAt, scouts: {}, ...(limitUsd !== undefined ? { limitUsd } : {}) }))
   $.ui.toast(limitUsd === undefined ? 'Shipping: the plan will wait for your approval.' : `Shipping: a plan estimated under $${limitUsd} starts by itself.`)
 }
 
@@ -340,6 +347,33 @@ Record these results under Results in memory/spike-agents.md.`, asUser: true })
 }
 
 /** The engine parts the other modules use; only this file touches `$`. */
+/** The budget and later queue live in $.store per project folder; the atoms hold the current project's copy. */
+async function projectKey($: EngineInterface): Promise<string> {
+  return String(await $.session.cwd()).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+}
+
+async function loadBudget($: EngineInterface) {
+  try {
+    const key = await projectKey($)
+    if ((await read($, budgetForAtom)) === key) return
+    const b = (await $.store.get(`budget:${key}`)) as Budget | null | undefined
+    const q = (await $.store.get(`later:${key}`)) as LaterItem[] | undefined
+    await update($, budgetAtom, () => (b && typeof b === 'object' ? b : null))
+    await update($, laterAtom, () => (Array.isArray(q) ? q : []))
+    await update($, budgetForAtom, () => key)
+  } catch {
+    // no budget until the store answers
+  }
+}
+
+async function saveBudget($: EngineInterface, name: 'budget' | 'later', v: unknown) {
+  try {
+    await $.store.set(`${name}:${await projectKey($)}`, v)
+  } catch {
+    // the atom still holds it for this session
+  }
+}
+
 /** the wake ack when the store cannot be reached (it is the store's copy that survives a reload) */
 let wakeAckMem = ''
 
@@ -388,6 +422,25 @@ function host($: EngineInterface): OrchHost {
       },
     },
     send: req => $.session.send(req),
+    bud: {
+      budget: {
+        get: () => read($, budgetAtom),
+        set: async c => {
+          const v = await update($, budgetAtom, c)
+          await saveBudget($, 'budget', v)
+          return v
+        },
+      },
+      reading: { get: () => read($, rateLimitsAtom), set: c => update($, rateLimitsAtom, c) },
+      later: {
+        get: () => read($, laterAtom),
+        set: async c => {
+          const v = await update($, laterAtom, c)
+          await saveBudget($, 'later', v)
+          return v
+        },
+      },
+    },
     session: { cwd: () => $.session.cwd(), id: () => $.session.id(), model: () => $.session.model(), usage: () => $.session.usage() },
     settings: { office: () => $.settings.read({ key: 'office' }) },
     store: { setRules: v => $.store.set('rules', v), setHistory: v => $.store.set('history', v) },
@@ -438,6 +491,7 @@ export const register: Register = on => {
     const savedRules = (await $.store.get('rules')) as Rules | undefined
     if (savedRules && typeof savedRules.git === 'string') await update($, rulesAtom, () => savedRules)
 
+    await loadBudget($)
     const saved = await $.store.get('history')
     if (Array.isArray(saved)) await update($, historyAtom, () => migrateHistory(saved))
 
@@ -565,7 +619,7 @@ export const register: Register = on => {
     let shipNote = ''
     if (ship !== null && (ship.phase === 'scout' || ship.phase === 'plan')) {
       const estimate = estimateUsd(items)
-      const go = !isElsewhere && autoApprove(ship.limitUsd, estimate)
+      const go = !isElsewhere && autoApprove(ship.limitUsd, estimate) && (await budgetAllowsAuto(host($), estimate, ship.limitUsd))
       await update($, shipAtom, r => (r === null ? r : { ...r, phase: go ? 'build' : 'approve', estimate }))
       if (go) scheduleAutoApprove(host($))
       shipNote = go
@@ -587,12 +641,10 @@ export const register: Register = on => {
     }
     const input = e as unknown as { ids?: unknown }
     const ids = Array.isArray(input.ids) ? input.ids.filter((x): x is string => typeof x === 'string') : []
-    const lines: string[] = []
-    for (const id of ids.slice(0, MAX_PARALLEL_WORKERS)) {
-      const fresh = await read($, boardAtom)
-      const why = fresh === null ? 'no board.' : canStart(fresh.items, id)
-      lines.push(why ?? (await startWorker(host($), id)))
-    }
+    await loadBudget($)
+    const out = await dispatchWithBudget(host($), ids.slice(0, MAX_PARALLEL_WORKERS), (items, id) => canStart(items, id))
+    if ('deny' in out) return out
+    const lines = out.lines
     return { result: `${lines.join('\n')}\nNow stop and wait: the plugin will message you when workers finish.` }
   })
 
@@ -726,13 +778,24 @@ export const register: Register = on => {
     return ran
   })
 
+  on('session.measure', async ($, e, next) => {
+    try {
+      await loadBudget($)
+      await onMeasure(host($), e.rateLimits)
+    } catch {
+      // a reading is a nicety; never block the session
+    }
+    return next(e)
+  })
+
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
     const isMain = e.agentId === undefined
     const usage = r.usage
 
     if (usage) {
-      await recordTurnUsage(host($), { agentId: e.agentId, usage }, (await read($, shipAtom))?.phase)
+      const shipNow = await read($, shipAtom)
+      await recordTurnUsage(host($), { agentId: e.agentId, usage }, shipNow?.phase, undefined, shipNow)
       await update($, taskAtom, t => (t === null ? t : addUsage(t, !isMain, usage)))
       if (e.agentId !== undefined) {
         const id = e.agentId
@@ -778,6 +841,14 @@ export const register: Register = on => {
       }
     } catch {
       // the next prompt tries again
+    }
+    await loadBudget($)
+    // a typed /budget: handled here, no model turn
+    const typedBudget = e.command === undefined && e.origin.kind !== 'plugin' ? /^\s*\/budget(?:\s+([\s\S]*))?$/.exec(e.text) : null
+    if (typedBudget) {
+      const msg = await runBudgetCommand(host($), (typedBudget[1] ?? '').trim())
+      $.ui.toast(msg)
+      return { drop: msg }
     }
     // /ship (commands/ship.md) reaching the model: record the run
     if (e.command !== undefined && /(^|:)ship$/.test(e.command.name)) await beginShip($, e.command.args)
@@ -836,7 +907,11 @@ export const register: Register = on => {
     const r = await next(e)
     const extra: { id: string; text: string; scope: 'session' }[] = []
     if (await read($, planOnAtom)) extra.push({ id: 'mission-control:plan', text: PLAN_TEXT, scope: 'session' })
-    if (await read($, orchestrateAtom)) extra.push({ id: 'mission-control:orchestrate', text: orchText(await read($, rulesAtom)), scope: 'session' })
+    if (await read($, orchestrateAtom)) {
+      const budgetLine = await budgetProtocolLine(host($))
+      extra.push({ id: 'mission-control:orchestrate', text: orchText(await read($, rulesAtom)) + (budgetLine ? `
+${budgetLine}` : ''), scope: 'session' })
+    }
     return extra.length === 0 ? r : { ...r, sections: [...r.sections, ...extra] }
   })
 

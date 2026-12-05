@@ -1,3 +1,9 @@
+// structural copies of hooks/budget.ts types (the contract may not import)
+export type BudgetWindow = { cap: number; baseline: number; resetsAt?: number; carried: number; last: number }
+export type Budget = { fiveHour?: BudgetWindow; week?: BudgetWindow; setAt: number }
+export type RateReading = { kind: string; percentUsed: number; resetsAt?: string }[]
+export type LaterItem = { id: string; reason: string; parkedAt: number; waitFor: number[] }
+
 export type Todo = { content: string; status: 'pending' | 'in_progress' | 'completed' }
 export type Now = { tool: string; label: string; isDone: boolean; count: number }
 export type AgentRow = { id: string; type: string; description: string; status: string; parentId?: string }
@@ -98,7 +104,7 @@ export type LedgerTask = {
 export type OfficeCall = { tool: string; input: Record<string, string> }
 /** A /ship run: the goal, its phase (ship.ts ShipPhase), each scout's answer by agent id (null while it runs), the
  *  auto-approve limit and the plan's estimate. */
-export type ShipRun = { goal: string; phase: string; scouts: Record<string, string | null>; limitUsd?: number; estimate?: number }
+export type ShipRun = { goal: string; phase: string; startedAt?: number; scouts: Record<string, string | null>; limitUsd?: number; estimate?: number }
 /** The circuit breaker (breaker.ts): recent worker calls, the verdict already acted on per agent, and the budgets. */
 export type BreakerState = {
   calls: { agentId: string; tool: string; inputKey: string; ok: boolean; tokens: number; at: number }[]
@@ -159,6 +165,14 @@ declare module 'claude-code' {
       ship: ShipRun | null
       /** the circuit breaker's recent worker calls, what it did per agent, and the budgets */
       breaker: BreakerState
+      /** budget mode (hooks/budget.ts): this project's budget, null when none */
+      budget: Budget | null
+      /** the latest rate-limit reading from session.measure */
+      rateLimits: RateReading
+      /** items and notes parked until the budget windows reset */
+      later: LaterItem[]
+      /** the project folder the budget above was loaded for */
+      budgetFor: string
     }
   }
 }

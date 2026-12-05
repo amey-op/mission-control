@@ -1,8 +1,9 @@
 
-import type { Board, Item } from '../types'
+import type { Board, Item, ShipRun, TierName } from '../types'
 import { NO_AI_CREDIT, ROLES, TIERS, approvedText, briefFor, reviewBriefFor, tierModel, estimateSavings, parallelism, validatePlan, reviewWake } from './board'
 import { emptyTokens, fmtDuration, fmtUsd } from './lib'
-import { type Host, finishCurrentTask, homeOf } from './shared'
+import { type Cell, type Host, finishCurrentTask, homeOf } from './shared'
+import { type Budget, type LaterItem, type Reading, budgetLine, dueItems, fits, observe, pace, park, parseBudget, remainingPoints, startBudget, tierFor, unpark } from './budget'
 import { type AgentTag, type TurnUsageIn, type UsageLog, type UsageSink, emptyUsageLog, phaseOf, recordTurn } from './usage'
 
 export const TOOL = 'mcp__mission-control__'
@@ -18,7 +19,10 @@ export type OrchHost = Host & {
   submitSoon: (text: string) => void
   wakeAck: { get: () => Promise<string>; set: (sig: string) => Promise<unknown> }
   send: (req: { to: { agentId: string }; text: string }) => Promise<unknown>
+  /** budget mode (budget.ts): the project's budget, the latest rate-limit reading and the later queue */
+  bud?: BudgetCells
 }
+export type BudgetCells = { budget: Cell<Budget | null>; reading: Cell<Reading>; later: Cell<LaterItem[]> }
 
 export const AUTO_APPROVE_MS = 800
 
@@ -81,10 +85,11 @@ export async function endOrchestration(h: OrchHost) {
   await finishCurrentTask(h)
 }
 
-export async function startWorker(h: Host, id: string): Promise<string> {
+export async function startWorker(h: Host, id: string, tierOverride?: TierName): Promise<string> {
   const b = await h.st.board.get()
-  const it = b?.items.find(i => i.id === id)
-  if (!b || !it) return `${id}: no such item.`
+  const found = b?.items.find(i => i.id === id)
+  if (!b || !found) return `${id}: no such item.`
+  const it = tierOverride ? { ...found, tier: tierOverride } : found
   const out = await h.agent.spawn({
     prompt: briefFor(b.goal, it, b.workdir, b.items.filter(d => it.deps.includes(d.id))),
     description: `${it.id}: ${it.title}`.slice(0, 60),
@@ -107,6 +112,122 @@ export async function startWorker(h: Host, id: string): Promise<string> {
   }))
   return `${id}: started on ${it.tier}.`
 }
+
+// ---------- budget mode ----------
+
+const LATER_NOTE = 'later: budget'
+
+/** Dispatch under a budget. stop: nothing starts, the asked items go to the later queue (board status stays todo, note
+ *  'later: budget') and the deny text carries the budget line. slow: opus items start on sonnet and it says so. */
+export async function dispatchWithBudget(h: OrchHost, ids: string[], canStartFn: (items: Item[], id: string) => string | null): Promise<{ deny: string } | { lines: string[] }> {
+  const bud = h.bud
+  const b = bud ? await bud.budget.get() : null
+  const reading = bud ? await bud.reading.get() : []
+  const now = await h.clock.now()
+  const p = b ? pace(b, reading, now) : 'ok'
+  if (b && bud && p === 'stop') {
+    const board = await h.st.board.get()
+    const asked = ids.filter(id => board?.items.find(i => i.id === id)?.status === 'todo')
+    let queue = await bud.later.get()
+    for (const id of asked) queue = park(queue, id, 'budget', b, now)
+    await bud.later.set(() => queue)
+    for (const id of asked) await setItem(h, id, x => ({ ...x, notes: LATER_NOTE }))
+    return { deny: `Budget reached (${budgetLine(b, reading, undefined, undefined, now)}), so nothing is started now.${asked.length > 0 ? ` Parked for later: ${asked.join(', ')}; they stay todo and run when the windows reset.` : ''} Stop and wait.` }
+  }
+  const lines: string[] = []
+  for (const id of ids) {
+    const fresh = await h.st.board.get()
+    const it = fresh?.items.find(i => i.id === id)
+    const why = fresh === null ? 'no board.' : canStartFn(fresh.items, id)
+    if (why !== null || !it) {
+      lines.push(why ?? `${id}: no such item.`)
+      continue
+    }
+    const tier = b ? ((tierFor(it.tier, p) ?? it.tier) as TierName) : it.tier
+    const line = await startWorker(h, id, tier === it.tier ? undefined : tier)
+    lines.push(tier === it.tier ? line : `${line} Budget is running slow: ${it.tier} item started on ${tier}.`)
+  }
+  return { lines }
+}
+
+/** A fresh rate-limit reading: keep it, roll the budget forward, and when every window an item waited on has reset
+ *  wake the lead once with what can run again. */
+export async function onMeasure(h: OrchHost, reading: Reading) {
+  const bud = h.bud
+  if (!bud) return
+  await bud.reading.set(() => reading)
+  const now = await h.clock.now()
+  const cur = await bud.budget.get()
+  if (!cur) return
+  const b = observe(cur, reading, now)
+  await bud.budget.set(() => b)
+  const due = dueItems(await bud.later.get(), now)
+  if (due.length === 0 || pace(b, reading, now) === 'stop') return
+  await bud.later.set(q => unpark(q, due.map(d => d.id)))
+  const names = due.map(d => (d.id.startsWith('later:') ? d.reason : d.id))
+  for (const d of due) if (!d.id.startsWith('later:')) await setItem(h, d.id, x => (x.notes === LATER_NOTE ? { ...x, notes: '' } : x))
+  const text = `Budget windows reset; later items runnable: ${names.join(', ')}`
+  h.ui.toast(text)
+  h.submitSoon(text)
+}
+
+/** A typed '/budget ...': returns the line to toast. */
+export async function runBudgetCommand(h: OrchHost, args: string): Promise<string> {
+  const bud = h.bud
+  if (!bud) return 'Budget mode is not available here.'
+  const now = await h.clock.now()
+  const reading = await bud.reading.get()
+  const cur = await bud.budget.get()
+  if (args.trim() === '') {
+    if (!cur) return 'No budget set. Try /budget 5h 30% week 10%.'
+    return `Budget ${budgetLine(cur, reading, undefined, undefined, now)} (${pace(cur, reading, now)}).`
+  }
+  const p = parseBudget(args)
+  if (p.kind === 'error') return `Budget: ${p.message}`
+  if (p.kind === 'off') {
+    await bud.budget.set(() => null)
+    const queue = await bud.later.get()
+    await bud.later.set(() => [])
+    const board = await h.st.board.get()
+    for (const q of queue) if (board?.items.some(i => i.id === q.id)) await setItem(h, q.id, x => (x.notes === LATER_NOTE ? { ...x, notes: '' } : x))
+    return 'Budget off: no limit, the later queue is cleared.'
+  }
+  if (p.kind === 'later') {
+    await bud.later.set(q => park(q, `later:${now}`, p.text, cur ?? undefined, now))
+    return `Parked for later: ${p.text}`
+  }
+  const b = startBudget({ ...(p.fiveHour !== undefined ? { fiveHour: p.fiveHour } : {}), ...(p.week !== undefined ? { week: p.week } : {}) }, reading, now)
+  await bud.budget.set(() => b)
+  return `Budget set: ${budgetLine(b, reading, undefined, undefined, now)}.${reading.length === 0 ? ' No usage reading yet; counting from the first one.' : ''}`
+}
+
+/** The one line the lead gets about the budget, '' when none is set. */
+export async function budgetProtocolLine(h: OrchHost): Promise<string> {
+  const bud = h.bud
+  const b = bud ? await bud.budget.get() : null
+  if (!bud || !b) return ''
+  const reading = await bud.reading.get()
+  const now = await h.clock.now()
+  const left = remainingPoints(b, reading, now)
+  return `Budget: ${budgetLine(b, reading, undefined, undefined, now)}; ${Number.isFinite(left) ? left : 0} points left (pace ${pace(b, reading, now)}). Dispatch only what fits; the plugin parks the rest for later.`
+}
+
+/** /ship auto-approve under a budget: the pace must be ok and the estimate must fit the limit. No budget: as before. */
+export async function budgetAllowsAuto(h: OrchHost, estimate: number, limitUsd: number | undefined): Promise<boolean> {
+  const bud = h.bud
+  const b = bud ? await bud.budget.get() : null
+  if (!bud || !b) return true
+  const now = await h.clock.now()
+  if (pace(b, await bud.reading.get(), now) !== 'ok') return false
+  return fits({ usd: estimate }, { usd: limitUsd })
+}
+
+/** Which run a turn belongs to: a /ship run by goal and start, else the board's plan by its creation time. */
+export function runIdFor(b: Board | null, ship: (Pick<ShipRun, 'goal'> & { startedAt?: number }) | null | undefined): string {
+  if (ship) return `ship:${ship.goal}@${ship.startedAt ?? 0}`
+  return b ? `plan:${b.createdAt}` : ''
+}
+
 
 export async function maybeWake(h: OrchHost) {
   const b = await h.st.board.get()
@@ -282,14 +403,16 @@ export async function fileUsageSink(h: Host): Promise<UsageSink> {
 }
 
 /** Call from the turn.complete hook: books the turn's tokens and cost under its agent and /ship phase. Never throws. */
-export async function recordTurnUsage(h: Host, e: { agentId?: string; usage?: TurnUsageIn }, shipPhase?: string, sink?: UsageSink) {
+export async function recordTurnUsage(h: OrchHost, e: { agentId?: string; usage?: TurnUsageIn }, shipPhase?: string, sink?: UsageSink, ship?: (Pick<ShipRun, 'goal'> & { startedAt?: number }) | null) {
   if (!e.usage) return
   try {
     const b = await h.st.board.get()
     const tag = agentTagFor(b, e.agentId)
     const role = b?.items.find(i => i.owner === e.agentId)?.role
     const s = sink ?? (await fileUsageSink(h))
-    await s.write(recordTurn(await s.read(), tag, phaseOf(shipPhase, role), e.usage))
+    const setAt = (await h.bud?.budget.get())?.setAt
+    const meta = { at: await h.clock.now(), runId: runIdFor(b, ship), ...(setAt !== undefined ? { budgetSetAt: setAt } : {}) }
+    await s.write(recordTurn(await s.read(), tag, phaseOf(shipPhase, role), e.usage, meta))
   } catch {
     // the log is a nicety; never block a turn
   }

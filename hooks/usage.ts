@@ -99,7 +99,17 @@ export type TurnUsageIn = {
 }
 
 export type UsageEntry = { turns: number; tokens: number; usd: number }
-export type UsageLog = { byAgent: Record<string, UsageEntry>; byPhase: Record<string, UsageEntry> }
+/** One booked turn: when, which run (board plan or /ship goal+start), who, and the budget's setAt so spend since the budget sums. */
+export type UsageRowOut = { at: number; runId: string; agent: string; phase?: string; tokens: number; usd: number; budgetSetAt?: number }
+export type UsageLog = { byAgent: Record<string, UsageEntry>; byPhase: Record<string, UsageEntry>; rows?: UsageRowOut[] }
+export type TurnMeta = { at: number; runId: string; budgetSetAt?: number }
+export const MAX_LOG_ROWS = 2000
+
+/** Tokens and dollars booked since a budget was set. */
+export function spentSince(log: UsageLog, setAt: number): { tokens: number; usd: number } {
+  const rows = (log.rows ?? []).filter(r => r.budgetSetAt === setAt)
+  return { tokens: rows.reduce((n, r) => n + r.tokens, 0), usd: rows.reduce((n, r) => n + r.usd, 0) }
+}
 
 export const emptyUsageLog = (): UsageLog => ({ byAgent: {}, byPhase: {} })
 
@@ -134,13 +144,18 @@ const bump = (m: Record<string, UsageEntry>, key: string, tokens: number, usd: n
 }
 
 /** Add one turn.complete row to the log under its agent and phase. */
-export function recordTurn(log: UsageLog, agent: AgentTag, phase: UsagePhase | undefined, u: TurnUsageIn): UsageLog {
+export function recordTurn(log: UsageLog, agent: AgentTag, phase: UsagePhase | undefined, u: TurnUsageIn, meta?: TurnMeta): UsageLog {
   const tokens = u.input_tokens + u.output_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens
   const usd = turnUsd(u)
-  return {
+  const out: UsageLog = {
     byAgent: bump(log.byAgent, agentKey(agent), tokens, usd),
     byPhase: phase ? bump(log.byPhase, phase, tokens, usd) : log.byPhase,
   }
+  if (meta) {
+    const row: UsageRowOut = { at: meta.at, runId: meta.runId, agent: agentKey(agent), ...(phase ? { phase } : {}), tokens, usd, ...(meta.budgetSetAt !== undefined ? { budgetSetAt: meta.budgetSetAt } : {}) }
+    out.rows = [...(log.rows ?? []), row].slice(-MAX_LOG_ROWS)
+  } else if (log.rows) out.rows = log.rows
+  return out
 }
 
 export function formatUsageLog(log: UsageLog): string {
