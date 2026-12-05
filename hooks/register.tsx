@@ -3,7 +3,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Budget, LaterItem, Reading } from './budget'
 import { KIND, pace, resumable, spent, unpark } from './budget'
-import { registerAll } from './roles'
+import { ROLES as ROLE_SPECS } from './roles'
 import { checksResult, finishEvent, reviewPhase } from './shipfinish'
 import { nextPhase } from './ship'
 import { spentSince } from './usage'
@@ -626,12 +626,14 @@ export const register: Register = on => {
     let shipNote = ''
     if (ship !== null && (ship.phase === 'scout' || ship.phase === 'plan')) {
       const estimate = estimateUsd(items)
-      const go = !isElsewhere && autoApprove(ship.limitUsd, estimate) && (await budgetAllowsAuto(host($), estimate, ship.limitUsd))
+      const underUsd = autoApprove(ship.limitUsd, estimate)
+      const budgetOk = await budgetAllowsAuto(host($), estimate, ship.limitUsd)
+      const go = !isElsewhere && underUsd && budgetOk
       await update($, shipAtom, r => (r === null ? r : { ...r, phase: go ? 'build' : 'approve', estimate }))
       if (go) scheduleAutoApprove(host($))
       shipNote = go
         ? ` /ship: estimated $${estimate.toFixed(2)}, under the $${ship.limitUsd} limit, so it is approved automatically; wait for the go message.`
-        : ` /ship: estimated $${estimate.toFixed(2)}${ship.limitUsd === undefined ? ', no limit set' : `, over the $${ship.limitUsd} limit`}, so the user approves it.`
+        : ` /ship: estimated $${estimate.toFixed(2)}${isElsewhere ? ', the plan is for another folder' : ship.limitUsd === undefined ? ', no limit set' : !underUsd ? `, over the $${ship.limitUsd} limit` : !budgetOk ? ', the /budget points left do not cover it' : ''}, so the user approves it.`
     }
     return {
       result: `Plan shown to the user (${items.length} items), folder ${workdir}.${isElsewhere ? ' Note: that is not this chat\'s own folder; the user will confirm it.' : ''}${warnings.length > 0 ? ' Notes: ' + warnings.join(' ') : ''} STOP now. Do not start any work. The user will reply when they approve or reject.${shipNote}`,
@@ -846,6 +848,11 @@ export const register: Register = on => {
   })
 
   on('prompt.submit', async ($, e, next) => {
+    try {
+      if ((await $.store.get('rolesFor')) !== $.session.id()) await registerRoles($)
+    } catch {
+      // never block a prompt
+    }
     try {
       await ensureProjectConfig(host($))
     } catch {
@@ -1274,18 +1281,26 @@ async function budgetView($: EngineInterface): Promise<BudgetView | undefined> {
 }
 
 
-/** The seven role agent types (mission-control:planner, scout, critic, ...), prompts from hooks/roles/*.md in the plugin. */
+/** The seven role agent types (mission-control:planner, scout, critic, ...), prompts from hooks/roles/*.md in the plugin.
+ *  Runs at session.start and again on the first prompt of a session if it did not succeed then (a mod reload fires no
+ *  session.start, and a toast at session start has no surface). Errors are kept in $.store 'roleErrors'. */
 async function registerRoles($: EngineInterface) {
-  const failed = await registerAll(
-    {
-      register: async r => {
-        await $.agent.register({ name: r.name, description: r.description, prompt: r.prompt, model: r.model, maxTurns: r.maxTurns, tools: r.tools, omitClaudeMd: true })
-      },
-      spawn: a => $.agent.spawn({ prompt: a.prompt, description: a.name, subagentType: a.type }) as never,
-      send: a => $.session.send(a) as never,
-      list: async () => (await $.agent.list()).map(x => ({ agentId: x.id })) as never,
-    },
-    async file => String(await $.fs.read(`${$.plugin.root}/${file}`)),
-  )
-  if (failed.length > 0) $.ui.toast(`Mission Control: roles not registered: ${failed.join(', ')}`)
+  const errors: string[] = []
+  for (const r of ROLE_SPECS) {
+    try {
+      const prompt = String(await $.fs.read(`${$.plugin.root}/${r.promptFile}`))
+      await $.agent.register({ name: r.name, description: r.description, prompt, model: r.model, maxTurns: r.maxTurns, tools: r.tools, omitClaudeMd: true })
+    } catch (err) {
+      errors.push(`${r.name}: ${String(err).slice(0, 120)}`)
+    }
+  }
+  await $.store.set('roleErrors', errors)
+  if (errors.length === 0) await $.store.set('rolesFor', $.session.id())
+  else {
+    try {
+      $.ui.toast(`Mission Control: roles not registered: ${errors.join('; ').slice(0, 300)}`)
+    } catch {
+      // no surface yet
+    }
+  }
 }

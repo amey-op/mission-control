@@ -1,5 +1,5 @@
 // structural copies of hooks/budget.ts types (the contract may not import)
-export type BudgetWindow = { cap: number; baseline: number; resetsAt?: number; carried: number; last: number }
+export type BudgetWindow = { cap: number; baseline: number; resetsAt?: number; carried: number; last: number; pending?: boolean }
 export type Budget = { fiveHour?: BudgetWindow; week?: BudgetWindow; setAt: number }
 export type RateReading = { kind: string; percentUsed: number; resetsAt?: string }[]
 export type LaterItem = { id: string; reason: string; parkedAt: number; waitFor: number[] }
