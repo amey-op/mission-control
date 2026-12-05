@@ -1,7 +1,9 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { Board, Item } from '../types'
-import { AUTO_APPROVE_MS, type OrchHost, approvePlan, endOrchestration, maybeWake, rejectPlan, resetWake, scheduleAutoApprove, steerAgent } from './orch'
+import { type Budget, type LaterItem, type Reading, startBudget } from './budget'
+import { type UsageLog, emptyUsageLog, spentSince } from './usage'
+import { AUTO_APPROVE_MS, type OrchHost, approvePlan, budgetAllowsAuto, budgetProtocolLine, dispatchWithBudget, onMeasure, recordTurnUsage, runBudgetCommand, endOrchestration, maybeWake, rejectPlan, resetWake, scheduleAutoApprove, steerAgent } from './orch'
 
 const item = (over: Partial<Item> = {}): Item =>
   ({ id: 'a', title: 't', goal: 'g', files: ['x.ts'], deps: [], tier: 'sonnet', size: 'S', check: 'c', status: 'review', rework: 0, notes: '', ...over }) as Item
@@ -85,4 +87,96 @@ test('steer without an agent goes to the lead via submitSoon', async () => {
   await steerAgent(h, { id: 'p2', name: 'Ines' }, 'check it')
   expect(log.sends.length).toBe(0)
   expect(log.soon).toEqual(['hurry', 'Steering note for Ines: check it'])
+})
+
+// ---------- budget mode ----------
+
+const H = 3_600_000
+const T0 = Date.parse('2026-12-05T10:00:00Z')
+const rd = (five: number, reset = T0 + 3 * H): Reading => [{ kind: 'five_hour', percentUsed: five, resetsAt: new Date(reset).toISOString() }]
+
+function budgeted(board: Board, reading: Reading, now = T0) {
+  const base = fake(board)
+  const spawns: { subagentType?: string; model?: string }[] = []
+  const cell = <T>(v: T) => {
+    const c = { v, get: async () => c.v, set: async (f: (x: T) => T) => (c.v = f(c.v)) }
+    return c
+  }
+  const bud = { budget: cell<Budget | null>(startBudget({ fiveHour: 10 }, rd(0), T0)), reading: cell<Reading>(reading), later: cell<LaterItem[]>([]) }
+  const h = base.h as unknown as Record<string, any>
+  h.bud = bud
+  h.clock.now = async () => now
+  h.agent = { spawn: async (a: { subagentType?: string; model?: string }) => (spawns.push(a), { agentId: 'ag', model: a.model }) }
+  h.ui.toast = (m: string) => void base.log.soon.push(`toast:${m}`)
+  return { ...base, h: base.h, bud, spawns }
+}
+const todo = (over: Partial<Item> = {}): Board => ({ goal: 'g', state: 'approved', createdAt: 5, workdir: 'C:/w', items: [item({ status: 'todo', ...over })] })
+const ok = () => null
+
+test('budget stop denies dispatch and parks the asked items as todo with a later note', async () => {
+  const { h, bud, state } = budgeted(todo(), rd(10))
+  const out = await dispatchWithBudget(h, ['a'], ok)
+  expect('deny' in out && out.deny).toContain('Budget reached')
+  expect(state.board?.items[0]?.status).toBe('todo')
+  expect(state.board?.items[0]?.notes).toBe('later: budget')
+  expect(bud.later.v.map(q => q.id)).toEqual(['a'])
+})
+
+test('budget slow starts opus items on sonnet and says so', async () => {
+  const { h, spawns } = budgeted(todo({ tier: 'opus' }), rd(8))
+  const out = await dispatchWithBudget(h, ['a'], ok)
+  expect(spawns[0]?.subagentType).toBe('mission-control:worker-sonnet')
+  expect('lines' in out && out.lines.join(' ')).toContain('started on sonnet')
+})
+
+test('no budget leaves dispatch as it was', async () => {
+  const { h, spawns, bud } = budgeted(todo({ tier: 'opus' }), rd(8))
+  bud.budget.v = null
+  await dispatchWithBudget(h, ['a'], ok)
+  expect(spawns[0]?.subagentType).toBe('mission-control:worker-opus')
+})
+
+test('windows reset wakes the lead once with the later items', async () => {
+  const { h, bud, log, state } = budgeted(todo(), rd(10), T0)
+  await dispatchWithBudget(h, ['a'], ok)
+  const after = T0 + 4 * H
+  ;(h as any).clock.now = async () => after
+  await onMeasure(h, rd(1, after + 5 * H))
+  await onMeasure(h, rd(1, after + 5 * H))
+  expect(log.soon.filter(t => t === 'Budget windows reset; later items runnable: a').length).toBe(1)
+  expect(bud.later.v.length).toBe(0)
+  expect(state.board?.items[0]?.notes).toBe('')
+})
+
+test('typed /budget sets, shows and clears', async () => {
+  const { h, bud } = budgeted(todo(), rd(3))
+  bud.budget.v = null
+  expect(await runBudgetCommand(h, '5h 30% week 10%')).toContain('Budget set')
+  expect((bud.budget.v as Budget | null)?.fiveHour?.cap).toBe(30)
+  expect(await runBudgetCommand(h, '')).toContain('5h')
+  expect(await runBudgetCommand(h, 'later fix docs')).toContain('Parked')
+  expect(await runBudgetCommand(h, 'off')).toContain('off')
+  expect(bud.budget.v).toBeNull()
+})
+
+test('protocol line and auto-approve gate', async () => {
+  const { h, bud } = budgeted(todo(), rd(2))
+  expect(await budgetProtocolLine(h)).toContain('points left')
+  expect(await budgetAllowsAuto(h, 0.5, 2)).toBe(true)
+  expect(await budgetAllowsAuto(h, 0.5, undefined)).toBe(false)
+  bud.reading.v = rd(9)
+  expect(await budgetAllowsAuto(h, 0.5, 2)).toBe(false)
+})
+
+test('usage rows carry the run id and the budget setAt', async () => {
+  const { h } = budgeted(todo(), rd(2))
+  let log: UsageLog = emptyUsageLog()
+  const sink = { read: async () => log, write: async (l: UsageLog) => void (log = l) }
+  const usage = { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, model: 'sonnet' }
+  await recordTurnUsage(h, { usage }, 'build', sink, { goal: 'ship it', startedAt: 7 })
+  await recordTurnUsage(h, { usage }, undefined, sink, null)
+  expect(log.rows?.[0]?.runId).toBe('ship:ship it@7')
+  expect(log.rows?.[1]?.runId).toBe('plan:5')
+  expect(log.rows?.[0]?.budgetSetAt).toBe(T0)
+  expect(spentSince(log, T0).tokens).toBe(30)
 })
