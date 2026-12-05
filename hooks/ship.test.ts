@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { Item } from './board'
-import { autoApprove, estimateUsd, nextPhase, parseShip, planPrompt, scoutBriefs, shipReport, shipSkillText, startShip, typedShip, type ShipEvent, type ShipPhase } from './ship'
+import { autoApprove, dispatchDenied, estimateUsd, integrateEvent, nextPhase, shipReport, shipSkillText, startShip, stopShip, typedShip, type ShipEvent, type ShipPhase } from './ship'
 
 const at = (phase: ShipPhase) => ({ goal: 'g', phase })
 const step = (phase: ShipPhase, e: ShipEvent) => nextPhase(at(phase), e).phase
@@ -20,32 +20,42 @@ test('every phase transition', () => {
 })
 
 test('stop ends live phases; wrong events and finished runs do not move', () => {
-  for (const p of ['scout', 'plan', 'approve', 'build', 'review', 'integrate', 'report'] as const) expect(step(p, 'stop')).toBe('stopped')
+  for (const p of ['scout', 'plan', 'approve', 'build', 'review', 'integrate', 'integrate-failed', 'report'] as const) expect(step(p, 'stop')).toBe('stopped')
   expect(step('scout', 'built')).toBe('scout')
   expect(step('done', 'stop')).toBe('done')
   expect(step('stopped', 'approved')).toBe('stopped')
 })
 
-test('parseShip', () => {
-  expect(parseShip('/ship add a dark mode')).toBe('add a dark mode')
-  expect(parseShip('/ship')).toBeUndefined()
-  expect(parseShip('hello')).toBeUndefined()
+test('done only after the integrate check passes; a failed check is integrate-failed', () => {
+  expect(step('integrate', integrateEvent(true))).toBe('report')
+  expect(step('integrate', integrateEvent(false))).toBe('integrate-failed')
+  expect(step('integrate-failed', 'reported')).toBe('integrate-failed')
+  expect(step('integrate-failed', 'integrated')).toBe('integrate-failed')
+  expect(step('integrate', 'reported')).toBe('integrate')
+  expect(step('review', 'reported')).toBe('review')
+  expect(step('integrate-failed', 'accepted')).toBe('integrate')
+  expect(step('integrate-failed', 'stop')).toBe('stopped')
+  let s = at('review')
+  for (const e of ['accepted', 'integrated', 'reported'] as const) s = nextPhase(s, e)
+  expect(s.phase).toBe('done')
 })
 
-test('scout briefs and plan prompt', () => {
-  const b = scoutBriefs('add X')
-  expect(b.length).toBeGreaterThanOrEqual(2)
-  expect(b.length).toBeLessThanOrEqual(3)
-  for (const s of b) {
-    expect(s.tier).toBe('haiku')
-    expect(s.brief).toContain('add X')
-    expect(s.brief).toContain('150 words')
-  }
-  const p = planPrompt('add X', ['use A', ' '])
-  expect(p).toContain('propose_plan')
-  expect(p).toContain('1. use A')
-  expect(p).toContain('cheapest tier')
-  expect(planPrompt('add X', [])).toContain('No scout notes')
+test('stop denies dispatch and messages every running worker', async () => {
+  const sent: { to: { agentId: string }; text: string }[] = []
+  const w = (status: Item['status'], owner?: string) => ({ status, owner, ownerKind: 'agent' as const })
+  const r = await stopShip(at('build'), [w('doing', 'a1'), w('done', 'a2'), w('doing', 'a3'), w('doing', 'a1')], {
+    send: async q => {
+      if (q.to.agentId === 'a3') throw new Error('gone')
+      sent.push(q)
+    },
+  })
+  expect(r.state.phase).toBe('stopped')
+  expect(r.notified).toEqual(['a1'])
+  expect(sent.map(x => x.to.agentId)).toEqual(['a1'])
+  expect(sent[0]?.text).toContain('stopped')
+  expect(dispatchDenied(r.state)).toContain('stopped')
+  expect(dispatchDenied(at('build'))).toBeUndefined()
+  expect(dispatchDenied(null)).toBeUndefined()
 })
 
 test('estimate and auto-approve both ways and with no limit', () => {

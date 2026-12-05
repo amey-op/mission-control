@@ -17,7 +17,7 @@ import { drawBoardTab, drawOffice, nextStep, selectedPerson } from './office/off
 import { formatSpike, runSpike } from './agentspike'
 import { STEER_TEXT, report as breakerReport } from './breaker'
 import { isStaleWake, withoutPastes } from './paste'
-import { autoApprove, estimateUsd, shipReport, shipSkillText, typedShip } from './ship'
+import { autoApprove, dispatchDenied, estimateUsd, shipReport, shipSkillText, stopShip, typedShip, type ShipPhase } from './ship'
 import { C } from './theme'
 import { BIG_AT, BROWSE_TEXT, FIND_SKILLS_TEXT, HEAVY_TEXT, PLAN_FIRST_PREFIX, PLAN_TEXT, RESEARCH_TEXT, addUsage, detectIntent, findOneText, fmtTokens, fmtUsd, isBrowserTool, labelFor, ledgerMarkdown, migrateHistory, newTask, parseFrontmatter, recommend, scoreBigness, summarizeBrowserCall } from './lib'
 import { approvePlan, askReviewer, recordTurnUsage, closeOutBoard, endOrchestration, maybeWake, registerOrchestration, rejectPlan, removeItem, resetWake, setItem, startWorker } from './orch'
@@ -271,7 +271,12 @@ function submitSoon($: EngineInterface, text: string) {
  *  .mission-control.json; without one the plan waits for the user. `stop` drops the run. */
 async function beginShip($: EngineInterface, args: string) {
   if (args.trim() === 'stop') {
-    await update($, shipAtom, r => (r === null ? r : { ...r, phase: 'stopped' }))
+    const run = await read($, shipAtom)
+    if (run === null) return
+    const items = (await read($, boardAtom))?.items ?? []
+    const out = await stopShip({ goal: run.goal, phase: run.phase as ShipPhase }, items, { send: req => $.session.send(req) })
+    await update($, shipAtom, r => (r === null ? r : { ...r, phase: out.state.phase }))
+    if (out.notified.length > 0) $.ui.toast(`/ship stopped; told ${out.notified.length} worker(s) to stop.`)
     return
   }
   const m = /^\s*\$(\d+(?:\.\d+)?)\s+/.exec(args)
@@ -553,6 +558,9 @@ export const register: Register = on => {
   })
 
   on('tool.call', { tool: 'mcp__mission-control__dispatch' }, async ($, e) => {
+    const shipRun = await read($, shipAtom)
+    const denied = dispatchDenied(shipRun === null ? null : { goal: shipRun.goal, phase: shipRun.phase as ShipPhase })
+    if (denied !== undefined) return { deny: denied }
     const board = await read($, boardAtom)
     if (!(await read($, orchestrateAtom)) || board === null || board.state !== 'approved') {
       return { deny: 'Nothing to dispatch: orchestrate mode is off or the plan is not approved yet.' }
@@ -615,8 +623,8 @@ export const register: Register = on => {
     if (after.length > 0 && after.every(i => i.status === 'done')) {
       await update($, boardAtom, b => (b === null ? b : { ...b, state: 'done' as const }))
       const ship = await read($, shipAtom)
-      if (ship !== null && ship.phase !== 'done' && ship.phase !== 'stopped') {
-        await update($, shipAtom, r => (r === null ? r : { ...r, phase: 'done' }))
+      if (ship !== null && ship.phase !== 'done' && ship.phase !== 'stopped' && ship.phase !== 'integrate') {
+        await update($, shipAtom, r => (r === null ? r : { ...r, phase: 'integrate' }))
         lines.push(`This was a /ship run. Run the project's checks once on the merged result, then give the user this report with what the checks said:\n${shipReport(ship.goal, after, ship.estimate !== undefined ? { estimate: ship.estimate } : {})}`)
       } else lines.push('All items are done. Give the user a short final report.')
     } else {
