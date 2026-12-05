@@ -1,14 +1,24 @@
 :root {
-  --paper: #ece9dc;
-  --paper-2: #e0dccb;
-  --ink: #22302b;
-  --green: #5c7a68;
-  --green-dk: #3c5446;
-  --green-lt: #b9ccbf;
-  --warn: #a8552f;
-  --line: #9aa89d;
+  /* same palette as the pane Office: theme/palette.ts */
+  --paper: #C3E0E4;    /* ROOM.mdrWall */
+  --paper-2: #D2E3ED;  /* ROOM.mdrDesk */
+  --ink: #0E212B;      /* PROP.screen */
+  --green: #308B81;    /* ROOM.mdrPartitionLit */
+  --green-dk: #184538; /* ROOM.mdrPartition */
+  --green-lt: #7FC3BD; /* ROOM.mdrCeiling */
+  --carpet: #6FC295;   /* FLOOR.carpet */
+  --cream: #EFF3F5;    /* PROP.crtCream */
+  --screen-lit: #10325D; /* PROP.screenLit */
+  --warn: #C0392B;
+  --line: #2E6578;     /* ROOM.mdrLouver */
   --mono: "Courier New", Consolas, "Lucida Console", monospace;
+  --display: "Michroma", sans-serif;
+  --pixel: "Silkscreen", "Courier New", monospace;
 }
+@font-face { font-family: "Silkscreen"; src: url("fonts/Silkscreen-Regular.ttf") format("truetype"); font-display: swap; }
+@font-face { font-family: "Michroma"; src: url("fonts/Michroma-Regular.ttf") format("truetype"); font-display: swap; }
+h2, h3, [role="tab"], .chip { font-family: var(--pixel); }
+.title { font-family: var(--display); }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 body {
