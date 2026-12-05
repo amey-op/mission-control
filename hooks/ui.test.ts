@@ -1,6 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import { drawLedger } from './ui/ledger'
+import { drawUsage } from './ui/usage'
 
 const PANE = {
   plugin: 'mission-control',
@@ -211,4 +212,33 @@ test('the Usage tab draws on both surfaces with no dollars', async ($, on) => {
     const dollar = await pane.find({ text: /\$[0-9]/ }).catch(() => null)
     expect(dollar == null).toBe(true)
   }
+})
+
+test('the Usage tab shows the budget in points and tokens, resume only when ready', () => {
+  const part = (name: string) => (props: Record<string, unknown>) => ({ name, props })
+  const kit = { Box: part('Box'), Text: part('Text'), Button: part('Button') } as never
+  const budget = {
+    windows: [
+      { key: 'fiveHour', label: '5h', used: 12, cap: 30, percentUsed: 42, resetsAt: '14:00' },
+      { key: 'week', label: 'week', used: 3, cap: 10, percentUsed: 20 },
+    ],
+    pace: 'slow' as const,
+    tokens: 123456,
+    later: [
+      { id: 'a', label: 'task a', reason: 'five_hour', ready: true },
+      { id: 'b', label: 'task b', reason: 'week', ready: false },
+    ],
+  }
+  const base = { width: 70, period: 'today' as const, isLoaded: true, total: 5, days: [], projects: [] }
+  const acts = { setPeriod: () => undefined, refresh: () => undefined, resume: () => undefined }
+  const text = JSON.stringify(drawUsage(kit, { ...base, budget }, acts as never))
+  expect(text).toContain('BUDGET')
+  expect(text).toContain('12/30 pts')
+  expect(text).toContain('"width":"40%"')
+  expect(text).toContain('plan 42% used')
+  expect(text).toContain('slow')
+  expect(text).toContain('after reset')
+  expect(text.split('"label":"Resume"').length - 1).toBe(1)
+  expect(text.includes('$')).toBe(false)
+  expect(JSON.stringify(drawUsage(kit, base, acts as never)).includes('BUDGET')).toBe(false)
 })
