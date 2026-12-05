@@ -39,7 +39,7 @@ export function report(history: readonly Call[], budgets: Budgets = {}): Record<
   const lastWarn = new Map<string, number>() // agent|reason -> at
   const out: Record<string, Detail> = {}
   let run = 0
-  const maxLevel = budgets.allowStop ? 3 : 2
+  const maxLevel = budgets.allowStop !== false ? 3 : 2
 
   const check = (agent: string, at: number) => {
     const reason = detect(per.get(agent) ?? [], run, budgets, at)

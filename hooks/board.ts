@@ -32,7 +32,10 @@ export const NO_AI_CREDIT =
   'Never add AI attribution anywhere: no Co-Authored-By trailer, no "Generated with" footer, no author or credit line naming an AI, in code, docs, commit messages, pull request text or comments.'
 export const MAX_ITEMS = 12
 export const MAX_PARALLEL_WORKERS = 4
-export const REWORK_CAP = 2
+/** The one rework cap. commands/ship.md refers to this by name instead of repeating the number. */
+export const REWORK_CAP = 1
+/** /ship auto-approves a plan estimated under this many USD, unless the command or the project config sets another limit. */
+export const SHIP_LIMIT_USD = 20
 
 /** An item's goal is the worker's whole brief, so it may be long; past this it is cut (700 cut real briefs mid-sentence). */
 export const GOAL_CAP = 2400
@@ -457,7 +460,7 @@ export const ORCH_TEXT = [
   '0. The tools below are deferred: load them first with ToolSearch (query select:mcp__mission-control__propose_plan,mcp__mission-control__dispatch,mcp__mission-control__review,mcp__mission-control__board_status).',
   '1. Call mcp__mission-control__propose_plan with a goal and items (id, title, goal, files, deps, tier, size S/M/L, check, and optionally role: head, manager, researcher, marketer, designer, builder, analyst, writer or reviewer; a goal may also start with "[role]"). Tier per item: haiku = searching, reading, mechanical edits, running tests; sonnet = normal implementation; opus = hard design, debugging, security; inline = small or tightly coupled work you will do yourself. Prefer few, larger, independent items. Give each item its exact files so clashes can be avoided. Then STOP and wait for the user to approve.',
   '2. After approval, call mcp__mission-control__dispatch with all runnable item ids in one call (max 4 run at once), then stop and wait: the plugin messages you as soon as any worker hands off, even while others still run.',
-  '3. Review each handoff as soon as it arrives, without waiting for the rest of the batch, with mcp__mission-control__review (accept, rework with notes, or escalate). Check by evidence such as diff stat or test output, not by re-reading everything. Max 2 reworks per item. After each acceptance, dispatch any items it unblocks.',
+  `3. Review each handoff as soon as it arrives, without waiting for the rest of the batch, with mcp__mission-control__review (accept, rework with notes, or escalate). Check by evidence such as diff stat or test output, not by re-reading everything. Max ${REWORK_CAP} rework${REWORK_CAP === 1 ? '' : 's'} per item. After each acceptance, dispatch any items it unblocks.`,
   '4. Do inline items yourself, then review accept them. When everything is done, give a short final report. If the plan is rejected, stop and ask what to change.',
 ].join('\n')
 
@@ -620,26 +623,25 @@ export function parseProjectConfig(text: string): ProjectConfig {
   try {
     raw = JSON.parse(text)
   } catch {
-    return {}
+    return { budgets: { allowStop: true }, shipLimitUsd: SHIP_LIMIT_USD }
   }
-  if (typeof raw !== 'object' || raw === null) return {}
+  if (typeof raw !== 'object' || raw === null) return { budgets: { allowStop: true }, shipLimitUsd: SHIP_LIMIT_USD }
   const o = raw as Record<string, unknown>
   const out: ProjectConfig = {}
   if (typeof o.board === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(o.board.trim())) out.board = o.board.trim()
   if (o.git === 'leave' || o.git === 'commit' || o.git === 'branch' || o.git === 'pr' || o.git === 'items') out.git = o.git
   if (typeof o.orchestrate === 'boolean') out.orchestrate = o.orchestrate
   const pos = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined)
+  const budgets: Budgets = { allowStop: true }
   if (typeof o.budgets === 'object' && o.budgets !== null) {
     const bu = o.budgets as Record<string, unknown>
-    const budgets: Budgets = {}
     const agent = pos(bu.agentTokens)
     const run = pos(bu.runTokens)
     if (agent !== undefined) budgets.agentTokens = agent
     if (run !== undefined) budgets.runTokens = run
     if (typeof bu.allowStop === 'boolean') budgets.allowStop = bu.allowStop
-    out.budgets = budgets
   }
-  const limit = pos(o.shipLimitUsd)
-  if (limit !== undefined) out.shipLimitUsd = limit
+  out.budgets = budgets
+  out.shipLimitUsd = pos(o.shipLimitUsd) ?? SHIP_LIMIT_USD
   return out
 }

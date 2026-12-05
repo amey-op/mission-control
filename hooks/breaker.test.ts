@@ -41,8 +41,8 @@ test('escalates steer then limit, stop only when allowed; mute holds for 10 minu
   const second = [...first, ...loop(11 * M)]
   expect(verdict(second)).toEqual({ a: 'limit' })
   const third = [...second, ...loop(22 * M)]
-  expect(verdict(third)).toEqual({ a: 'limit' })
-  expect(verdict(third, { allowStop: true })).toEqual({ a: 'stop' })
+  expect(verdict(third)).toEqual({ a: 'stop' })
+  expect(verdict(third, { allowStop: false })).toEqual({ a: 'limit' })
   expect(verdict(second, { allowStop: true })).toEqual({ a: 'limit' })
 })
 
