@@ -1,3 +1,4 @@
+import { parseDirections } from './directions'
 import { routeMemo, type Memo } from './memo'
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
@@ -459,6 +460,12 @@ export const register: Register = on => {
         const id = e.agentId
         await update($, agentModelsAtom, m => ({ ...m, [id]: usage.model }))
       }
+    }
+
+    if (!isMain && e.agentId !== undefined && typeof e.answer === 'string' && e.answer.includes('DIRECTION')) {
+      // a scout's three directions: kept per chat for the Office app's pick buttons
+      const parsed = parseDirections(e.answer)
+      if (parsed.ok) await $.store.set(`directions:${await $.session.id()}`, parsed.directions)
     }
 
     if (!isMain && e.agentId !== undefined) {

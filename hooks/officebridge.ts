@@ -51,6 +51,7 @@ export async function officeTick(h: OfficeBridgeHost) {
       ...(board !== null && board.state === 'proposed'
         ? { plan: { goal: board.goal, items: items.map(i => ({ id: i.id, title: i.title, tier: i.tier, size: i.size ?? 'M' })), estimateUsd: estimateUsd(items) } }
         : {}),
+      directions: (((await h.store.get(`directions:${await h.session.id()}`)) as { name: string; concept: string; palette: string; type: string; layout: string }[] | undefined) ?? []).slice(0, 3),
       memos: (((await h.store.get('memos')) as { from: string; to: string; text: string; at: number }[] | undefined) ?? []).slice(-20),
     }
     const key = 'v3' + JSON.stringify(input)
@@ -92,7 +93,8 @@ async function officeCommand(h: OfficeBridgeHost, c: Command) {
       return steerAgent(h, { id, name: id, ...(c.to ? { agentId: c.to } : {}) }, c.text ?? '')
     }
     case 'pick-direction':
-      return lead(`the user picked direction ${String(c.choice ?? 1)}.`)
+      await h.store.set(`directions:${await h.session.id()}`, [])
+      return lead(`the user picked direction ${String(c.choice ?? 1)} in the Office app; continue /ship with it.`)
     case 'branch':
       return lead(`put item ${c.item ?? '?'} on its own branch and pull request${c.text ? ` (${c.text})` : ''}.`)
     case 'open-chat':
