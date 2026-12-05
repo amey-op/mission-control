@@ -1,47 +1,16 @@
 (function () {
   'use strict';
   var S = (window.OfficeScreens = window.OfficeScreens || {});
-  var picked = null;     // picked worker id, survives re-renders
-  var drafts = {};       // steer text per worker, survives re-renders
+  var fx = window.OfficeFX;
+  var picked = null;
+  var scope;
+  var drafts = new Map();
+  var peopleById = new Map();
+  var lastRooms = new Map();
+  var lastItems = new Map();
+  var updateEffects = fx.effects();
+  var ROLES = /^(analyst|builder|designer|head|manager|marketer|researcher|reviewer|writer)$/;
 
-  var css = [
-    '.fl{display:grid;gap:12px;grid-template-columns:minmax(0,1fr) 300px;align-items:start}',
-    '@media (max-width:820px){.fl{grid-template-columns:1fr}}',
-    '.fl-rooms{display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr))}',
-    '@media (max-width:520px){.fl-rooms{grid-template-columns:1fr}}',
-    '.fl-room{position:relative;border:2px solid var(--ink);background:var(--paper-2);min-height:200px;display:flex;flex-direction:column;overflow:hidden}',
-    '.fl-room.wide{grid-column:1/-1;min-height:150px}',
-    '.fl-bg{position:absolute;inset:0;width:100%;height:100%;opacity:.55;pointer-events:none}',
-    '.fl-name{position:relative;margin:0;padding:4px 10px;font-size:12px;letter-spacing:.1em;text-transform:uppercase;background:var(--ink);color:var(--paper);display:flex;justify-content:space-between}',
-    '.fl-people{position:relative;display:flex;flex-wrap:wrap;gap:8px;padding:12px;align-items:flex-end;flex:1}',
-    '.fl-none{position:relative;margin:0;padding:0 12px 12px;font-size:12px;opacity:.6}',
-    '.fl-spot{display:flex;flex-direction:column;align-items:center;position:relative}',
-    '.fl-desk{display:block;margin-bottom:-26px}',
-    '.fl-p{position:relative;min-width:56px;min-height:44px;padding:2px 6px 0;border:2px solid transparent;background:transparent;color:var(--ink);font:inherit;font-size:12px;cursor:pointer;display:flex;flex-direction:column;align-items:center}',
-    '.fl-p:hover{background:var(--green-lt)}',
-    '.fl-p:focus-visible{outline:3px solid var(--green-dk);outline-offset:1px}',
-    '.fl-p[aria-pressed=true]{border-color:var(--ink);background:var(--paper);box-shadow:3px 3px 0 var(--ink)}',
-    '.fl-p svg{display:block;image-rendering:pixelated}',
-    '.fl-p.typing svg,.fl-p.waiting svg{animation:fl-bob 1s steps(2) infinite}',
-    '@keyframes fl-bob{50%{transform:translateY(-2px)}}',
-    '@media (prefers-reduced-motion:reduce){.fl-p svg{animation:none!important}}',
-    '.fl-side{position:sticky;top:8px}',
-    '.fl-side h2{margin:0 0 6px}',
-    '.fl-dl{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;margin:8px 0;font-size:14px}',
-    '.fl-dl dt{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--green-dk)}',
-    '.fl-dl dd{margin:0}',
-    '.fl-lab{display:block;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--green-dk);margin:10px 0 4px}',
-    '.fl-ta{width:100%;min-height:72px;padding:8px 10px;font:inherit;background:var(--paper);color:var(--ink);border:2px solid var(--ink);resize:vertical}',
-    '.fl-ta:focus-visible{outline:3px solid var(--green-dk);outline-offset:-3px}',
-    '.fl-menu{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}',
-    '.fl-menu .btn,.fl-side .btn{min-height:44px}'
-  ].join('\n');
-
-  function ensureCss() {
-    if (document.getElementById('of-floor-css')) return;
-    var st = document.createElement('style'); st.id = 'of-floor-css'; st.textContent = css;
-    document.head.appendChild(st);
-  }
   var NS = 'http://www.w3.org/2000/svg';
   function el(tag, cls, text) {
     var e = document.createElement(tag);
@@ -78,40 +47,138 @@
 
   var ROOMS = [
     { key: 'mdr', name: 'MDR desks', floor: 'floor-work', tw: 32, th: 32, none: 'Nobody at a desk.' },
-    { key: 'head', name: 'Head office', floor: 'floor-head', tw: 80, th: 16, none: 'Nobody waiting.', wide: true },
+    { key: 'head', name: 'Head office', floor: 'floor-head', tw: 80, th: 16, none: 'Nobody waiting.' },
     { key: 'well', name: 'Wellness', floor: 'floor-reviewer', tw: 32, th: 32, none: 'No one in review.' },
     { key: 'brk', name: 'Break room', floor: 'floor-break', tw: 32, th: 32, none: 'Nobody on break.' }
   ];
 
-  function roomFor(w, items) {
-    var it = w.item ? items[w.item] : null;
-    if (!it) return 'head';
-    if (it.status === 'doing') return 'mdr';
-    if (it.status === 'review') return 'well';
-    if (it.status === 'rework' || (it.status === 'todo' && Number(it.rework) > 0)) return 'brk';
+  function itemFor(w, items) {
+    return items.get(w.item) || Array.from(items.values()).find(function (item) { return item.owner === w.id; });
+  }
+
+  function roomFor(w, it) {
+    var status = it ? it.status : w.status || w.state;
+    if (status === 'doing' || status === 'typing') return 'mdr';
+    if (status === 'review') return 'well';
+    if (status === 'rework' || (status === 'todo' && it &&
+        (Number(it.rework) > 0 || (lastItems.get(w.id) === it.id &&
+        (lastRooms.get(w.id) === 'well' || lastRooms.get(w.id) === 'brk'))))) return 'brk';
     return 'head';
+  }
+
+  // The bridge lists doing workers only. Keep a person on the floor after hand-off while their item is still on the board.
+  function roster(state, items) {
+    var workers = new Map((state.workers || []).map(function (w) { return [w.id, w]; }));
+    items.forEach(function (it) {
+      if (!it.owner || workers.has(it.owner)) return;
+      var prior = peopleById.get(it.owner);
+      workers.set(it.owner, Object.assign({}, prior, { id: it.owner, item: it.id, role: (prior && prior.role) || it.role }));
+    });
+    peopleById.forEach(function (prior, id) {
+      var item = items.get(prior.item);
+      if (workers.has(id) || !item) return;
+      workers.set(id, Object.assign({}, prior, { status: 'idle', state: 'idle', item: item.owner ? null : item.id }));
+    });
+    if ((items.size || workers.size || (state.memos || []).length) &&
+        !Array.from(workers.values()).some(function (w) { return w.id === 'head' || w.role === 'head'; })) {
+      workers.set('head', { id: 'head', label: 'Lead', role: 'head' });
+    }
+    workers.forEach(function (worker, id) {
+      var prior = peopleById.get(id), it = itemFor(worker, items);
+      workers.set(id, Object.assign({}, worker, { role: worker.role || (it && it.role) || (prior && prior.role) }));
+    });
+    peopleById = workers;
+    return workers;
+  }
+
+  function memoFor(w, memos, includeRecipient) {
+    var keys = [w.id, w.role, w.label].filter(Boolean);
+    if (w.role === 'head') keys.push('lead');
+    return memos.slice().reverse().find(function (m) {
+      return keys.includes(m.from) || (includeRecipient && keys.includes(m.to));
+    });
+  }
+
+  function whiteboard(items, effects) {
+    var board = el('section', 'fl-board');
+    var done = Array.from(items.values()).filter(function (it) { return it.status === 'done'; }).length;
+    var header = el('div', 'fl-panel-head');
+    header.appendChild(el('h2', '', 'Whiteboard'));
+    header.appendChild(el('span', '', done + ' / ' + items.size + ' done'));
+    board.appendChild(header);
+    var list = el('ul', 'fl-board-list');
+    items.forEach(function (it) {
+      var row = el('li', 'fl-board-row');
+      var status = it.status || 'todo';
+      var tick = el('span', 'fl-tick', status === 'done' ? '✓' : status === 'review' ? '◇' : status === 'doing' ? '▸' : '○');
+      tick.setAttribute('aria-hidden', 'true');
+      row.appendChild(tick);
+      row.appendChild(el('span', 'fl-board-title', it.title || it.id));
+      var mark = el('span', status === 'done' ? 'fl-stamp' : 'fl-board-status', status);
+      if (effects.stamps.has(it.id)) {
+        mark.classList.add('fl-stamping');
+        mark.style.animationDelay = -(performance.now() - effects.stamps.get(it.id)) + 'ms';
+      }
+      row.appendChild(mark);
+      list.appendChild(row);
+    });
+    if (items.size) board.appendChild(list);
+    else board.appendChild(el('p', 'fl-board-empty', 'No items on the board.'));
+    return board;
   }
 
   function sendSteer(send, w, it, ta, fb) {
     var text = ta.value.trim();
     if (!text) { fb.textContent = 'Type a note first.'; ta.focus(); return; }
-    send({ type: 'steer', to: w.id, item: it ? it.id : null, text: text });
-    drafts[w.id] = ''; ta.value = ''; fb.textContent = 'Sent to ' + (w.label || w.id) + '.';
+    var command = w.id === 'head' && w.role === 'head'
+      ? { type: 'steer', item: 'head', text: text }
+      : { type: 'steer', to: w.id, item: it ? it.id : null, text: text };
+    send(command);
+    drafts.delete(w.id); ta.value = ''; fb.textContent = 'Sent to ' + (w.label || w.id) + '.';
   }
 
-  function panel(root, state, send, w, items) {
-    var side = el('section', 'card fl-side');
+  function panel(state, send, w, items, close) {
+    var side = el('section', 'fl-side' + (w ? ' fl-side-open' : ''));
+    side.id = 'office-crt';
     side.setAttribute('aria-label', 'Selected person');
+    var header = el('div', 'fl-panel-head');
+    var heading = el('h2', '', 'CRT terminal');
+    heading.tabIndex = -1;
+    heading.id = 'office-crt-heading';
+    header.appendChild(heading);
+    if (w) {
+      var closeButton = el('button', 'fl-close', '×');
+      closeButton.type = 'button';
+      closeButton.id = 'office-crt-close';
+      closeButton.setAttribute('aria-label', 'Close CRT terminal');
+      closeButton.addEventListener('click', close);
+      header.appendChild(closeButton);
+    }
+    side.appendChild(header);
+    var screen = el('div', 'fl-crt');
     if (!w) {
-      side.appendChild(el('h2', '', 'Nobody picked'));
-      side.appendChild(el('p', 'muted', 'Pick a person on the floor to see their work, steer them or open a chat.'));
+      screen.appendChild(el('p', '', 'Select a person to read their hand-off.'));
+      side.appendChild(screen);
       return side;
     }
-    var it = w.item ? items[w.item] : null;
-    side.appendChild(el('h2', '', w.label || w.id));
+    var it = itemFor(w, items);
+    var handoff = Array.from(items.values()).filter(function (item) {
+      return (item === it || item.owner === w.id) && item.handoff && item.handoff.summary;
+    }).sort(function (a, b) {
+      return (b.handoffAt || b.doneAt || 0) - (a.handoffAt || a.doneAt || 0) || Number(b === it) - Number(a === it);
+    })[0];
+    var memo = memoFor(w, state.memos || [], true);
+    screen.appendChild(el('h3', '', w.label || w.id));
+    if (handoff) screen.appendChild(el('p', '', handoff.handoff.summary));
+    else screen.appendChild(el('p', 'fl-crt-muted', 'No hand-off recorded.'));
+    if (memo) {
+      screen.appendChild(el('p', 'fl-crt-meta', 'Memo from ' + memo.from));
+      screen.appendChild(el('p', '', memo.text));
+    }
+    side.appendChild(screen);
     var dl = el('dl', 'fl-dl');
     [['Role', w.role || '-'], ['Item', it ? it.id + ' ' + (it.title || '') : 'none'],
-     ['Status', it ? it.status + (it.rework ? ' (rework ' + it.rework + ')' : '') : (w.state || 'idle')],
+     ['Status', it ? it.status + (it.rework ? ' (rework ' + it.rework + ')' : '') : (w.state || w.status || 'idle')],
      ['Tier', it ? (it.tier || '-') : '-']].forEach(function (r) {
       dl.appendChild(el('dt', '', r[0])); dl.appendChild(el('dd', '', r[1]));
     });
@@ -121,23 +188,26 @@
     var lab = el('label', 'fl-lab', 'Steer ' + (w.label || w.id)); lab.htmlFor = id;
     var ta = el('textarea', 'fl-ta'); ta.id = id; ta.rows = 3;
     ta.placeholder = it ? 'A note for ' + it.id : 'A note for them';
-    ta.value = drafts[w.id] || '';
-    ta.addEventListener('input', function () { drafts[w.id] = ta.value; });
+    ta.value = drafts.get(w.id) || '';
+    ta.addEventListener('input', function () { drafts.set(w.id, ta.value); });
     var fb = el('p', 'muted of-meta'); fb.setAttribute('role', 'status');
     ta.addEventListener('keydown', function (e) {
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); sendSteer(send, w, it, ta, fb); }
     });
     var go = el('button', 'btn', 'Send steer'); go.type = 'button';
+    go.id = 'office-crt-send';
     go.addEventListener('click', function () { sendSteer(send, w, it, ta, fb); });
     side.appendChild(lab); side.appendChild(ta);
 
     var menu = el('div', 'fl-menu'); menu.setAttribute('role', 'group'); menu.setAttribute('aria-label', 'Actions for ' + (w.label || w.id));
     menu.appendChild(go);
     var chat = el('button', 'btn alt', 'Open chat'); chat.type = 'button';
+    chat.id = 'office-crt-chat';
     chat.addEventListener('click', function () { send({ type: 'open-chat', to: w.id, item: it ? it.id : null }); });
     menu.appendChild(chat);
-    if (state.run && state.run.phase === 'approve') {
+    if (((state.run || {}).phase || state.phase) === 'approve') {
       var ap = el('button', 'btn warn', 'Approve plan'); ap.type = 'button';
+      ap.id = 'office-crt-approve';
       ap.addEventListener('click', function () { send({ type: 'approve', to: w.id, item: it ? it.id : null }); });
       menu.appendChild(ap);
     }
@@ -145,71 +215,144 @@
     return side;
   }
 
-  S.floor = function (root, state, send) {
-    ensureCss();
-    var workers = (state && state.workers) || [];
-    var items = {};
-    ((state && state.items) || []).forEach(function (i) { items[i.id] = i; });
-    if (picked && !workers.some(function (w) { return w.id === picked; })) picked = null;
+  S.floor = function (root, state, send, chatKey) {
+    state = state || {};
+    var oldPositions = new Map();
+    var focus = document.activeElement;
+    var focusId = root.contains(focus) && focus.id;
+    var activePerson = root.contains(focus) && focus.dataset.id;
+    var selection = focusId && focus.tagName === 'TEXTAREA' ? [focus.selectionStart, focus.selectionEnd] : null;
+    if (scope !== chatKey) {
+      scope = chatKey;
+      picked = null;
+      drafts.clear();
+      peopleById.clear();
+      lastRooms.clear();
+      lastItems.clear();
+      updateEffects = fx.effects();
+    } else {
+      oldPositions = fx.positions(root);
+    }
+
+    var items = new Map((state.board || state.items || []).map(function (it) { return [it.id, it]; }));
+    var workers = roster(state, items);
+    var effects = updateEffects(Array.from(items.values()), state.memos || []);
+    if (!workers.has(picked)) picked = null;
 
     var wrap = el('div', 'fl');
+    var map = el('div', 'fl-map');
     var rooms = el('div', 'fl-rooms');
     rooms.setAttribute('role', 'group'); rooms.setAttribute('aria-label', 'Office floor');
-    var btns = [];
-    var by = {};
-    workers.forEach(function (w) { (by[roomFor(w, items)] = by[roomFor(w, items)] || []).push(w); });
+    var rail = el('div', 'fl-rail');
+    var btns = new Map();
+    var by = new Map();
+    workers.forEach(function (w) {
+      var it = itemFor(w, items);
+      var key = roomFor(w, it);
+      if (!by.has(key)) by.set(key, []);
+      by.get(key).push(w);
+      lastRooms.set(w.id, key);
+      lastItems.set(w.id, it && it.id);
+    });
+    lastRooms.forEach(function (_, id) {
+      if (!workers.has(id)) { lastRooms.delete(id); lastItems.delete(id); drafts.delete(id); }
+    });
 
     ROOMS.forEach(function (r) {
-      var room = el('section', 'fl-room' + (r.wide ? ' wide' : ''));
+      var room = el('section', 'fl-room fl-room-' + r.key);
       room.setAttribute('aria-label', r.name);
-      var list = by[r.key] || [];
+      var list = by.get(r.key) || [];
       room.appendChild(floorBg(r.floor, r.tw, r.th, r.key));
-      room.appendChild(el('h3', 'fl-name')).appendChild(document.createTextNode(r.name));
-      room.firstChild.nextSibling.appendChild(el('span', '', String(list.length)));
+      var name = el('h3', 'fl-name', r.name);
+      name.appendChild(el('span', 'fl-count', String(list.length)));
+      room.appendChild(name);
       var people = el('div', 'fl-people');
       list.forEach(function (w) {
-        var it = w.item ? items[w.item] : null;
+        var it = itemFor(w, items);
         var spot = el('div', 'fl-spot');
-        if (r.key === 'mdr') { var dk = use('prop-work-desk', 48, 28); dk.setAttribute('class', 'fl-desk'); spot.appendChild(dk); }
-        var b = el('button', 'fl-p ' + (w.state || ''));
-        b.type = 'button'; b.dataset.id = w.id;
-        b.setAttribute('aria-pressed', picked === w.id ? 'true' : 'false');
+        if (r.key === 'mdr') {
+          var desk = use('prop-work-desk', 48, 28);
+          desk.setAttribute('class', 'fl-desk');
+          spot.appendChild(desk);
+        }
+        var b = el('button', 'fl-p');
+        b.type = 'button'; b.dataset.id = w.id; b.dataset.room = r.key;
+        b.setAttribute('aria-controls', 'office-crt');
+        b.setAttribute('aria-pressed', String(picked === w.id));
         b.setAttribute('aria-label', (w.label || w.id) + ', ' + (w.role || 'worker') + ', ' + r.name + (it ? ', ' + it.id + ' ' + it.status : ', idle'));
-        var role = /^(analyst|builder|designer|head|manager|marketer|researcher|reviewer|writer)$/.test(w.role) ? w.role : 'builder';
+        var role = ROLES.test(w.role) ? w.role : 'builder';
         b.appendChild(use('sp-' + role + '-front', 48, 64, 'big'));
-        b.appendChild(el('span', '', w.label || w.id));
-        b.addEventListener('click', function () { pick(w.id); });
-        btns.push(b);
+        b.appendChild(el('span', 'fl-person-name', w.label || w.id));
+        var bubble = effects.bubbles.get(w.id) || effects.bubbles.get(w.role);
+        if (!bubble && w.role === 'head') bubble = effects.bubbles.get('lead');
+        if (bubble) {
+          var speech = el('span', 'fl-bubble', bubble.text);
+          speech.setAttribute('aria-hidden', 'true');
+          b.appendChild(speech);
+          fx.showBubble(speech, bubble);
+        }
+        b.addEventListener('click', function () {
+          pick(picked === w.id ? null : w.id);
+          if (picked && window.matchMedia('(max-width: 700px)').matches) rail.querySelector('.fl-side h2').focus();
+        });
+        btns.set(w.id, b);
         spot.appendChild(b);
         people.appendChild(spot);
       });
+      if (!list.length) people.appendChild(el('p', 'fl-none', r.none));
       room.appendChild(people);
-      if (!list.length) room.appendChild(el('p', 'fl-none', r.none));
       rooms.appendChild(room);
     });
 
-    function pick(id) {
-      picked = picked === id ? null : id;
-      render(id);
+    function close() {
+      var trigger = btns.get(picked);
+      pick(null);
+      if (trigger) trigger.focus();
     }
-    // Arrow keys move between people in reading order.
+    function pick(id) {
+      picked = id;
+      btns.forEach(function (b, key) { b.setAttribute('aria-pressed', String(id === key)); });
+      var next = panel(state, send, workers.get(id), items, close);
+      var current = rail.querySelector('.fl-side');
+      if (current) current.replaceWith(next);
+      else rail.appendChild(next);
+    }
     rooms.addEventListener('keydown', function (e) {
-      var i = btns.indexOf(document.activeElement), n = -1;
+      var buttons = Array.from(btns.values());
+      var i = buttons.indexOf(document.activeElement);
       if (i < 0) return;
-      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') n = (i + 1) % btns.length;
-      else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') n = (i + btns.length - 1) % btns.length;
-      if (n >= 0) { e.preventDefault(); btns[n].focus(); }
+      var delta = ['ArrowRight', 'ArrowDown'].includes(e.key) ? 1 : ['ArrowLeft', 'ArrowUp'].includes(e.key) ? -1 : 0;
+      if (delta) {
+        e.preventDefault();
+        buttons[(i + delta + buttons.length) % buttons.length].focus();
+      }
+    });
+    wrap.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && picked) { e.preventDefault(); close(); }
     });
 
-    function render(focusId) {
-      root.textContent = '';
-      S.floor(root, state, send);
-      if (focusId) { var b = root.querySelector('.fl-p[data-id="' + focusId + '"]'); if (b) b.focus(); }
+    var mapHead = el('div', 'fl-panel-head fl-map-head');
+    mapHead.appendChild(el('h2', '', 'Office floor'));
+    if (state._demo) {
+      var replay = el('button', 'btn alt fl-replay', 'Replay shift');
+      replay.id = 'office-replay';
+      replay.type = 'button';
+      replay.addEventListener('click', function () { fx.replay(state, window.OfficeApp.setState); });
+      mapHead.appendChild(replay);
     }
+    map.appendChild(mapHead);
+    map.appendChild(rooms);
+    rail.appendChild(whiteboard(items, effects));
+    pick(picked);
+    wrap.appendChild(map);
+    wrap.appendChild(rail);
+    root.replaceChildren(wrap);
+    btns.forEach(function (b, id) { fx.walk(b, oldPositions.get(id)); });
 
-    wrap.appendChild(rooms);
-    if (!workers.length) rooms.appendChild(el('p', 'muted', 'No workers on the floor yet.'));
-    wrap.appendChild(panel(root, state || {}, send, workers.filter(function (w) { return w.id === picked; })[0], items));
-    root.appendChild(wrap);
+    var target = activePerson ? btns.get(activePerson) : focusId && document.getElementById(focusId);
+    if (target) {
+      target.focus({ preventScroll: true });
+      if (selection) target.setSelectionRange(selection[0], selection[1]);
+    }
   };
 })();

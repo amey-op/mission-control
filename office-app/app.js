@@ -51,7 +51,7 @@
   function renderHeader() {
     var s = state || {};
     var run = s.run || {}, bud = s.budget || {};
-    var phase = run.phase || 'idle';
+    var phase = run.phase || s.phase || 'idle';
     $('phase').textContent = (s._demo ? 'demo / ' : '') + phase;
     $('runname').textContent = run.name || '';
     var cap = Number(bud.capUsd) || 0;
@@ -90,10 +90,10 @@
 
   function renderMain() {
     var root = $('main');
-    root.textContent = '';
+    if (current !== 'floor') root.textContent = '';
     var fn = screens[current];
     if (typeof fn === 'function') {
-      try { fn(root, state, send); } catch (e) {
+      try { fn(root, state, send, state && state._demo ? 'demo' : (currentChat() || {}).sessionId || 'default'); } catch (e) {
         console.error('[office] screen ' + current + ' failed', e);
         root.textContent = '';
         var c = document.createElement('div'); c.className = 'card';
@@ -116,8 +116,10 @@
   }
 
   function select(name, focusTab) {
+    var changed = current !== name;
     current = name;
     renderTabs(); renderMain();
+    if (changed) window.scrollTo(0, 0);
     if (focusTab) $('tab-' + name).focus();
     if (location.hash !== '#' + name) history.replaceState(null, '', location.search + '#' + name);
   }
