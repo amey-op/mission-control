@@ -644,6 +644,10 @@ export const register: Register = on => {
     const shipRun = await read($, shipAtom)
     const denied = dispatchDenied(shipRun === null ? null : { goal: shipRun.goal, phase: shipRun.phase as ShipPhase })
     if (denied !== undefined) return { deny: denied }
+    if (shipRun !== null && (shipRun.phase === 'plan' || shipRun.phase === 'approve' || shipRun.phase === 'scout')) {
+      // approved by the user (or auto): the run is building now, so usage books under build/review, not plan
+      await update($, shipAtom, r => (r === null ? r : { ...r, phase: 'build' }))
+    }
     const board = await read($, boardAtom)
     if (!(await read($, orchestrateAtom)) || board === null || board.state !== 'approved') {
       return { deny: 'Nothing to dispatch: orchestrate mode is off or the plan is not approved yet.' }

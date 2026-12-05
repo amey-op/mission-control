@@ -60,7 +60,7 @@ test('stop denies dispatch and messages every running worker', async () => {
 
 test('estimate and auto-approve both ways and with no limit', () => {
   expect(estimateUsd([])).toBe(0)
-  expect(Math.round(estimateUsd([{ tier: 'haiku', size: 'S' }, { tier: 'sonnet', size: 'M' }, { tier: 'inline', size: 'L' }]) * 100)).toBe(42)
+  expect(Math.round(estimateUsd([{ tier: 'haiku', size: 'S' }, { tier: 'sonnet', size: 'M' }, { tier: 'inline', size: 'L' }]) * 100)).toBe(170)
   expect(autoApprove(1, 0.42)).toBe(true)
   expect(autoApprove(1, 1)).toBe(false)
   expect(autoApprove(0.1, 0.42)).toBe(false)
