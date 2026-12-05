@@ -125,7 +125,10 @@
         var o = typeof d === 'string' ? { title: d } : d || {};
         var box = el('div', 'of-dir');
         add(box, el('h3', '', o.title || o.name || 'Direction ' + (i + 1)));
-        if (o.summary || o.text) box.appendChild(el('p', '', o.summary || o.text));
+        if (o.concept || o.summary || o.text) box.appendChild(el('p', '', o.concept || o.summary || o.text));
+        [['Palette', o.palette], ['Type', o.type], ['Layout', o.layout]].forEach(function (f) {
+          if (f[1]) box.appendChild(el('div', 'of-meta', f[0] + ': ' + f[1]));
+        });
         var choice = o.id != null ? o.id : i;
         box.appendChild(btn('Pick this', '', function () {
           send({ type: 'pick-direction', choice: choice });
@@ -140,15 +143,20 @@
       var pc = card('Plan waiting for you');
       pc.classList.add('of-attn');
       var po = typeof plan === 'string' ? { summary: plan } : plan;
-      var pid = po.item || po.id || (items[0] && items[0].id) || 'plan';
-      if (po.title) add(pc, el('p', '', po.title));
+      var pid = po.item || po.id || 'plan';
+      if (po.title || po.goal) add(pc, el('p', '', po.title || po.goal));
       if (po.summary) add(pc, el('p', '', po.summary));
-      var steps = list(po.steps);
+      var steps = list(po.items || po.steps);
       if (steps.length) {
         var ol = el('ol');
-        steps.forEach(function (t) { ol.appendChild(el('li', '', typeof t === 'string' ? t : (t.title || t.text || ''))); });
+        steps.forEach(function (t) {
+          var label = typeof t === 'string' ? t : (t.title || t.text || '');
+          var meta = typeof t === 'string' ? '' : [t.tier, t.size].filter(Boolean).join(' / ');
+          ol.appendChild(el('li', '', (t.id ? t.id + ' ' : '') + label + (meta ? ' (' + meta + ')' : '')));
+        });
         pc.appendChild(ol);
       }
+      if (po.estimateUsd != null) add(pc, el('p', 'muted', 'Estimate: ' + usd(po.estimateUsd)));
       var act = el('div', 'of-actions');
       add(act, btn('Approve', '', function () { send({ type: 'approve', item: String(pid) }); }, 'Approve the plan'),
         btn('Reject', 'alt', function () { send({ type: 'reject', item: String(pid) }); }, 'Reject the plan'));
