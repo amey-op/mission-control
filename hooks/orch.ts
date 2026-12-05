@@ -349,6 +349,12 @@ export async function registerOrchestration(h: Host) {
     isDeferred: true,
   })
   await h.tool.register({
+    name: 'ship_checks',
+    description: 'Mission Control /ship only. After the last item is accepted, run the project checks once on the merged result and report them here: ok true/false and a one-line summary. Moves the run from integrate to done (or integrate-failed).',
+    inputSchema: { type: 'object', properties: { ok: { type: 'boolean' }, summary: { type: 'string' } }, required: ['ok', 'summary'] },
+    isDeferred: true,
+  })
+  await h.tool.register({
     name: 'board_status',
     description: 'Mission Control orchestrate mode only. Show the current board: every item with its tier and status.',
     inputSchema: { type: 'object', properties: {} },

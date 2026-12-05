@@ -3,6 +3,9 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Budget, LaterItem, Reading } from './budget'
 import { KIND, pace, resumable, spent, unpark } from './budget'
+import { registerAll } from './roles'
+import { checksResult, finishEvent, reviewPhase } from './shipfinish'
+import { nextPhase } from './ship'
 import { spentSince } from './usage'
 import type { BudgetView } from './ui/usage'
 import type { Advice, AgentRow, Rules, Board, BoardView, BrowserEvent, LedgerTask, Now, OfficeCall, ShipRun, BreakerState, OfficeFloor, OfficeSel, Shared, SkillRow, Tab, TierName, Todo } from '../types'
@@ -490,6 +493,7 @@ export const register: Register = on => {
     } catch (err) {
       $.ui.toast(`Mission Control: orchestrator setup failed (${String(err).slice(0, 90)}). Everything else still works.`)
     }
+    await registerRoles($)
 
     const savedRules = (await $.store.get('rules')) as Rules | undefined
     if (savedRules && typeof savedRules.git === 'string') await update($, rulesAtom, () => savedRules)
@@ -710,6 +714,17 @@ export const register: Register = on => {
     return { result: lines.join('\n') }
   })
 
+  on('tool.call', { tool: 'mcp__mission-control__ship_checks' as never }, async ($: EngineInterface, e: unknown) => {
+    const input = e as { ok?: unknown; summary?: unknown }
+    const run = await read($, shipAtom)
+    if (run === null) return { result: 'No /ship run.' }
+    const c = typeof input.ok === 'boolean' ? { ok: input.ok, summary: String(input.summary ?? '') } : checksResult(String(input.summary ?? ''))
+    let st = nextPhase({ goal: run.goal, phase: run.phase as ShipPhase }, finishEvent(c.ok))
+    if (c.ok) st = nextPhase(st, 'reported')
+    await update($, shipAtom, r => (r === null ? r : { ...r, phase: st.phase }))
+    return { result: c.ok ? `Checks passed; /ship run is ${st.phase}. Give the user the report.` : `Checks failed (${c.summary}); phase ${st.phase}. Fix and call ship_checks again, or report the failure.` }
+  })
+
   on('tool.call', { tool: 'mcp__mission-control__board_status' }, async $ => {
     const b = await read($, boardAtom)
     return { result: b === null ? 'No board.' : `State: ${b.state}\n${planTable(b.items)}` }
@@ -798,7 +813,7 @@ export const register: Register = on => {
 
     if (usage) {
       const shipNow = await read($, shipAtom)
-      await recordTurnUsage(host($), { agentId: e.agentId, usage }, shipNow?.phase, undefined, shipNow)
+      await recordTurnUsage(host($), { agentId: e.agentId, usage }, shipNow?.phase === 'build' ? reviewPhase((await read($, boardAtom))?.items ?? []) : shipNow?.phase, undefined, shipNow)
       await update($, taskAtom, t => (t === null ? t : addUsage(t, !isMain, usage)))
       if (e.agentId !== undefined) {
         const id = e.agentId
@@ -1256,4 +1271,21 @@ async function budgetView($: EngineInterface): Promise<BudgetView | undefined> {
   }
   const later = (await read($, laterAtom)).map(q => ({ id: q.id, label: q.id, reason: q.reason, ready: resumable(q) }))
   return { windows, pace: pace(b, reading), tokens, later }
+}
+
+
+/** The seven role agent types (mission-control:planner, scout, critic, ...), prompts from hooks/roles/*.md in the plugin. */
+async function registerRoles($: EngineInterface) {
+  const failed = await registerAll(
+    {
+      register: async r => {
+        await $.agent.register({ name: r.name, description: r.description, prompt: r.prompt, model: r.model, maxTurns: r.maxTurns, tools: r.tools, omitClaudeMd: true })
+      },
+      spawn: a => $.agent.spawn({ prompt: a.prompt, description: a.name, subagentType: a.type }) as never,
+      send: a => $.session.send(a) as never,
+      list: async () => (await $.agent.list()).map(x => ({ agentId: x.id })) as never,
+    },
+    async file => String(await $.fs.read(`${$.plugin.root}/${file}`)),
+  )
+  if (failed.length > 0) $.ui.toast(`Mission Control: roles not registered: ${failed.join(', ')}`)
 }
