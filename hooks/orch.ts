@@ -12,10 +12,31 @@ export const WORKER_PROMPT =
   ' Finish with the HANDOFF block the brief asks for, kept under 120 words.'
 export const REVIEWER_PROMPT =
   'You are a clean-context reviewer. You get an item goal, its acceptance check and the worker handoff. Verify by evidence: read the changed files or diff, run the acceptance check if it is cheap. Reply with "VERDICT: accept" or "VERDICT: rework" and at most 80 words of reasons. Do not fix anything yourself. ' + NO_AI_CREDIT
-let lastWake = ''
+/** What orch.ts needs beyond Host: a prompt that waits for a fresh frame (submitSoon), the wake ack kept in $.store so it
+ *  survives a reload (no wake lost or doubled), and a direct send to an agent. register.tsx builds it from $. */
+export type OrchHost = Host & {
+  submitSoon: (text: string) => void
+  wakeAck: { get: () => Promise<string>; set: (sig: string) => Promise<unknown> }
+  send: (req: { to: { agentId: string }; text: string }) => Promise<unknown>
+}
 
-export const resetWake = () => {
-  lastWake = ''
+export const AUTO_APPROVE_MS = 800
+
+export const resetWake = (h: OrchHost) => h.wakeAck.set('')
+
+/** /ship auto-approve: approve after a short timeout so the propose_plan result reaches the lead first. approvePlan
+ *  re-checks that the plan is still proposed, so a user's reject or approve in the gap wins. */
+export function scheduleAutoApprove(h: OrchHost) {
+  h.clock.after(AUTO_APPROVE_MS, () => void approvePlan(h))
+}
+
+/** A steering note goes straight to the agent when the person has one; the lead (or no agent) gets a prompt. */
+export async function steerAgent(h: OrchHost, p: { id: string; name: string; agentId?: string } | undefined, note: string) {
+  if (p !== undefined && p.agentId !== undefined) {
+    await h.send({ to: { agentId: p.agentId }, text: `Steering note from the user: ${note}` })
+    return
+  }
+  h.submitSoon(p === undefined || p.id === 'head' ? note : `Steering note for ${p.name}: ${note}`)
 }
 
 // ---------- orchestrator: board helpers ----------
@@ -32,7 +53,7 @@ export async function removeItem(h: Host, id: string) {
   )
 }
 
-export async function approvePlan(h: Host) {
+export async function approvePlan(h: OrchHost) {
   const b = await h.st.board.get()
   if (b === null || b.state !== 'proposed') return
   const check = validatePlan(b.items)
@@ -41,24 +62,22 @@ export async function approvePlan(h: Host) {
     return
   }
   await h.st.board.set(x => (x === null ? x : { ...x, state: 'approved' as const }))
+  // a pane press or the auto-approve timer: both already run in a fresh frame, so this submits at once
   void h.prompt.submit({ text: approvedText(b.goal, b.items), asUser: true })
 }
 
-export async function rejectPlan(h: Host) {
+export async function rejectPlan(h: OrchHost) {
   const b = await h.st.board.get()
   if (b === null) return
   await h.st.board.set(x => (x === null ? x : { ...x, state: 'rejected' as const }))
   await h.st.orchestrate.set(() => false)
-  void h.prompt.submit({
-    text: 'I rejected the plan. Do not start any work. Ask me what to change.',
-    asUser: true,
-  })
+  void h.prompt.submit({ text: 'I rejected the plan. Do not start any work. Ask me what to change.', asUser: true })
 }
 
-export async function endOrchestration(h: Host) {
+export async function endOrchestration(h: OrchHost) {
   await h.st.board.set(() => null)
   await h.st.orchestrate.set(() => false)
-  lastWake = ''
+  await resetWake(h)
   await finishCurrentTask(h)
 }
 
@@ -89,14 +108,14 @@ export async function startWorker(h: Host, id: string): Promise<string> {
   return `${id}: started on ${it.tier}.`
 }
 
-export async function maybeWake(h: Host) {
+export async function maybeWake(h: OrchHost) {
   const b = await h.st.board.get()
   if (b === null || b.state !== 'approved') return
   // each hand-off is reviewed as soon as it lands, while the other workers keep going
-  const wake = reviewWake(b.items, lastWake)
+  const wake = reviewWake(b.items, await h.wakeAck.get())
   if (wake === null) return
-  lastWake = wake.sig
-  void h.prompt.submit({ text: wake.text })
+  await h.wakeAck.set(wake.sig)
+  h.submitSoon(wake.text)
 }
 
 export async function askReviewer(h: Host, id: string) {
