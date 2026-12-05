@@ -1,11 +1,15 @@
 import type { EngineInterface } from 'claude-code'
 
-import type { Advice, AgentRow, GitMode, Rules, Board, BoardEvent, BoardView, LedgerTask, Now, BreakerState, OfficeFloor, OfficeSel, Presence, Shared, Status, Tab, OfficeCall } from '../types'
+import type { Advice, AgentRow, GitMode, Rules, SkillRow, Board, BoardEvent, BoardView, LedgerTask, Now, BreakerState, OfficeFloor, OfficeSel, Presence, Shared, Status, Tab, OfficeCall } from '../types'
 import { isOnline, mirrorEvents, normalizeItems, parseProjectConfig, parseHandoff, replayEvents } from './board'
-import { finishTask } from './lib'
+import { finishTask, parseFrontmatter } from './lib'
 
 /** What the modules get instead of `$`: the engine parts they use. register.tsx builds it with host($). */
 type Fn<N extends keyof EngineInterface, K extends keyof EngineInterface[N]> = EngineInterface[N][K]
+export type KeyValueStore = {
+  get: (key: string) => Promise<unknown>
+  set: (key: string, value: unknown) => Promise<unknown>
+}
 export type Cell<T> = { get: () => Promise<T>; set: (change: (value: T) => T) => Promise<T> }
 /** The state atoms the modules use, each read and written by register.tsx. */
 export type State = {
@@ -17,11 +21,8 @@ export type State = {
   history: Cell<LedgerTask[]>
   now: Cell<Now | null>
   officeCalls: Cell<Record<string, OfficeCall>>
-  officeDemo: Cell<number | null>
   officeFloor: Cell<OfficeFloor | null>
-  officeImage: Cell<boolean>
   officeSel: Cell<OfficeSel>
-  officeStep: Cell<number>
   orchestrate: Cell<boolean>
   rules: Cell<Rules>
   sessionUsd: Cell<number | null>
@@ -41,7 +42,7 @@ export type Host = {
   settings: { office: () => Promise<unknown> }
   store: { setRules: (v: Rules) => Promise<unknown>; setHistory: (v: LedgerTask[]) => Promise<unknown> }
   tool: { register: Fn<'tool', 'register'> }
-  ui: { invalidate: Fn<'ui', 'invalidate'>; open: Fn<'ui', 'open'>; toast: Fn<'ui', 'toast'> }
+  ui: { open: Fn<'ui', 'open'>; toast: Fn<'ui', 'toast'> }
 }
 
 export const PANE = 'mission-control'
@@ -295,4 +296,117 @@ export async function handoffShared(h: Host, answer: string) {
       await sharedStatus(h, it.id, 'review')
     }
   }
+}
+
+export async function boardCommand(h: Host, args: string) {
+  const [verb = '', ...rest] = args.trim().split(/\s+/)
+  const arg = rest.join(' ').trim()
+  if (verb === 'join') {
+    if (arg === '') return { text: 'Usage: /board join <name>' }
+    await joinBoard(h, arg)
+    return { text: `Joined shared board "${arg}".` }
+  }
+  if (verb === 'leave') {
+    await leaveBoard(h)
+    return { text: 'Left the shared board.' }
+  }
+  if (verb === 'add') {
+    if (arg === '') return { text: 'Usage: /board add <title>' }
+    await addSharedItem(h, arg)
+    return { text: 'Added to the shared board.' }
+  }
+  if (verb === 'publish') {
+    await publishPlan(h)
+    return { text: 'Published.' }
+  }
+  await openPane(h, 'board')
+  return { text: 'Board opened.' }
+}
+
+export const MINE = 'Made by you'
+
+export type SkillScanHost = Pick<Host, 'env' | 'fs' | 'session'> & {
+  appData: () => Promise<string | undefined>
+  skills: Cell<SkillRow[]>
+}
+
+export async function refreshProjectSkills(h: SkillScanHost) {
+  const here = String(await h.session.cwd())
+  if (here === skillsFor) return
+  skillsFor = here
+  await scanSkills(h)
+}
+
+/** The chat folder the skills were last scanned for. */
+let skillsFor = ''
+
+export async function scanSkills(h: SkillScanHost) {
+  const home = ((await h.env.profile()) ?? '').replace(/\\/g, '/')
+  const appData = ((await h.appData()) ?? '').replace(/\\/g, '/')
+  const found: SkillRow[] = []
+  const seen = new Set<string>()
+
+  const addDir = async (dir: string, source: string, prefix: string) => {
+    let entries
+    try {
+      entries = await h.fs.list(dir)
+    } catch {
+      return
+    }
+    for (const ent of entries) {
+      try {
+        const text = String(await h.fs.read(`${dir}/${ent.name}/SKILL.md`))
+        const fm = parseFrontmatter(text)
+        const name = prefix + (fm.name ?? ent.name)
+        if (seen.has(name)) continue
+        seen.add(name)
+        found.push({ name, description: fm.description ?? '', source: fm.origin === 'mine' ? MINE : source })
+      } catch {
+        // not a skill folder
+      }
+    }
+  }
+
+  const list = async (dir: string) => {
+    try {
+      return await h.fs.list(dir)
+    } catch {
+      return []
+    }
+  }
+
+  if (home) {
+    await addDir(`${home}/.claude/skills`, 'Yours', '')
+    await addDir(`${home}/.agents/skills`, 'Yours', '')
+  }
+  // the chat's own folder, by absolute path (a relative one resolves against wherever the app was started)
+  const cwd = String(await h.session.cwd()).replace(/\\/g, '/').replace(/\/+$/, '')
+  if (cwd !== '') {
+    await addDir(`${cwd}/.claude/skills`, 'Project', '')
+    await addDir(`${cwd}/.agents/skills`, 'Project', '')
+  }
+
+  if (appData) {
+    const root = `${appData}/Claude/local-agent-mode-sessions`
+    for (const a of await list(root)) {
+      for (const b of await list(`${root}/${a.name}`)) {
+        const rpm = `${root}/${a.name}/${b.name}/rpm`
+        for (const p of await list(rpm)) {
+          if (!p.name.startsWith('plugin_')) continue
+          let plugin = p.name
+          try {
+            const manifest = JSON.parse(String(await h.fs.read(`${rpm}/${p.name}/.claude-plugin/plugin.json`)))
+            if (typeof manifest.name === 'string') plugin = manifest.name
+          } catch {
+            // keep the folder name
+          }
+          await addDir(`${rpm}/${p.name}/skills`, `Plugin: ${plugin}`, `${plugin}:`)
+        }
+      }
+    }
+  }
+
+  // skills you made first, then the rest in the order found
+  found.sort((a, b) => Number(b.source === MINE) - Number(a.source === MINE))
+  await h.skills.set(() => found)
 }

@@ -3,7 +3,6 @@ import { expect, test } from 'claude-code/testing'
 import { FLOOR_H, FLOOR_W, ROOMS, PLACED, STATIONS } from './map'
 import { measureText } from './pixeltext'
 import { ROOM_TITLES } from './props/index'
-import { CHANGES, demoState } from './demo'
 import { FLICKER_SECONDS, IDLE_SEATS, SIGN_FONT, compactRects, floorFrames, floorSvg, litScreens, shareBodies, wallNotes } from './scene'
 import { sayWidth } from './bubbles'
 import { spriteDefs } from './sprites/index'
@@ -123,20 +122,15 @@ const sixWalk = () => {
 
 
 const strip = (svg: string) => svg.replace(/ begin="[^"]*"/g, '')
-test('every moment of the demo keeps all four walk frames and each frame stays under budget, as drawn when the walks start', () => {
-  for (const c of CHANGES) {
-    const d = demoState(c + 0.001)
-    const end = d.moves.tracks.reduce((m, t) => Math.max(m, trackEnd(t)), d.at)
-    // the Office draws a floor when walks start (clock = the change) and once more when they are over
-    for (const clock of [d.at, end]) {
-      for (const svg of floorFrames({ clock, seats: d.moves.seats, tracks: d.moves.tracks })) {
-        if (svg.length >= 131072) throw new Error(`size ${svg.length} at ${c}`)
-        if (/NaN|undefined|visibility/.test(svg)) throw new Error('bad token')
-        for (const g of svg.matchAll(/<g id="wc-([^"]+)">(.*?)<\/g>/g)) {
-          if (g[1] === 'folder') continue
-          if ((g[2]?.match(/<use /g) ?? []).length !== 4) throw new Error(`cycle ${g[1]} has fewer than four frames at ${c}`)
-        }
-      }
+test('six simultaneous walks fit the image budget at the start, during motion and at rest', () => {
+  const floor = sixWalk()
+  const end = Math.max(...floor.tracks.map(trackEnd))
+  for (const clock of [0, 1, end]) {
+    const images = floorFrames({ ...floor, clock })
+    expect(images.some(svg => svg.includes('id="wc-builder-'))).toBe(clock < end)
+    for (const svg of images) {
+      expect(svg.length).toBeLessThan(131072)
+      expect(/NaN|undefined|visibility/.test(svg)).toBe(false)
     }
   }
 })
@@ -236,15 +230,11 @@ test('sharing the body of a walk draws every frame pixel for pixel as before, an
   expect(after < before * 0.8).toBe(true)
 })
 
-test('image mode walks in whole pixel steps and leaves out the light flicker', () => {
+test('walking sprites glide and the light flickers', () => {
   const t = buildTrack('x', 'builder', 0, 'desk.0', [{ station: 'inbox' }], 'back')
-  const svg = floorSvg({ clock: 0, seats: IDLE_SEATS, tracks: [t], stepPx: 12 })
-  expect(svg.includes('type="translate" calcMode="discrete"')).toBe(true)
-  expect(svg.includes(`dur="${FLICKER_SECONDS}s"`)).toBe(false)
-  // the default (a frame) still glides and flickers
-  const glide = floorSvg({ clock: 0, seats: IDLE_SEATS, tracks: [t] })
-  expect(glide.includes('type="translate" calcMode="discrete"')).toBe(false)
-  expect(glide.includes(`dur="${FLICKER_SECONDS}s"`)).toBe(true)
+  const svg = floorSvg({ clock: 0, seats: IDLE_SEATS, tracks: [t] })
+  expect(svg).toContain('type="translate" values=')
+  expect(svg).toContain(`dur="${FLICKER_SECONDS}s"`)
 })
 
 test('the wall whiteboard shows one sticky note per plan item, by status, with a red corner on reworked ones', () => {
@@ -286,10 +276,6 @@ test('a desk screen is lit with moving lines while its owner works, dark otherwi
   expect((busy.match(/href="#pr-work\.crt"/g) ?? []).length).toBe(1)
   expect((busy.match(/href="#crt-run"/g) ?? []).length).toBe(1)
   expect(busy.includes('<g id="crt-run">')).toBe(true)
-  // as a plain image the screen is lit but still
-  const still = floorSvg({ seats, stepPx: 4 })
-  expect((still.match(/href="#pr-work\.crt"/g) ?? []).length).toBe(1)
-  expect(still.includes('crt-run')).toBe(false)
 })
 
 test('a seated person gets a plate and a bubble that replaces their icon bubble; neighbours lift clear', () => {
@@ -323,7 +309,6 @@ test('with everyone talking, named and walking in, every frame stays under budge
     expect(largest < 131072).toBe(true)
     for (const f of frames) expect(/NaN|undefined/.test(f)).toBe(false)
   }
-  for (const f of floorFrames({ clock: 1000, ...c, stepPx: 4 })) expect(f.length < 131072).toBe(true)
 })
 
 test('a picked person gets one reused arrow, seated or walking', () => {
@@ -343,15 +328,14 @@ test('a picked person gets one reused arrow, seated or walking', () => {
   expect(floorSvg({ seats, selected: 'nobody' }).split('href="#pick"').length).toBe(1)
 })
 
-test('a walk that starts later leaves the person seated until it begins, and idle errands keep the demo under budget', () => {
+test('a walk that starts later leaves the person seated until it begins, and idle errands fit the image budget', () => {
   const later = buildTrack('idle:builder', 'builder', 20, 'desk.0', [{ station: 'coffee.0', pause: 5 }, { station: 'desk.0' }], 'back')
   const svg = floorSvg({ clock: 10, tracks: [later] })
   // the walker is hidden until 10 s from now, and the seat is hidden then (not before)
   expect(svg.includes('<g opacity="0" transform=')).toBe(true)
   expect(svg.includes('values="1;0" keyTimes="0;1" calcMode="discrete" dur="0.01s" begin="10s"')).toBe(true)
   for (let t = 0; t <= 60; t += 2) {
-    const d = demoState(t)
-    const tracks = [...d.moves.tracks, ...idleErrands(d.moves.seats, d.moves.tracks, t)]
-    for (const f of floorFrames({ clock: t, seats: d.moves.seats, tracks })) expect(f.length < 131072).toBe(true)
+    const tracks = idleErrands(IDLE_SEATS, [], t)
+    for (const f of floorFrames({ clock: t, seats: IDLE_SEATS, tracks })) expect(f.length < 131072).toBe(true)
   }
 })

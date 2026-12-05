@@ -5,8 +5,6 @@ import { planMoves } from './anim'
 import type { Seat, Track } from './anim'
 import { drawApprove } from './approve'
 import { drawCrt } from './crt'
-import { DEMO_SECONDS } from './demo'
-import type { DemoStage } from './demo'
 import { drawHit } from './hit'
 import { errandSay, idleErrands } from './idle'
 import { FLOOR_W, STATION_BY_ID } from './map'
@@ -24,14 +22,14 @@ import type { Moves } from './whiteboard'
 
 // The Office tab (X1): the floor with its people, the whiteboard and the refinement terminal side by side, Approve and
 // Reject while a plan is proposed, the roster and notes for picking, and the CRT panel for whatever is picked.
-// Pure draw module: no `$`; register.tsx passes the kit, the data (real board or the scripted demo) and the acts.
+// Pure draw module: register.tsx passes the kit, the live board data and the actions.
 
 export type OfficeKit = Pick<Elements['desktop'], 'Box' | 'Text' | 'Button' | 'Svg' | 'Input'>
 
 export type OfficeData = {
   /** pane width in CSS pixels */
   px: number
-  /** seconds on the scene clock (the demo's own seconds while it plays) */
+  /** seconds on the scene clock */
   clock: number
   goal: string
   /** the plan state, null when there is no plan */
@@ -45,12 +43,6 @@ export type OfficeData = {
   selected: OfficeSel
   /** the CRT for the selection, null when nothing is picked */
   crt: { name: string; messages: readonly TranscriptMessage[] | null } | null
-  /** the demo while it plays, null for the real board */
-  demo: { stage: DemoStage; t: number } | null
-  /** pictures drawn as plain images instead of frames (an experiment: swapping a frame blinks) */
-  imageMode?: boolean
-  /** image mode: pixels per walking step, 0 to glide */
-  stepPx?: number
   /** the latest tool call of the main chat and of each agent, for the say bubbles */
   calls?: readonly SaidCall[]
   /** the run's cost and progress for the head's office wall display */
@@ -96,16 +88,12 @@ export type OfficeActions = {
   approve: () => void
   reject: () => void
   steer: (note: string) => void
-  playDemo: () => void
-  stopDemo: () => void
-  toggleImage?: () => void
-  cycleStep?: () => void
 }
 
 /** gap between the whiteboard and the terminal, CSS pixels */
 export const GAP_PX = 16
 
-/** Width and height in CSS pixels for an Svg of markup size w x h drawn `px` wide: an interactive Svg is a frame and needs both. */
+/** Width and height in CSS pixels for an SVG of markup size w × h drawn `px` wide. */
 export function svgSize(px: number, w: number, h: number): { width: number; height: number } {
   const width = Math.max(1, Math.round(px))
   return { width, height: Math.max(1, Math.round((width * h) / w)) }
@@ -173,69 +161,28 @@ export function crtSource(sel: OfficeSel, people: readonly Person[], items: read
   return it?.ownerKind === 'agent' && it.owner ? { agentId: it.owner } : null
 }
 
-/** The demo's CRT: no transcripts exist, so the item's notes stand in as the person's last message. */
-export function demoMessages(sel: OfficeSel, people: readonly Person[], items: readonly Item[]): TranscriptMessage[] {
-  const p = selectedPerson(sel, people)
-  const id = sel?.kind === 'note' ? sel.id : p?.itemId
-  const it = items.find(i => i.id === id)
-  const out: TranscriptMessage[] = []
-  if (it !== undefined) out.push({ role: 'user', text: it.goal || it.title })
-  if (it?.notes) out.push({ role: 'assistant', text: it.notes })
-  else if (p !== undefined) out.push({ role: 'assistant', text: p.activity === 'idle' ? 'waiting' : `working (${p.activity})` })
-  return out
-}
-
-/** The demo control line: Play demo, or the stage and seconds with Stop. */
-function drawDemoBar(kit: OfficeKit, d: OfficeData, a: OfficeActions): JSX.Element {
-  const { Box, Button, Text } = kit
-  // frame or image: which way the pictures are drawn, so the two can be compared on screen
-  const pic = a.toggleImage ? <Button key="office-picture" label={d.imageMode ? 'Pictures: image' : 'Pictures: frame'} plain dimColor onPress={() => a.toggleImage?.()} /> : null
-  const step = d.imageMode && a.cycleStep ? <Button key="office-step" label={(d.stepPx ?? 0) > 0 ? `Walk: ${d.stepPx ?? 0}px steps` : 'Walk: glide'} plain dimColor onPress={() => a.cycleStep?.()} /> : null
-  const mode = (
-    <Box key="office-modes" columnGap={2}>
-      {pic}
-      {step}
-    </Box>
-  )
-  return d.demo === null ? (
-    <Box key="office-demo" columnGap={2}>
-      <Button key="office-play" label="Play demo" onPress={() => a.playDemo()} />
-      <Text dimColor>A scripted plan through every stage, 60 seconds.</Text>
-      {mode}
-    </Box>
-  ) : (
-    <Box key="office-demo" columnGap={2}>
-      <Button key="office-stop" label="Stop demo" onPress={() => a.stopDemo()} />
-      <Text>{`DEMO · ${d.demo.stage} · ${Math.min(DEMO_SECONDS, Math.floor(d.demo.t))}s / ${DEMO_SECONDS}s`}</Text>
-      {mode}
-    </Box>
-  )
-}
-
-/** Image mode walking steps to choose from, in pixels (0 glides every display frame): smaller is smoother, but an image
- *  is redrawn whole at every step, so smaller also costs more. */
-export const STEPS = [0, 3, 4, 8] as const
-export const nextStep = (v: number): number => STEPS[(STEPS.indexOf(v as (typeof STEPS)[number]) + 1) % STEPS.length] as number
-
-/** A frame (interactive) unless image mode is on: an image is not a frame, so swapping it may not blink. */
-const live = (d: OfficeData): { isInteractive?: true } => (d.imageMode ? {} : { isInteractive: true })
-
 /** The Office tab: the floor at the full width of the pane, a strip to approve or reject a waiting plan, and the
  *  roster and CRT for whoever is picked. The whiteboard and the terminal have their own tab (drawBoardTab). Throws only
  *  if a part does; the caller falls back to the classic Board then. */
 export function drawOffice(kit: OfficeKit, d: OfficeData, a: OfficeActions): JSX.Element {
-  const { Box, Svg } = kit
-  // the floor is two stacked frames (each with its own size budget), drawn with no gap so they read as one picture
-  // idle stand-ins wander to the coffee corner now and then, with a line to say on the way (drawn as of now only:
-  // the test frame mode draws as of the change, where errands planned from the clock would replay)
-  const errands = d.imageMode ? idleErrands(d.seats, d.tracks, d.clock) : []
+  const { Box, Svg, Text } = kit
+  // The floor is two stacked images with separate size budgets. Idle stand-ins can wander to the coffee corner.
+  const errands = idleErrands(d.seats, d.tracks, d.clock)
   const talk = floorTalk(d)
   for (const [id, line] of errandSay(errands)) talk.say.set(id, line)
-  const floor = floorFrames({ clock: d.clock, seats: d.seats, tracks: [...d.tracks, ...errands], notes: d.items, ...talk, ...(d.selected?.kind === 'person' ? { selected: d.selected.id } : {}), ...(d.ledger ? { ledger: d.ledger } : {}), ...(d.imageMode && (d.stepPx ?? 0) > 0 ? { stepPx: d.stepPx ?? 0 } : {}) })
+  const floor = floorFrames({
+    clock: d.clock,
+    seats: d.seats,
+    tracks: [...d.tracks, ...errands],
+    notes: d.items,
+    ...talk,
+    ...(d.selected?.kind === 'person' ? { selected: d.selected.id } : {}),
+    ...(d.ledger ? { ledger: d.ledger } : {}),
+  })
   const approve = drawApprove(kit, { state: d.state, goal: d.goal, itemCount: d.items.length }, { approve: a.approve, reject: a.reject })
   return (
     <Box flexDirection="column" gap={1} key="office">
-      {drawDemoBar(kit, d, a)}
+      <Text dimColor>Open the Office app</Text>
       {approve}
       {/* who to pick and their chat come first, where they are seen without scrolling past the floor */}
       {drawHit(kit, { people: d.people, items: d.items, selected: d.selected, where: whereOf(d.seats) }, { select: a.select, ...(a.clear ? { clear: a.clear } : {}) })}
@@ -247,7 +194,6 @@ export function drawOffice(kit: OfficeKit, d: OfficeData, a: OfficeActions): JSX
             source={floor[i] as string}
             alt={i === 0 ? 'The office floor, upper part: the work floor with people at their desks' : 'The office floor, lower part: the head office, the reviewer room and the break room'}
             {...svgSize(d.px, FLOOR_W, reg.y1 - reg.y0)}
-            {...live(d)}
           />
         ))}
       </Box>
@@ -257,7 +203,7 @@ export function drawOffice(kit: OfficeKit, d: OfficeData, a: OfficeActions): JSX
 
 /** The Whiteboard tab: the plan's sticky notes and the refinement terminal side by side, with Approve and Reject. They
  *  live on their own tab so the floor can use the whole pane. */
-export function drawBoardTab(kit: OfficeKit, d: OfficeData, a: OfficeActions): JSX.Element {
+export function drawBoardTab(kit: OfficeKit, d: OfficeData, a: Pick<OfficeActions, 'approve' | 'reject'>): JSX.Element {
   const { Box, Svg } = kit
   const row = splitRow(d.px)
   const wb = layout(d.items)
@@ -266,11 +212,10 @@ export function drawBoardTab(kit: OfficeKit, d: OfficeData, a: OfficeActions): J
   const approve = drawApprove(kit, { state: d.state, goal: d.goal, itemCount: d.items.length }, { approve: a.approve, reject: a.reject })
   return (
     <Box flexDirection="column" gap={1} key="office-boards">
-      {drawDemoBar(kit, d, a)}
       {approve}
       <Box key="office-row" columnGap={2}>
-        <Svg key="office-whiteboard" source={board} alt="The whiteboard: the plan's notes in To do, Doing, Review and Done" {...svgSize(row.board, wb.width, wb.height)} {...live(d)} />
-        <Svg key="office-terminal" source={terminal} alt="The refinement terminal: the plan as five bins and a progress bar" {...svgSize(row.terminal, MDR_W, MDR_H)} {...live(d)} />
+        <Svg key="office-whiteboard" source={board} alt="The whiteboard: the plan's notes in To do, Doing, Review and Done" {...svgSize(row.board, wb.width, wb.height)} />
+        <Svg key="office-terminal" source={terminal} alt="The refinement terminal: the plan as five bins and a progress bar" {...svgSize(row.terminal, MDR_W, MDR_H)} />
       </Box>
     </Box>
   )
