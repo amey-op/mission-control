@@ -99,13 +99,14 @@ export async function postEvent(h: Host, ev: Omit<BoardEvent, 't' | 'by'>) {
   await h.fs.write(`${boardDir(await homeOf(h), sh.name)}/events/${file}`, JSON.stringify(full))
 }
 
-export async function joinBoard(h: Host, raw: string) {
+export async function joinBoard(h: Host, raw: string, quiet = false) {
   const name = raw.trim().replace(BOARD_NAME_OK, '-').slice(0, 40)
   if (name === '') return
   const me = (await h.session.id()).replace(/[^a-z0-9]/gi, '').slice(0, 6) || 'chat'
   seenFiles.clear()
   mirrored = {}
   await h.st.shared.set(() => ({ name, events: [], chats: [], me }))
+  if (quiet) return void pollShared(h).catch(() => undefined)
   await h.st.boardView.set(() => 'shared' as BoardView)
   await openPane(h, 'board')
   h.ui.toast(`Joined shared board "${name}"`)
@@ -215,7 +216,7 @@ export async function ensureProjectConfig(h: Host, force = false): Promise<strin
   }
   if (cfg.board !== undefined) {
     try {
-      await joinBoard(h, cfg.board)
+      await joinBoard(h, cfg.board, true)
       did.push(`board ${cfg.board}`)
     } catch {
       // keep going

@@ -8,7 +8,7 @@ export type RoleSetupHost = Pick<Host, 'agent' | 'fs' | 'session' | 'ui'> & {
 }
 
 export async function ensureRoles(h: RoleSetupHost) {
-  if ((await h.store.get('rolesFor')) !== h.session.id()) await registerRoles(h)
+  if ((await h.store.get('rolesFor')) !== (await h.session.id())) await registerRoles(h)
 }
 
 /** The seven role agent types (mission-control:planner, scout, critic, ...), prompts from hooks/roles/*.md in the plugin.
@@ -25,7 +25,7 @@ export async function registerRoles(h: RoleSetupHost) {
     }
   }
   await h.store.set('roleErrors', errors)
-  if (errors.length === 0) await h.store.set('rolesFor', h.session.id())
+  if (errors.length === 0) await h.store.set('rolesFor', await h.session.id())
   else {
     try {
       h.ui.toast(`Mission Control: roles not registered: ${errors.join('; ').slice(0, 300)}`)
