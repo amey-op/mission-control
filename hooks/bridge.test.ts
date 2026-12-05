@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { pollInbox, writeState, type BridgeFs, type BridgeInput } from './bridge'
+import { fitState, buildState, pollInbox, writeChatState, writeState, type BridgeFs, type BridgeInput } from './bridge'
 
 function memFs(): BridgeFs & { files: Map<string, string> } {
   const files = new Map<string, string>()
@@ -115,4 +115,61 @@ test('pollInbox schema checks per type and bad json', async () => {
   const r = await pollInbox(fs, D)
   expect(r.commands.map(c => c.type)).toEqual(['pick-direction', 'reject'])
   expect(r.acks.filter(a => !a.ok).length).toBe(3)
+})
+
+test('directions, plan and usage are written; usage trimmed to top 12 agents', async () => {
+  const fs = memFs()
+  const byAgent = Array.from({ length: 20 }, (_, i) => ({ name: 'a' + i, input: 1, output: 2, usd: i }))
+  const s = await writeState(
+    fs,
+    D,
+    input({
+      directions: [{ name: 'Warm', concept: 'c', palette: 'p', type: 't', layout: 'l' }],
+      plan: { goal: 'g', items: [{ id: 'W1', title: 'T', tier: 'sonnet', size: 'M' }], estimateUsd: 1.5 },
+      usage: { byAgent, byPhase: [{ name: 'build', usd: 2 }] },
+    }),
+  )
+  expect(s.directions![0]!.name).toBe('Warm')
+  expect(s.plan!.estimateUsd).toBe(1.5)
+  expect(s.usage!.byAgent.length).toBe(12)
+  expect(s.usage!.byAgent[0]!.name).toBe('a19')
+  const disk = JSON.parse(fs.files.get(`${D}/state.json`)!)
+  expect(disk.usage.byPhase[0].name).toBe('build')
+  expect(buildState(1, input()).plan).toBe(undefined)
+})
+
+test('fitState drops usage agents before board items under a tight cap', () => {
+  const st = buildState(1, input({ usage: { byAgent: Array.from({ length: 12 }, (_, i) => ({ name: 'agent-' + i, usd: i })), byPhase: [] } }))
+  const out = JSON.parse(fitState(st, 400))
+  expect(out.board.length).toBe(1)
+  expect(out.usage.byAgent.length < 12).toBe(true)
+})
+
+test('writeChatState writes state-<id>.json and a newest-first index', async () => {
+  const fs = memFs()
+  await writeChatState(fs, D, 's1', '/p/one', input({ at: 10 }))
+  await writeChatState(fs, D, 's2', '/p/two', input({ at: 20 }))
+  await writeChatState(fs, D, 's1', '/p/one', input({ at: 30 }))
+  expect(JSON.parse(fs.files.get(`${D}/state-s1.json`)!).seq).toBe(2)
+  expect(JSON.parse(fs.files.get(`${D}/state-s2.json`)!).seq).toBe(1)
+  expect(JSON.parse(fs.files.get(`${D}/index.json`)!)).toEqual([
+    { sessionId: 's1', cwd: '/p/one', updatedAt: 30 },
+    { sessionId: 's2', cwd: '/p/two', updatedAt: 20 },
+  ])
+  expect(fs.files.has(`${D}/index.json.tmp`)).toBe(false)
+  expect(fs.files.has(`${D}/state-s1.json.tmp`)).toBe(false)
+})
+
+test('writeChatState rejects unsafe session ids and survives a corrupt index', async () => {
+  const fs = memFs()
+  let err = ''
+  try {
+    await writeChatState(fs, D, '../x', '/p', input())
+  } catch (e) {
+    err = (e as Error).message
+  }
+  expect(err).toBe('bad sessionId')
+  fs.files.set(`${D}/index.json`, '{nope')
+  await writeChatState(fs, D, 'ok', '/p', input({ at: 5 }))
+  expect(JSON.parse(fs.files.get(`${D}/index.json`)!).length).toBe(1)
 })

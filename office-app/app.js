@@ -169,25 +169,68 @@
   if (TABS.some(function (t) { return t[0] === h; })) current = h;
   renderTabs();
 
+  // ---------- chats: index.json lists chats, state-<id>.json holds each; state.json is the fallback ----------
+  var chats = [], selectedId = null;
+  var pick = document.createElement('select');
+  pick.id = 'chatpick'; pick.hidden = true;
+  pick.setAttribute('aria-label', 'Chat');
+  pick.style.cssText = 'font:inherit;font-size:13px;max-width:200px;padding:2px 6px;background:var(--green-dk);color:var(--paper);border:2px solid var(--green-lt);margin-left:auto';
+  var bar0 = document.querySelector('header.bar');
+  if (bar0) bar0.appendChild(pick);
+
+  function chatLabel(c) {
+    var base = String(c.cwd || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || c.sessionId;
+    var d = new Date(Number(c.updatedAt) || 0);
+    return base + ' ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+  }
+  function currentChat() {
+    var hit = chats.filter(function (c) { return c.sessionId === selectedId; })[0];
+    return hit || chats[0] || null;
+  }
+  function renderPicker() {
+    var cur = currentChat();
+    pick.hidden = chats.length < 2;
+    pick.textContent = '';
+    chats.forEach(function (c) {
+      var o = document.createElement('option');
+      o.value = c.sessionId; o.textContent = chatLabel(c); o.selected = !!cur && c.sessionId === cur.sessionId;
+      pick.appendChild(o);
+    });
+  }
+  pick.addEventListener('change', function () { selectedId = pick.value; lastRaw = ''; refresh().catch(function () {}); });
+
+  function fetchCurrent() {
+    return load('index.json').then(function (ix) {
+      var rows = Array.isArray(ix) ? ix : [];
+      chats = rows.filter(function (c) { return c && /^[A-Za-z0-9_-]+$/.test(String(c.sessionId)); })
+        .sort(function (x, y) { return (Number(y.updatedAt) || 0) - (Number(x.updatedAt) || 0); });
+      if (!chats.length) throw new Error('empty index');
+      renderPicker();
+      return load('state-' + currentChat().sessionId + '.json');
+    }, function () { chats = []; renderPicker(); return load('state.json'); });
+  }
+
   var lastRaw = '';
   function adopt(s) {
     var raw = JSON.stringify(s);
     banner(''); if (raw === lastRaw) return;
     lastRaw = raw; setState(s);
   }
+  function refresh() { return fetchCurrent().then(adopt); }
+
   if (demo) {
     useDemo('');
   } else {
-    load('state.json').then(function (s) {
-      adopt(s); setInterval(function () { load('state.json').then(adopt).catch(function (e) {
-        banner('Cannot read state.json (' + e.message + '). Check the app has permission to read the mod folder.');
+    fetchCurrent().catch(function () { return load('state.json'); }).then(function (s) {
+      adopt(s); setInterval(function () { refresh().catch(function (e) {
+        banner('Cannot read the Office state (' + e.message + '). Check the app has permission to read the mod folder.');
       }); }, 2000);
     }).catch(function (e) {
       useDemo('Cannot read state.json (' + e.message + '). Showing demo data. Check the app has permission to read the mod folder.');
       var retry = setInterval(function () {
-        load('state.json').then(function (s) {
-          clearInterval(retry); adopt(s);
-          setInterval(function () { load('state.json').then(adopt).catch(function () {}); }, 2000);
+        refresh().then(function () {
+          clearInterval(retry);
+          setInterval(function () { refresh().catch(function () {}); }, 2000);
         }).catch(function () {});
       }, 4000);
     });

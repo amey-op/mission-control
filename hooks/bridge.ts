@@ -14,6 +14,12 @@ export const MEMO_LIMIT = 20
 export type BridgeItem = { id: string; title: string; status: string; tier?: string; role?: string; owner?: string }
 export type BridgeWorker = { id: string; item: string; status: string }
 export type BridgeMemo = { from: string; to: string; text: string; at: number }
+export type BridgeDirection = { name: string; concept: string; palette: string; type: string; layout: string }
+export type BridgePlanItem = { id: string; title: string; tier: string; size: string }
+export type BridgePlan = { goal: string; items: BridgePlanItem[]; estimateUsd: number }
+export type BridgeUsageRow = { name: string; input?: number; output?: number; usd: number }
+export type BridgeUsage = { byAgent: BridgeUsageRow[]; byPhase: BridgeUsageRow[] }
+export const USAGE_AGENTS = 12
 export type BridgeInput = {
   at: number
   board: BridgeItem[]
@@ -23,8 +29,18 @@ export type BridgeInput = {
   memos?: BridgeMemo[]
   notes?: string[]
   log?: string[]
+  directions?: BridgeDirection[]
+  plan?: BridgePlan
+  usage?: BridgeUsage
 }
-export type BridgeState = Required<Omit<BridgeInput, 'phase' | 'budget'>> & { seq: number; phase: string; budget: string }
+export type BridgeState = Required<Omit<BridgeInput, 'phase' | 'budget' | 'directions' | 'plan' | 'usage'>> & {
+  seq: number
+  phase: string
+  budget: string
+  directions?: BridgeDirection[]
+  plan?: BridgePlan
+  usage?: BridgeUsage
+}
 
 const join = (dir: string, name: string) => `${dir.replace(/[\\/]+$/, '')}/${name}`
 const bytes = (s: string) => new TextEncoder().encode(s).length
@@ -38,9 +54,27 @@ const item = (i: BridgeItem): BridgeItem => ({
   owner: i.owner ?? '',
 })
 
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
+const usageRow = (r: BridgeUsageRow): BridgeUsageRow => ({ name: String(r.name), input: num(r.input), output: num(r.output), usd: num(r.usd) })
+const trimUsage = (u: BridgeUsage): BridgeUsage => ({
+  byAgent: [...u.byAgent].sort((a, b) => num(b.usd) - num(a.usd)).slice(0, USAGE_AGENTS).map(usageRow),
+  byPhase: u.byPhase.map(usageRow),
+})
+
 /** Build the state object (memos trimmed to the last 20). */
 export function buildState(seq: number, input: BridgeInput): BridgeState {
+  const extra: Partial<BridgeState> = {}
+  if (input.directions) extra.directions = input.directions.map(d => ({ name: d.name, concept: d.concept, palette: d.palette, type: d.type, layout: d.layout }))
+  if (input.plan) {
+    extra.plan = {
+      goal: input.plan.goal,
+      items: input.plan.items.map(i => ({ id: i.id, title: i.title, tier: i.tier, size: i.size })),
+      estimateUsd: num(input.plan.estimateUsd),
+    }
+  }
+  if (input.usage) extra.usage = trimUsage(input.usage)
   return {
+    ...extra,
     seq,
     at: input.at,
     board: input.board.map(item),
@@ -56,11 +90,13 @@ export function buildState(seq: number, input: BridgeInput): BridgeState {
 /** Serialize under the cap: drop oldest log lines, then oldest notes, then oldest memos, then trailing board items. */
 export function fitState(state: BridgeState, cap = STATE_CAP): string {
   const s: BridgeState = { ...state, notes: [...state.notes], log: [...state.log], memos: [...state.memos], board: [...state.board] }
+  if (s.usage) s.usage = { byAgent: [...s.usage.byAgent], byPhase: [...s.usage.byPhase] }
   let out = JSON.stringify(s)
   while (bytes(out) > cap) {
     if (s.log.length) s.log.shift()
     else if (s.notes.length) s.notes.shift()
     else if (s.memos.length) s.memos.shift()
+    else if (s.usage && s.usage.byAgent.length) s.usage = { ...s.usage, byAgent: s.usage.byAgent.slice(0, -1) }
     else if (s.board.length) s.board.pop()
     else break
     out = JSON.stringify(s)
@@ -70,7 +106,10 @@ export function fitState(state: BridgeState, cap = STATE_CAP): string {
 
 /** Write state.json atomically (state.json.tmp then rename) with seq = previous + 1. Returns the state written. */
 export async function writeState(fs: BridgeFs, dir: string, input: BridgeInput, cap = STATE_CAP): Promise<BridgeState> {
-  const file = join(dir, 'state.json')
+  return writeStateFile(fs, join(dir, 'state.json'), input, cap)
+}
+
+async function writeStateFile(fs: BridgeFs, file: string, input: BridgeInput, cap: number): Promise<BridgeState> {
   let prev = 0
   try {
     const raw = await fs.read(file)
@@ -82,6 +121,34 @@ export async function writeState(fs: BridgeFs, dir: string, input: BridgeInput, 
   const state = buildState(prev + 1, input)
   const tmp = `${file}.tmp`
   await fs.write(tmp, fitState(state, cap))
+  await fs.rename(tmp, file)
+  return state
+}
+
+export type ChatIndexEntry = { sessionId: string; cwd: string; updatedAt: number }
+export const CHAT_LIMIT = 50
+const SESSION_ID = /^[A-Za-z0-9_-]{1,100}$/
+
+/** Write state-<sessionId>.json (same shape and cap as state.json) and refresh index.json, newest first. Both writes go through tmp+rename. */
+export async function writeChatState(fs: BridgeFs, dir: string, sessionId: string, cwd: string, input: BridgeInput, cap = STATE_CAP): Promise<BridgeState> {
+  if (!SESSION_ID.test(sessionId)) throw new Error('bad sessionId')
+  const state = await writeStateFile(fs, join(dir, `state-${sessionId}.json`), input, cap)
+  const file = join(dir, 'index.json')
+  let list: ChatIndexEntry[] = []
+  try {
+    const raw = await fs.read(file)
+    const parsed: unknown = raw ? JSON.parse(raw) : []
+    if (Array.isArray(parsed)) {
+      list = parsed.filter(
+        (e): e is ChatIndexEntry => !!e && typeof e.sessionId === 'string' && SESSION_ID.test(e.sessionId) && typeof e.cwd === 'string' && typeof e.updatedAt === 'number',
+      )
+    }
+  } catch {
+    list = []
+  }
+  list = [{ sessionId, cwd, updatedAt: input.at }, ...list.filter(e => e.sessionId !== sessionId)].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, CHAT_LIMIT)
+  const tmp = `${file}.tmp`
+  await fs.write(tmp, JSON.stringify(list))
   await fs.rename(tmp, file)
   return state
 }
