@@ -1,9 +1,8 @@
 
 import type { Item } from '../types'
 import { replayEvents } from './board'
-import { crtSource, demoMessages, nextFloor, selectionName } from './office/office'
+import { crtSource, nextFloor, selectionName } from './office/office'
 import type { OfficeData } from './office/office'
-import { CHANGES, DEMO_SECONDS, demoState } from './office/demo'
 import { buildPeople } from './office/people'
 import type { Seat, Track } from './office/anim'
 import { parseTranscript, transcriptCandidates } from './office/transcript'
@@ -22,22 +21,6 @@ export async function officeEnabled(h: Host): Promise<boolean> {
   }
 }
 
-export async function playDemo(h: Host) {
-  const start = await h.clock.now()
-  await h.st.officeDemo.set(() => start)
-  // redraw at every change of the script, then end the run a little after the last stage
-  // redraw only when the script changes something: a redraw reloads the picture's frame. Everything that follows a
-  // change (the walks, the doors, people sitting down at the end) is already in the picture as animation.
-  for (const c of CHANGES) h.clock.after(Math.round(c * 1000) + 50, () => h.ui.invalidate('ui.render'))
-  h.clock.after(DEMO_SECONDS * 1000 + 4000, () => void stopDemo(h, start))
-}
-
-export async function stopDemo(h: Host, only?: number) {
-  await h.st.officeDemo.set(v => (only === undefined || v === only ? null : v))
-  await h.st.officeSel.set(() => null)
-}
-
-/** The transcript tail behind a person: the main chat for the head, the subagent file for a worker; null when unreadable. */
 /** The tool input fields a say bubble reads (file, command, pattern, url). */
 export const SAID_FIELDS = ['file_path', 'path', 'notebook_path', 'command', 'pattern', 'query', 'keywords', 'url'] as const
 
@@ -59,6 +42,7 @@ export async function officeCalls(h: Host) {
   return Object.entries(await h.st.officeCalls.get()).map(([k, c]) => (k === 'main' ? { tool: c.tool, input: c.input } : { tool: c.tool, input: c.input, agentId: k }))
 }
 
+/** The transcript tail behind a person: the main chat for the head, the subagent file for a worker; null when unreadable. */
 export async function readCrt(h: Host, src: ReturnType<typeof crtSource>) {
   if (src === null) return null
   try {
@@ -105,7 +89,6 @@ export async function officeBoard(h: Host) {
 
 /** Keeps the stored floor in step with the board (outside drawing, which may not write state), so walks start once. */
 export async function refreshFloor(h: Host) {
-  if ((await h.st.officeDemo.get()) !== null) return
   const { items, people } = await officeBoard(h)
   const prev = await h.st.officeFloor.get()
   const now = Math.floor((await h.clock.now()) / 1000)
@@ -116,45 +99,15 @@ export async function refreshFloor(h: Host) {
 /** Clock seconds for a picture drawn as of now, to the hundredth (a whole display frame is about 0.017 s). */
 export const asOfNow = (ms: number): number => Math.round(ms / 10) / 100
 
-/** Everything the Office draws, from the scripted demo while it plays, else from the real board. */
+/** The live board and floor data that the Office draws. */
 export async function officeData(h: Host, px: number): Promise<OfficeData> {
   const nowMs = await h.clock.now()
   const selected = await h.st.officeSel.get()
-  const demoStart = await h.st.officeDemo.get()
-  if (demoStart !== null) {
-    const d = demoState((nowMs - demoStart) / 1000)
-    const name = selectionName(selected, d.people, d.items)
-    const imageMode = await h.st.officeImage.get()
-    // frame mode: drawn as of the change, never as of "now": the markup must not change while nothing changes, or
-    // the frame reloads (and blinks) and the animations restart. Image mode: drawn as of now, because the app may
-    // redraw an image on any pane redraw, and a picture drawn as of the change would replay its walks from the start.
-    // The walks, doors and sitting down at the end are all inside the picture either way.
-    const clock = imageMode ? asOfNow(nowMs - demoStart) : d.at
-    return {
-      px,
-      clock,
-      goal: d.goal,
-      state: d.planState,
-      items: d.items,
-      people: d.people,
-      seats: d.moves.seats,
-      tracks: d.moves.tracks,
-      moves: { ...d.whiteboard, clock },
-      selected,
-      crt: name === null ? null : { name, messages: demoMessages(selected, d.people, d.items) },
-      demo: { stage: d.stage, t: d.t },
-      imageMode,
-      stepPx: await h.st.officeStep.get(),
-      // the demo's wall display counts up with the script
-      ledger: { done: d.items.filter(i => i.status === 'done').length, total: d.items.length, usd: Math.round(d.t * 4) / 100, tokens: Math.round(d.t * 9000), minutes: Math.round(d.t / 6) },
-    }
-  }
   const { board, isShared, items, people } = await officeBoard(h)
   // pure: the stored floor is only read here; refreshFloor (on a clock tick) writes it
   const floor = nextFloor(await h.st.officeFloor.get(), items, people, Math.floor(nowMs / 1000))
-  // as in the demo: drawn as of the change, or as of now in image mode
-  const imageMode = await h.st.officeImage.get()
-  const clock = imageMode ? asOfNow(nowMs) : floor.at
+  // Start the image at the current animation phase so a pane redraw does not replay walks.
+  const clock = asOfNow(nowMs)
   const name = selectionName(selected, people, items)
   return {
     px,
@@ -168,9 +121,6 @@ export async function officeData(h: Host, px: number): Promise<OfficeData> {
     moves: { prev: floor.prevItems, at: floor.at, clock },
     selected,
     crt: name === null ? null : { name, messages: await readCrt(h, crtSource(selected, people, items)) },
-    demo: null,
-    imageMode,
-    stepPx: await h.st.officeStep.get(),
     ledger: await officeLedger(h, items),
     calls: await officeCalls(h),
   }

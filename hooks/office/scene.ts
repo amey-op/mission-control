@@ -48,9 +48,6 @@ export type SceneOpts = {
   seats?: readonly Seat[]
   /** walks from the animation engine; a person on an unfinished walk is drawn by the walk, not the seat */
   tracks?: readonly Track[]
-  /** walk in whole steps of this many pixels, and leave out the light flicker: for a picture drawn as a plain image,
-   *  which is redrawn whole at every change */
-  stepPx?: number
   /** the plan's items, drawn as tiny sticky notes on the work room's whiteboard (none when absent) */
   notes?: readonly PlanItem[]
   /** the run's cost and progress, shown on the head's office wall display (none when absent) */
@@ -215,7 +212,7 @@ function sceneItems(seats: readonly Seat[], tracks: readonly Track[], clock: num
   const draw = (p: Placed) =>
     p.prop === CRT && REPEATED.has(CRT)
       ? lit.has(p.id)
-        ? use(CRT, p) + (opts.stepPx ? '' : `<use href="#${CRT_RUN_ID}" x="${p.x}" y="${p.y}"/>`)
+        ? use(CRT, p) + `<use href="#${CRT_RUN_ID}" x="${p.x}" y="${p.y}"/>`
         : use(CRT_OFF, p)
       : REPEATED.has(p.prop)
         ? use(p.prop, p)
@@ -467,11 +464,11 @@ function buildFrame(opts: SceneOpts, reg: Region): string {
     const p = PLACED_BY_ID.get(id)
     return !!p && hits(p.y, p.y + p.h, reg)
   })
-  const run = lit && !opts.stepPx ? `<g id="${CRT_RUN_ID}">${compactRects(crtRun(0, 0, `-${Math.round((Math.max(0, clock) % CRT_RUN_SECONDS) * 1000) / 1000}s`))}</g>` : ''
+  const run = lit ? `<g id="${CRT_RUN_ID}">${compactRects(crtRun(0, 0, `-${Math.round((Math.max(0, clock) % CRT_RUN_SECONDS) * 1000) / 1000}s`))}</g>` : ''
   let svg = ''
   for (const { look, detail } of FITS) {
     const win: Window | undefined = look === Infinity ? undefined : [clock, clock + look]
-    const walks = walking.map(t => walkerSays(folderUse(trackSvg(win ? clipTrack(t, win) : t, clock, opts.stepPx)), t, opts.say, opts.selected)).join('')
+    const walks = walking.map(t => walkerSays(folderUse(trackSvg(win ? clipTrack(t, win) : t, clock)), t, opts.say, opts.selected)).join('')
     const frames = new Map<Role, Set<Frame>>()
     const need = (role: Role, fs: readonly Frame[]) => {
       const set = frames.get(role) ?? new Set<Frame>()
@@ -503,7 +500,7 @@ function buildFrame(opts: SceneOpts, reg: Region): string {
       doorsSvg(tracks, clock, [reg.y0, reg.y1]) +
       tags +
       walks +
-      (opts.stepPx ? '' : flicker(clock, reg)) +
+      flicker(clock, reg) +
       '</svg>',
     )
     if (svg.length < SVG_BUDGET) break

@@ -111,7 +111,7 @@ export type BreakerState = {
   acted: Record<string, string>
   budgets: { agentTokens?: number; runTokens?: number; allowStop?: boolean }
 }
-export type Tab = 'office' | 'work' | 'board' | 'skills' | 'ledger' | 'spike' | 'camera' | 'floor' | 'whiteboard'
+export type Tab = 'office' | 'whiteboard' | 'work' | 'board' | 'skills' | 'ledger' | 'usage'
 export type BoardView = 'plan' | 'shared'
 /** what the Office has picked: a person (Person.id) or a plan item's note (Item.id) */
 export type OfficeSel = { kind: 'person' | 'note'; id: string } | null
@@ -153,12 +153,6 @@ declare module 'claude-code' {
       rules: Rules
       officeSel: OfficeSel
       officeFloor: OfficeFloor | null
-      /** clock ms when the scripted demo started, null when it is not playing */
-      officeDemo: number | null
-      /** draw the Office pictures as plain images instead of frames (an experiment: a frame blinks when swapped) */
-      officeImage: boolean
-      /** image mode: pixels per walking step (0 = glide every display frame) */
-      officeStep: number
       /** the latest tool call of the main chat ('main') and of each agent, for the Office's say bubbles */
       officeCalls: Record<string, OfficeCall>
       /** a /ship run (hooks/ship.ts), null when none is under way */

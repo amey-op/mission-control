@@ -1,0 +1,233 @@
+import type { BoardView, ShipRun, TierName } from '../types'
+import { MAX_PARALLEL_WORKERS, REWORK_CAP, canStart, escalate, nextRunnable, normalizeItems, parseProjectConfig, validatePlan } from './board'
+import type { Budget, LaterItem } from './budget'
+import { budgetAllowsAuto, dispatchWithBudget, resetWake, runBudgetCommand, scheduleAutoApprove, setItem, type BudgetCells, type OrchHost } from './orch'
+import { openPane, setOrchestrate, type Cell, type Host, type KeyValueStore } from './shared'
+import { autoApprove, dispatchDenied, estimateUsd, nextPhase, shipReport, shipSkillText, stopShip, typedShip, type ShipPhase } from './ship'
+import { checksResult, finishEvent } from './shipfinish'
+
+export type BudgetStoreHost = Pick<Host, 'session'> & {
+  store: KeyValueStore
+}
+
+export type ShipCommandHost = OrchHost & BudgetStoreHost & {
+  ship: Cell<ShipRun | null>
+  bud: BudgetCells
+  budgetState: Pick<BudgetCells, 'budget' | 'later'>
+  budgetFor: Cell<string>
+  fs: Host['fs'] & { exists: (path: string) => Promise<boolean> }
+}
+
+/** The budget and later queue live in the store per project folder; the atoms hold the current project's copy. */
+async function projectKey(h: BudgetStoreHost): Promise<string> {
+  return String(await h.session.cwd()).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+}
+
+export async function loadBudget(h: ShipCommandHost) {
+  try {
+    const key = await projectKey(h)
+    if ((await h.budgetFor.get()) === key) return
+    const b = (await h.store.get(`budget:${key}`)) as Budget | null | undefined
+    const q = (await h.store.get(`later:${key}`)) as LaterItem[] | undefined
+    await h.budgetState.budget.set(() => (b && typeof b === 'object' ? b : null))
+    await h.budgetState.later.set(() => (Array.isArray(q) ? q : []))
+    await h.budgetFor.set(() => key)
+  } catch {
+    // no budget until the store answers
+  }
+}
+
+export async function saveBudget(h: BudgetStoreHost, name: 'budget' | 'later', v: unknown) {
+  try {
+    await h.store.set(`${name}:${await projectKey(h)}`, v)
+  } catch {
+    // the atom still holds it for this session
+  }
+}
+
+/** /ship is a markdown prompt command (commands/ship.md), so the engine hands it to the model as a turn of its own: a
+ *  prompt a plugin submits from a command, or spawns it starts there, are lost in a chat with no turn yet. This is its
+ *  bookkeeping, from the prompt.submit hook: Orchestrate on and the run recorded with its limit, for auto-approve on
+ *  propose_plan and the report after the last review. A limit given with the command wins over shipLimitUsd in
+ *  .mission-control.json; without one the plan waits for the user. `stop` drops the run. */
+async function beginShip(h: ShipCommandHost, args: string) {
+  if (args.trim() === 'stop') {
+    const run = await h.ship.get()
+    if (run === null) return
+    const items = (await h.st.board.get())?.items ?? []
+    const out = await stopShip({ goal: run.goal, phase: run.phase as ShipPhase }, items, { send: h.send })
+    await h.ship.set(r => (r === null ? r : { ...r, phase: out.state.phase }))
+    if (out.notified.length > 0) h.ui.toast(`/ship stopped; told ${out.notified.length} worker(s) to stop.`)
+    return
+  }
+  const m = /^\s*\$(\d+(?:\.\d+)?)\s+/.exec(args)
+  const goal = (m ? args.slice(m[0].length) : args).trim()
+  if (goal === '') return
+  let limitUsd = m ? Number(m[1]) : undefined
+  if (limitUsd === undefined) {
+    try {
+      const cwd = String(await h.session.cwd()).replace(/\\/g, '/').replace(/\/+$/, '')
+      limitUsd = parseProjectConfig(String(await h.fs.read(`${cwd}/.mission-control.json`))).shipLimitUsd
+    } catch {
+      // no project config
+    }
+  }
+  await setOrchestrate(h, true)
+  const startedAt = await h.clock.now()
+  await h.ship.set(() => ({ goal, phase: 'scout', startedAt, scouts: {}, ...(limitUsd !== undefined ? { limitUsd } : {}) }))
+  h.ui.toast(limitUsd === undefined ? 'Shipping: the plan will wait for your approval.' : `Shipping: a plan estimated under $${limitUsd} starts by itself.`)
+}
+
+export async function shipBudgetPrompt(h: ShipCommandHost, e: {
+  command?: { name: string; args: string }
+  origin: { kind: string }
+  text: string
+}) {
+  await loadBudget(h)
+  // a typed /budget: handled here, no model turn
+  const typedBudget = e.command === undefined && e.origin.kind !== 'plugin' ? /^\s*\/budget(?:\s+([\s\S]*))?$/.exec(e.text) : null
+  if (typedBudget) {
+    const msg = await runBudgetCommand(h, (typedBudget[1] ?? '').trim())
+    h.ui.toast(msg)
+    return { drop: msg }
+  }
+  // /ship (commands/ship.md) reaching the model: record the run
+  if (e.command !== undefined && /(^|:)ship$/.test(e.command.name)) await beginShip(h, e.command.args)
+  // a typed /ship the engine did not resolve (it knows the command only as /mission-control:ship)
+  const typed = e.command === undefined && e.origin.kind !== 'plugin' ? typedShip(e.text) : undefined
+  if (typed !== undefined) {
+    await beginShip(h, typed)
+    return { text: shipSkillText(typed) }
+  }
+}
+
+export async function proposePlanCommand(h: ShipCommandHost, e: unknown) {
+  if (!(await h.st.orchestrate.get())) {
+    return { deny: 'Orchestrate mode is off. Tell the user to press Orchestrate if they want a delegated plan.' }
+  }
+  const input = e as unknown as { goal?: unknown; items?: unknown; workdir?: unknown }
+  const at = await h.clock.now()
+  const items = normalizeItems(input.items, at)
+  const { errors, warnings } = validatePlan(items)
+  if (errors.length > 0) return { deny: `Plan checks failed: ${errors.join(' ')} Fix it and call propose_plan again.` }
+  const workdir = typeof input.workdir === 'string' ? input.workdir.trim().replace(/[\\/]+$/, '') : ''
+  if (!/^([A-Za-z]:[\\/]|\/)/.test(workdir)) {
+    return { deny: 'Pass workdir as an absolute path to the project folder (run git rev-parse --show-toplevel there). Fix it and call propose_plan again.' }
+  }
+  if (!(await h.fs.exists(workdir))) return { deny: `workdir ${workdir} does not exist. Check the path and call propose_plan again.` }
+  const chatFolder = String(await h.session.cwd()).replace(/\\/g, '/')
+  const isElsewhere = !workdir.replace(/\\/g, '/').toLowerCase().startsWith(chatFolder.toLowerCase())
+  const goal = typeof input.goal === 'string' ? input.goal.slice(0, 300) : 'Delegated job'
+  await h.st.board.set(() => ({ goal, state: 'proposed' as const, items, createdAt: at, workdir }))
+  await h.st.boardView.set(() => 'plan' as BoardView)
+  await openPane(h, 'board')
+  h.ui.toast(isElsewhere ? 'Plan ready. Its folder differs from this chat\'s folder, check it before approving.' : 'Plan ready: approve it in Mission Control')
+  // a /ship run: approve by itself when the estimate is under the limit the user set
+  const ship = await h.ship.get()
+  let shipNote = ''
+  if (ship !== null && (ship.phase === 'scout' || ship.phase === 'plan')) {
+    const estimate = estimateUsd(items)
+    const underUsd = autoApprove(ship.limitUsd, estimate)
+    const budgetOk = await budgetAllowsAuto(h, estimate, ship.limitUsd)
+    const go = !isElsewhere && underUsd && budgetOk
+    await h.ship.set(r => (r === null ? r : { ...r, phase: go ? 'build' : 'approve', estimate }))
+    if (go) scheduleAutoApprove(h)
+    shipNote = go
+      ? ` /ship: estimated $${estimate.toFixed(2)}, under the $${ship.limitUsd} limit, so it is approved automatically; wait for the go message.`
+      : ` /ship: estimated $${estimate.toFixed(2)}${isElsewhere ? ', the plan is for another folder' : ship.limitUsd === undefined ? ', no limit set' : !underUsd ? `, over the $${ship.limitUsd} limit` : !budgetOk ? ', the /budget points left do not cover it' : ''}, so the user approves it.`
+  }
+  return {
+    result: `Plan shown to the user (${items.length} items), folder ${workdir}.${isElsewhere ? ' Note: that is not this chat\'s own folder; the user will confirm it.' : ''}${warnings.length > 0 ? ' Notes: ' + warnings.join(' ') : ''} STOP now. Do not start any work. The user will reply when they approve or reject.${shipNote}`,
+  }
+}
+
+export async function dispatchCommand(h: ShipCommandHost, e: unknown) {
+  const shipRun = await h.ship.get()
+  const denied = dispatchDenied(shipRun === null ? null : { goal: shipRun.goal, phase: shipRun.phase as ShipPhase })
+  if (denied !== undefined) return { deny: denied }
+  if (shipRun !== null && (shipRun.phase === 'plan' || shipRun.phase === 'approve' || shipRun.phase === 'scout')) {
+    // approved by the user (or auto): the run is building now, so usage books under build/review, not plan
+    await h.ship.set(r => (r === null ? r : { ...r, phase: 'build' }))
+  }
+  const board = await h.st.board.get()
+  if (!(await h.st.orchestrate.get()) || board === null || board.state !== 'approved') {
+    return { deny: 'Nothing to dispatch: orchestrate mode is off or the plan is not approved yet.' }
+  }
+  const input = e as unknown as { ids?: unknown }
+  const ids = Array.isArray(input.ids) ? input.ids.filter((x): x is string => typeof x === 'string') : []
+  await loadBudget(h)
+  const out = await dispatchWithBudget(h, ids.slice(0, MAX_PARALLEL_WORKERS), (items, id) => canStart(items, id))
+  if ('deny' in out) return out
+  const lines = out.lines
+  return { result: `${lines.join('\n')}\nNow stop and wait: the plugin will message you when workers finish.` }
+}
+
+export async function reviewCommand(h: ShipCommandHost, e: unknown) {
+  const board = await h.st.board.get()
+  if (board === null || board.state !== 'approved') return { deny: 'No approved plan to review against.' }
+  const input = e as unknown as { reviews?: unknown }
+  const reviews = (Array.isArray(input.reviews) ? input.reviews : []) as {
+    id?: unknown
+    verdict?: unknown
+    notes?: unknown
+  }[]
+  const lines: string[] = []
+  const at = await h.clock.now()
+  for (const r of reviews) {
+    const id = typeof r.id === 'string' ? r.id : ''
+    const notes = typeof r.notes === 'string' ? r.notes.slice(0, 300) : ''
+    const cur = (await h.st.board.get())?.items.find(i => i.id === id)
+    if (!cur) {
+      lines.push(`${id}: no such item.`)
+      continue
+    }
+    if (r.verdict === 'accept') {
+      const ok = cur.status === 'review' || (cur.tier === 'inline' && (cur.status === 'todo' || cur.status === 'doing'))
+      if (!ok) {
+        lines.push(`${id}: is ${cur.status}; nothing to accept.`)
+        continue
+      }
+      await setItem(h, id, x => ({ ...x, status: 'done', endedAt: at, startedAt: x.startedAt ?? at, notes }))
+      lines.push(`${id}: accepted.`)
+    } else if (r.verdict === 'rework' || r.verdict === 'escalate') {
+      if (cur.status !== 'review') {
+        lines.push(`${id}: is ${cur.status}; only items in review can be sent back.`)
+        continue
+      }
+      if (cur.rework >= REWORK_CAP) {
+        lines.push(`${id}: rework cap (${REWORK_CAP}) reached. Accept it, or do it yourself and accept.`)
+        continue
+      }
+      const tier: TierName = r.verdict === 'escalate' ? escalate(cur.tier) : cur.tier
+      await setItem(h, id, x => ({ ...x, status: 'todo', tier, rework: x.rework + 1, notes, reviewAt: undefined, endedAt: undefined }))
+      lines.push(`${id}: back to todo${r.verdict === 'escalate' ? ` on ${tier}` : ''}.`)
+    } else {
+      lines.push(`${id}: unknown verdict.`)
+    }
+  }
+  const after = (await h.st.board.get())?.items ?? []
+  if (after.length > 0 && after.every(i => i.status === 'done')) {
+    await h.st.board.set(b => (b === null ? b : { ...b, state: 'done' as const }))
+    const ship = await h.ship.get()
+    if (ship !== null && ship.phase !== 'done' && ship.phase !== 'stopped' && ship.phase !== 'integrate') {
+      await h.ship.set(r => (r === null ? r : { ...r, phase: 'integrate' }))
+      lines.push(`This was a /ship run. Run the project's checks once on the merged result, then give the user this report with what the checks said:\n${shipReport(ship.goal, after, ship.estimate !== undefined ? { estimate: ship.estimate } : {})}`)
+    } else lines.push('All items are done. Give the user a short final report.')
+  } else {
+    const next = nextRunnable(after)
+    lines.push(next.length > 0 ? `Runnable now: ${next.join(', ')}. Dispatch them in one call.` : 'Nothing runnable right now.')
+  }
+  await resetWake(h)
+  return { result: lines.join('\n') }
+}
+
+export async function shipChecksCommand(h: ShipCommandHost, e: unknown) {
+  const input = e as { ok?: unknown; summary?: unknown }
+  const run = await h.ship.get()
+  if (run === null) return { result: 'No /ship run.' }
+  const c = typeof input.ok === 'boolean' ? { ok: input.ok, summary: String(input.summary ?? '') } : checksResult(String(input.summary ?? ''))
+  let st = nextPhase({ goal: run.goal, phase: run.phase as ShipPhase }, finishEvent(c.ok))
+  if (c.ok) st = nextPhase(st, 'reported')
+  await h.ship.set(r => (r === null ? r : { ...r, phase: st.phase }))
+  return { result: c.ok ? `Checks passed; /ship run is ${st.phase}. Give the user the report.` : `Checks failed (${c.summary}); phase ${st.phase}. Fix and call ship_checks again, or report the failure.` }
+}

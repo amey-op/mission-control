@@ -417,30 +417,14 @@ export function cycleDef(role: Role, cycle: string, clock: number, detail: Detai
 
 /** SMIL for one track as drawn at clock `clock`: the sprite's top-left follows the route; looks switch by opacity.
  *  Walking looks use the role's cycle groups from cycleDef, mirrored for walking left. */
-export function trackSvg(t: Track, clock: number, stepPx?: number): string {
+export function trackSvg(t: Track, clock: number): string {
   const begin = sec(t.start - clock)
   const dur = t.dur
   const off = (p: Point) => `${num(p.x - SPRITE_W / 2)} ${num(p.y - SPRITE_H)}`
   const first = t.spans[0] as Span
-  let times = [0, ...t.spans.map(s => s.t1)]
-  let pts = [first.a, ...t.spans.map(s => s.b)]
-  if (stepPx) {
-    // whole-pixel steps, a few a second, instead of a position every display frame: as a plain image the picture is
-    // redrawn whole at every change, so fewer changes keep it light (and the steps suit the pixel art)
-    times = [0]
-    pts = [first.a]
-    for (const sp of t.spans) {
-      const len = Math.abs(sp.b.x - sp.a.x) + Math.abs(sp.b.y - sp.a.y)
-      const n = Math.max(1, Math.round(len / stepPx))
-      for (let k = 1; k <= n; k++) {
-        const f = k / n
-        times.push(sp.t0 + (sp.t1 - sp.t0) * f)
-        pts.push({ x: Math.round(sp.a.x + (sp.b.x - sp.a.x) * f), y: Math.round(sp.a.y + (sp.b.y - sp.a.y) * f) })
-      }
-    }
-  }
-  const mode = stepPx ? ' calcMode="discrete"' : ''
-  let s = `<g transform="translate(${off(first.a)})"><animateTransform attributeName="transform" type="translate"${mode} values="${pts.map(off).join(';')}" keyTimes="${times.map(x => num(x / dur)).join(';')}" dur="${sec(dur)}" begin="${begin}" fill="freeze"/>` +
+  const times = [0, ...t.spans.map(s => s.t1)]
+  const pts = [first.a, ...t.spans.map(s => s.b)]
+  let s = `<g transform="translate(${off(first.a)})"><animateTransform attributeName="transform" type="translate" values="${pts.map(off).join(';')}" keyTimes="${times.map(x => num(x / dur)).join(';')}" dur="${sec(dur)}" begin="${begin}" fill="freeze"/>` +
     // the walker leaves the picture when the walk is over: whoever sits at the end is drawn by the scene at the right depth, behind the desk and the chair
     `<animate attributeName="opacity" values="1;0" keyTimes="0;1" calcMode="discrete" dur="0.01s" begin="${sec(t.start + t.dur - clock)}" fill="freeze"/>`
   // a walk that has not begun yet (an idle errand drawn ahead) shows nobody until it starts: the seat is still drawn

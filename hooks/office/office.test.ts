@@ -78,37 +78,6 @@ test('the selection names a person or a note, and nothing that is gone', () => {
   expect(selectionName(null, people, items)).toBe(null)
 })
 
-test('the Office mounts on the desktop with sized Svgs, plays the demo and picks a person', async ($, on) => {
-  const clock = mock.clock(on)
-  const ui = (await $.ui.mount({ ...PANE, surface: 'desktop' } as never)) as unknown as Ui
-  await ui.drawn()
-  await ui.press({ key: 'tab-office' })
-  await ui.drawn()
-  const svgs = await ui.findAll({ type: 'Svg' })
-  if (svgs.length !== FRAME_REGIONS.length) throw new Error(JSON.stringify((await ui.findAll({ type: 'Text' })).map(t => (t as unknown as { text: string }).text).slice(0, 8)))
-  expect(svgs.length).toBe(FRAME_REGIONS.length)
-  for (const s of svgs) {
-    expect(typeof s.props.width).toBe('number')
-    expect(typeof s.props.height).toBe('number')
-  }
-  expect(await ui.find({ type: 'Button', key: 'office-play' })).toBeDefined()
-  await ui.press({ key: 'office-play' })
-  await ui.drawn()
-  expect(await ui.find({ type: 'Text', text: /DEMO · proposed/ })).toBeDefined()
-  // proposed: Approve and Reject show above the floor
-  expect(await ui.find({ type: 'Button', key: 'approve-yes' })).toBeDefined()
-  await clock.advance(20000)
-  await ui.drawn()
-  expect(await ui.find({ type: 'Text', text: /DEMO · working/ })).toBeDefined()
-  await ui.press({ key: 'person-head' })
-  await ui.drawn()
-  expect(await ui.find({ type: 'Input', key: 'crt-steer' })).toBeDefined()
-  await ui.press({ key: 'office-stop' })
-  await ui.drawn()
-  expect(await ui.find({ type: 'Button', key: 'office-play' })).toBeDefined()
-  await ui.unmount()
-})
-
 test('the terminal pane is unchanged: no Office tab', async ($, on) => {
   mock.clock(on)
   const ui = (await $.ui.mount({ ...PANE, surface: 'terminal' } as never)) as unknown as Ui
@@ -131,21 +100,27 @@ test('office.enabled false hides the Office on the desktop', async ($, on) => {
 
 const BAND = { plugin: 'mission-control', component: 'AbovePrompt', props: { hasSurvey: false, isWorking: false, maxRows: 6 } } as const
 
-test('the Office with no plan and no demo draws the empty floor, no demo line, no approve buttons', async ($, on) => {
+test('the Office shows the floor as images, displays the app hint and opens the CRT', async ($, on) => {
   mock.clock(on)
   const ui = (await $.ui.mount({ ...PANE, surface: 'desktop' } as never)) as unknown as Ui
   await ui.drawn()
   await ui.press({ key: 'tab-office' })
   await ui.drawn()
-  expect((await ui.findAll({ type: 'Svg' })).length).toBe(FRAME_REGIONS.length)
-  expect(await ui.find({ type: 'Button', key: 'office-play' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /DEMO/ })).toBe(undefined)
+  const images = await ui.findAll({ type: 'Svg' })
+  expect(images.length).toBe(FRAME_REGIONS.length)
+  for (const image of images) expect(image.props.isInteractive).toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: /Open the Office app/ })).toBeDefined()
+  for (const key of ['office-play', 'office-picture', 'office-step']) {
+    expect(await ui.find({ type: 'Button', key })).toBe(undefined)
+  }
   expect(await ui.find({ type: 'Button', key: 'approve-yes' })).toBe(undefined)
-  expect(await ui.find({ type: 'Text', text: /could not draw/ })).toBe(undefined)
+  await ui.press({ key: 'person-head' })
+  await ui.drawn()
+  expect(await ui.find({ type: 'Input', key: 'crt-steer' })).toBeDefined()
   await ui.unmount()
 })
 
-test('the Office draws a real proposed board: sized Svgs, Approve shown, no demo line', async ($, on) => {
+test('Office and Whiteboard draw the proposed plan as sized images with approve and reject', async ($, on) => {
   mock.clock(on)
   on('ui.toast' as never, (() => ({ value: null })) as never)
   on('fs.exists' as never, (() => ({ value: true })) as never)
@@ -162,74 +137,22 @@ test('the Office draws a real proposed board: sized Svgs, Approve shown, no demo
   expect(plan.result).toContain('Plan shown')
   const ui = (await $.ui.mount({ ...PANE, surface: 'desktop' } as never)) as unknown as Ui
   await ui.drawn()
-  await ui.press({ key: 'tab-office' })
-  await ui.drawn()
-  const svgs = await ui.findAll({ type: 'Svg' })
-  expect(svgs.length).toBe(FRAME_REGIONS.length)
-  for (const s of svgs) {
-    expect(typeof s.props.width).toBe('number')
-    expect(typeof s.props.height).toBe('number')
+  for (const [tab, count] of [['office', FRAME_REGIONS.length], ['whiteboard', 2]] as const) {
+    await ui.press({ key: `tab-${tab}` })
+    await ui.drawn()
+    const images = await ui.findAll({ type: 'Svg' })
+    expect(images.length).toBe(count)
+    for (const image of images) {
+      expect(typeof image.props.width).toBe('number')
+      expect(typeof image.props.height).toBe('number')
+      expect(image.props.isInteractive).toBe(undefined)
+    }
+    expect(await ui.find({ type: 'Button', key: 'approve-yes' })).toBeDefined()
+    expect(await ui.find({ type: 'Button', key: 'approve-no' })).toBeDefined()
+    expect(await ui.find({ type: 'Button', key: 'office-play' })).toBe(undefined)
   }
-  expect(await ui.find({ type: 'Button', key: 'approve-yes' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /DEMO/ })).toBe(undefined)
-  expect(await ui.find({ type: 'Text', text: /could not draw/ })).toBe(undefined)
   await ui.unmount()
   await band.unmount()
-})
-
-test('the whiteboard and the terminal are on their own tab, sized, with Approve while a plan waits', async ($, on) => {
-  mock.clock(on)
-  const ui = (await $.ui.mount({ ...PANE, surface: 'desktop' } as never)) as unknown as Ui
-  await ui.drawn()
-  expect(await ui.find({ type: 'Button', key: 'tab-whiteboard' })).toBeDefined()
-  await ui.press({ key: 'tab-whiteboard' })
-  await ui.drawn()
-  const svgs = await ui.findAll({ type: 'Svg' })
-  expect(svgs.length).toBe(2)
-  for (const s of svgs) {
-    expect(typeof s.props.width).toBe('number')
-    expect(typeof s.props.height).toBe('number')
-  }
-  expect(await ui.find({ type: 'Button', key: 'office-play' })).toBeDefined()
-  await ui.press({ key: 'office-play' })
-  await ui.drawn()
-  expect(await ui.find({ type: 'Button', key: 'approve-yes' })).toBeDefined()
-  await ui.unmount()
-})
-
-test('the Office pictures are images by default; the picture switch draws them as frames, and back', async ($, on) => {
-  mock.clock(on)
-  const ui = (await $.ui.mount({ ...PANE, surface: 'desktop' } as never)) as unknown as Ui
-  await ui.drawn()
-  await ui.press({ key: 'tab-office' })
-  await ui.drawn()
-  const images = await ui.findAll({ type: 'Svg' })
-  expect(images.length).toBe(FRAME_REGIONS.length)
-  for (const s of images) expect(s.props.isInteractive).toBe(undefined)
-  await ui.press({ key: 'office-picture' })
-  await ui.drawn()
-  for (const s of await ui.findAll({ type: 'Svg' })) expect(s.props.isInteractive).toBe(true)
-  expect(await ui.find({ type: 'Button', key: 'office-step' })).toBe(undefined)
-  await ui.press({ key: 'office-picture' })
-  await ui.drawn()
-  for (const s of await ui.findAll({ type: 'Svg' })) expect(s.props.isInteractive).toBe(undefined)
-  await ui.unmount()
-})
-
-test('in image mode the walk-step switch cycles glide, 3, 4 and 8 pixels', async ($, on) => {
-  mock.clock(on)
-  const ui = (await $.ui.mount({ ...PANE, surface: 'desktop' } as never)) as unknown as Ui
-  await ui.drawn()
-  await ui.press({ key: 'tab-office' })
-  await ui.drawn()
-  const labels: string[] = []
-  for (let i = 0; i < 4; i++) {
-    labels.push(String((await ui.find({ type: 'Button', key: 'office-step' }))?.props.label))
-    await ui.press({ key: 'office-step' })
-    await ui.drawn()
-  }
-  expect(labels).toEqual(['Walk: glide', 'Walk: 3px steps', 'Walk: 4px steps', 'Walk: 8px steps'])
-  await ui.unmount()
 })
 
 test('the CRT shows the head the main chat, and a worker or a taken note the chat of whoever took it, finished or not', () => {
