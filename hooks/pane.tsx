@@ -5,7 +5,6 @@ import { crtSource, demoMessages, nextFloor, selectionName } from './office/offi
 import type { OfficeData } from './office/office'
 import { CHANGES, DEMO_SECONDS, demoState } from './office/demo'
 import { buildPeople } from './office/people'
-import type { Person } from './office/people'
 import type { Seat, Track } from './office/anim'
 import { parseTranscript, transcriptCandidates } from './office/transcript'
 import type { LedgerInfo } from './office/ledgerwall'
@@ -78,12 +77,6 @@ export async function readCrt(h: Host, src: ReturnType<typeof crtSource>) {
   } catch {
     return null
   }
-}
-
-/** A steering note from the CRT goes to the main chat, addressed to the person picked. */
-export async function steerOffice(h: Host, p: Person | undefined, note: string) {
-  const to = p === undefined || p.id === 'head' ? '' : `Steering note for ${p.name}${p.agentId === undefined ? '' : ` (agent ${p.agentId})`}: `
-  await h.prompt.submit({ text: `${to}${note}`, asUser: true })
 }
 
 /** The real board as the Office sees it: the plan's (or shared board's) items and the people working them. Reads only. */
