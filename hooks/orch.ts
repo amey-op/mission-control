@@ -1,3 +1,4 @@
+import { memoToolSpec } from './memo'
 
 import type { Board, Item, ShipRun, TierName } from '../types'
 import { NO_AI_CREDIT, ROLES, TIERS, approvedText, briefFor, reviewBriefFor, tierModel, estimateSavings, parallelism, validatePlan, reviewWake } from './board'
@@ -348,6 +349,7 @@ export async function registerOrchestration(h: Host) {
     },
     isDeferred: true,
   })
+  await h.tool.register({ ...memoToolSpec, isDeferred: true } as never)
   await h.tool.register({
     name: 'ship_checks',
     description: 'Mission Control /ship only. After the last item is accepted, run the project checks once on the merged result and report them here: ok true/false and a one-line summary. Moves the run from integrate to done (or integrate-failed).',
@@ -415,7 +417,8 @@ export async function recordTurnUsage(h: OrchHost, e: { agentId?: string; usage?
   if (!e.usage) return
   try {
     const b = await h.st.board.get()
-    const tag = agentTagFor(b, e.agentId)
+    const types = Object.fromEntries(((await h.st.agents?.get().catch(() => [])) ?? []).map(a => [a.id, a.type]))
+    const tag = agentTagFor(b, e.agentId, types)
     const role = b?.items.find(i => i.owner === e.agentId)?.role
     const s = sink ?? (await fileUsageSink(h))
     const setAt = (await h.bud?.budget.get())?.setAt

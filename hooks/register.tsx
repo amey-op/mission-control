@@ -1,3 +1,4 @@
+import { routeMemo, type Memo } from './memo'
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
@@ -361,6 +362,7 @@ export const register: Register = on => {
 
   on('tool.call', { tool: 'mcp__mission-control__review' }, async ($, e) => reviewCommand(host($), e))
 
+  on('tool.call', { tool: 'mcp__mission-control__memo' as never }, async ($: EngineInterface, e: unknown) => memoCommand($, e))
   on('tool.call', { tool: 'mcp__mission-control__ship_checks' as never }, async ($: EngineInterface, e: unknown) => shipChecksCommand(host($), e))
 
   on('tool.call', { tool: 'mcp__mission-control__board_status' }, async $ => {
@@ -822,4 +824,26 @@ ${budgetLine}` : ''), scope: 'session' })
       </Box>
     )
   })
+}
+
+
+/** The memo tool: keep the memo (last 200 in $.store 'memos') and send it to the role's live agent when one is known. */
+async function memoCommand($: EngineInterface, e: unknown) {
+  const input = e as { to?: unknown; text?: unknown }
+  const to = String(input.to ?? 'lead').trim() || 'lead'
+  const text = String(input.text ?? '').trim()
+  if (text === '') return { result: 'Empty memo; nothing stored.' }
+  const memos = ((await $.store.get('memos')) as Memo[] | undefined) ?? []
+  const ids = ((await $.store.get('roleIds')) as Record<string, string> | undefined) ?? {}
+  const out = routeMemo(memos, { from: 'lead', to, text, at: await $.clock.now() }, ids)
+  await $.store.set('memos', out.memos)
+  if (out.send) {
+    try {
+      await $.session.send(out.send)
+      return { result: `Memo delivered to ${to}.` }
+    } catch {
+      return { result: `Memo stored for ${to}; delivery failed.` }
+    }
+  }
+  return { result: `Memo stored for ${to} (no live agent for that role yet).` }
 }
