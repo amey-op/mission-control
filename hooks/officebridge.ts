@@ -47,7 +47,7 @@ export async function officeTick(h: OfficeBridgeHost) {
       board: items.map(i => ({ id: i.id, title: i.title, status: i.status, tier: i.tier, ...(i.role ? { role: i.role } : {}), ...(i.owner ? { owner: i.owner } : {}) })),
       phase: ship?.phase ?? board?.state ?? 'idle',
       budget: (await budgetProtocolLine(h)) ?? '',
-      workers: items.filter(i => i.status === 'doing' && i.owner).map(i => ({ id: i.owner as string, item: i.id, status: i.status })),
+      workers: items.filter(i => i.status === 'doing' && i.owner).map(i => ({ id: i.owner as string, label: i.role ?? `${i.tier} worker`, item: i.id, status: i.status })),
       ...(board !== null && board.state === 'proposed'
         ? { plan: { goal: board.goal, items: items.map(i => ({ id: i.id, title: i.title, tier: i.tier, size: i.size ?? 'M' })), estimateUsd: estimateUsd(items) } }
         : {}),
