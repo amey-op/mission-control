@@ -121,7 +121,7 @@ function submitSoon($: EngineInterface, text: string) {
 }
 
 /** The circuit breaker on a worker's tool call: record it, and act once per new verdict. steer messages the worker,
- *  limit tells the lead, stop (only with allowStop) makes every later call of that worker refused. */
+ *  limit tells the lead, tierDown asks the lead to redo the item a tier cheaper, stop (only with allowStop) makes every later call of that worker refused. */
 async function breakerCheck($: EngineInterface, agentId: string, tool: string, input: Record<string, unknown>, ok: boolean, text: string) {
   const at = await $.clock.now()
   const inputKey = JSON.stringify(input).slice(0, 300)
@@ -129,15 +129,21 @@ async function breakerCheck($: EngineInterface, agentId: string, tool: string, i
   const tokens = Math.ceil((inputKey.length + text.length) / 4)
   await update($, breakerAtom, x => ({ ...x, calls: [...x.calls, { agentId, tool, inputKey, ok, tokens, at }].slice(-400) }))
   const st = await read($, breakerAtom)
-  const d = breakerReport(st.calls, st.budgets)[agentId]
+  // the worker's tier lets the ladder drop it a tier before stopping it; stop stays opt-in (allowStop: true)
+  const board = await read($, boardAtom)
+  const tiers = Object.fromEntries((board?.items ?? []).filter(i => i.owner && (i.tier === 'opus' || i.tier === 'sonnet' || i.tier === 'haiku')).map(i => [i.owner as string, i.tier as 'opus' | 'sonnet' | 'haiku']))
+  const d = breakerReport(st.calls, { ...st.budgets, tiers, allowStop: st.budgets.allowStop === true })[agentId]
   if (d === undefined || d.verdict === 'none' || st.acted[agentId] === d.verdict) return
   await update($, breakerAtom, x => ({ ...x, acted: { ...x.acted, [agentId]: d.verdict } }))
-  const item = (await read($, boardAtom))?.items.find(i => i.owner === agentId)
+  const item = board?.items.find(i => i.owner === agentId)
   const who = item ? `the worker on ${item.id}` : `agent ${agentId}`
   if (d.verdict === 'steer') {
     await $.session.send({ to: { agentId }, text: `Mission Control: you look stuck (${d.reason}). ${d.steer ?? STEER_TEXT} (If you are re-running a check on purpose after a fix, carry on.)` })
   } else if (d.verdict === 'limit') {
     submitSoon($, `Mission Control breaker: ${who} is still stuck (${d.reason}) after a warning. Give it no new work; when it hands off, rework it with clear notes or escalate it.`)
+  } else if (d.verdict === 'tierDown') {
+    $.ui.toast(`Mission Control: ${who} is stuck; drop it to ${d.tier}.`)
+    submitSoon($, `Mission Control breaker: ${who} is still stuck (${d.reason}) after a limit. Let it hand off, then rework ${item ? item.id : 'its item'} on the cheaper tier ${d.tier} with clear notes instead of spending more on it.`)
   } else {
     $.ui.toast(`Mission Control stopped ${who} (${d.reason}).`)
     submitSoon($, `Mission Control breaker stopped ${who} (${d.reason}): its tool calls are refused from now on. Review or escalate the item.`)
