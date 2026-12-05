@@ -196,17 +196,20 @@ function host($: EngineInterface): RuntimeHost {
     prompt: { submit: a => $.prompt.submit(a) },
     submitSoon: text => submitSoon($, text),
     wakeAck: {
+      // keyed by chat, and tied to the current plan's goal, so another chat's or an older plan's ack never hides a hand-off
       get: async () => {
         try {
-          const v = await $.store.get('wakeAck')
-          if (typeof v === 'string') return v
+          const goal = (await read($, boardAtom))?.goal ?? ''
+          const v = (await $.store.get(`wakeAck:${await $.session.id()}`)) as { goal?: string; sig?: string } | undefined
+          if (v && typeof v.sig === 'string') return v.goal === goal ? v.sig : ''
         } catch {}
         return wakeAckMem
       },
       set: async sig => {
         wakeAckMem = sig
         try {
-          await $.store.set('wakeAck', sig)
+          const goal = (await read($, boardAtom))?.goal ?? ''
+          await $.store.set(`wakeAck:${await $.session.id()}`, { goal, sig })
         } catch {}
       },
     },
