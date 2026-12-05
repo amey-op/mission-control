@@ -87,3 +87,10 @@ test('budget line', () => {
   expect(budgetLine(b, rd(22, 5), 4.1, 3_200_000, T0)).toBe('5h 12/30 pts, week 3/10 pts, $4.10, 3.2M tok')
   expect(budgetLine(startBudget({ week: 10 }, rd(0, 0), T0), rd(0, 1), undefined, 900, T0)).toBe('week 1/10 pts, 900 tok')
 })
+
+test('a budget set before any reading takes its baseline from the first reading', () => {
+  const b0 = startBudget({ fiveHour: 15 }, undefined, 0)
+  expect(spent(b0, [{ kind: 'five_hour', percentUsed: 67 }], 1).fiveHour).toBe(0)
+  const b1 = observe(b0, [{ kind: 'five_hour', percentUsed: 67 }], 1)
+  expect(spent(b1, [{ kind: 'five_hour', percentUsed: 70 }], 2).fiveHour).toBe(3)
+})
