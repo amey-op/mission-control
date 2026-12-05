@@ -384,12 +384,14 @@ export async function registerOrchestration(h: Host) {
 }
 
 /** Who ran a turn, from the board: no agentId is the lead; an item's owner is its worker, its reviewerAgent its reviewer. */
-export function agentTagFor(b: Board | null, agentId: string | undefined): AgentTag {
+export function agentTagFor(b: Board | null, agentId: string | undefined, types?: Readonly<Record<string, string>>): AgentTag {
   if (agentId === undefined) return { kind: 'lead', id: '' }
   const w = b?.items.find(i => i.owner === agentId)
   if (w) return { kind: 'worker', id: w.id, ...(w.role ? { role: w.role } : {}) }
   const r = b?.items.find(i => i.reviewerAgent === agentId)
   if (r) return { kind: 'reviewer', id: r.id }
+  const type = types?.[agentId]
+  if (type) return { kind: 'role', id: type.replace(/^mission-control:/, '') }
   return { kind: 'other', id: agentId }
 }
 

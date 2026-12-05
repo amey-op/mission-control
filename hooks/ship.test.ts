@@ -94,3 +94,12 @@ test('shipSkillText names the skill and quotes the arguments', () => {
   expect(t).toContain('mission-control:ship')
   expect(t).toContain('"$65 a \\"fun\\" site"')
 })
+
+test('report line shows estimate, actual and the top three agents by cost', () => {
+  const e = (usd: number) => ({ turns: 1, tokens: 1, usd })
+  const actual = { byAgent: { lead: e(1), 'role:scout': e(0.2), 'worker:a': e(2), 'reviewer:a': e(0.5) }, byPhase: {}, usd: 3.7, tokens: 4, turns: 4 }
+  const r = shipReport('g', [item('a', 'done')], { estimate: 3, actual })
+  expect(r).toContain('Cost: estimated $3.00, actual $3.70.')
+  expect(r).toContain('Top agents by cost: worker:a $2.00, lead $1.00, reviewer:a $0.50.')
+  expect(r).not.toContain('role:scout')
+})

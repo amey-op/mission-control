@@ -3,7 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import type { Board, Item } from '../types'
 import { type Budget, type LaterItem, type Reading, startBudget } from './budget'
 import { type UsageLog, emptyUsageLog, spentSince } from './usage'
-import { AUTO_APPROVE_MS, type OrchHost, approvePlan, budgetAllowsAuto, budgetProtocolLine, dispatchWithBudget, onMeasure, recordTurnUsage, runBudgetCommand, endOrchestration, maybeWake, rejectPlan, resetWake, scheduleAutoApprove, steerAgent } from './orch'
+import { AUTO_APPROVE_MS, agentTagFor, type OrchHost, approvePlan, budgetAllowsAuto, budgetProtocolLine, dispatchWithBudget, onMeasure, recordTurnUsage, runBudgetCommand, endOrchestration, maybeWake, rejectPlan, resetWake, scheduleAutoApprove, steerAgent } from './orch'
 
 const item = (over: Partial<Item> = {}): Item =>
   ({ id: 'a', title: 't', goal: 'g', files: ['x.ts'], deps: [], tier: 'sonnet', size: 'S', check: 'c', status: 'review', rework: 0, notes: '', ...over }) as Item
@@ -179,4 +179,13 @@ test('usage rows carry the run id and the budget setAt', async () => {
   expect(log.rows?.[1]?.runId).toBe('plan:5')
   expect(log.rows?.[0]?.budgetSetAt).toBe(T0)
   expect(spentSince(log, T0).tokens).toBe(30)
+})
+
+test('agentTagFor names role agents by subagent type', () => {
+  const types = { s1: 'mission-control:scout', e1: 'Explore' }
+  expect(agentTagFor(null, 's1', types)).toEqual({ kind: 'role', id: 'scout' })
+  expect(agentTagFor(null, 'e1', types)).toEqual({ kind: 'role', id: 'Explore' })
+  expect(agentTagFor(null, 'zz', types)).toEqual({ kind: 'other', id: 'zz' })
+  expect(agentTagFor(null, undefined, types)).toEqual({ kind: 'lead', id: '' })
+  expect(agentTagFor(null, 's1')).toEqual({ kind: 'other', id: 's1' })
 })
