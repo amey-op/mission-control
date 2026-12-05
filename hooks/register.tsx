@@ -20,7 +20,7 @@ import { isStaleWake, withoutPastes } from './paste'
 import { autoApprove, estimateUsd, shipReport, shipSkillText, typedShip } from './ship'
 import { C } from './theme'
 import { BIG_AT, BROWSE_TEXT, FIND_SKILLS_TEXT, HEAVY_TEXT, PLAN_FIRST_PREFIX, PLAN_TEXT, RESEARCH_TEXT, addUsage, detectIntent, findOneText, fmtTokens, fmtUsd, isBrowserTool, labelFor, ledgerMarkdown, migrateHistory, newTask, parseFrontmatter, recommend, scoreBigness, summarizeBrowserCall } from './lib'
-import { approvePlan, askReviewer, closeOutBoard, endOrchestration, maybeWake, registerOrchestration, rejectPlan, removeItem, resetWake, setItem, startWorker } from './orch'
+import { approvePlan, askReviewer, recordTurnUsage, closeOutBoard, endOrchestration, maybeWake, registerOrchestration, rejectPlan, removeItem, resetWake, setItem, startWorker } from './orch'
 import { SAID_FIELDS, officeData, officeEnabled, playDemo, refreshFloor, steerOffice, stopDemo } from './pane'
 import { type Host, PANE, addSharedItem, ensureProjectConfig, finishCurrentTask, handoffShared, homeOf, joinBoard, leaveBoard, openPane, pollShared, postEvent, publishPlan, setGit, setOrchestrate, sharedStatus, startShared } from './shared'
 
@@ -704,6 +704,7 @@ export const register: Register = on => {
     const usage = r.usage
 
     if (usage) {
+      await recordTurnUsage(host($), { agentId: e.agentId, usage }, (await read($, shipAtom))?.phase)
       await update($, taskAtom, t => (t === null ? t : addUsage(t, !isMain, usage)))
       if (e.agentId !== undefined) {
         const id = e.agentId

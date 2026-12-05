@@ -81,3 +81,78 @@ export function scanFiles(files: Readonly<Record<string, string>>): UsageRow[] {
   }
   return [...acc.values()].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : a.chat < b.chat ? -1 : a.chat > b.chat ? 1 : 0))
 }
+
+// ---------- per agent and /ship phase, from turn.complete rows ----------
+
+export const USAGE_PHASES = ['scout', 'plan', 'build', 'review', 'polish', 'integrate', 'report'] as const
+export type UsagePhase = (typeof USAGE_PHASES)[number]
+
+/** Who ran the turn: the lead (main loop), a worker or reviewer (a subagent), with its board item and role if known. */
+export type AgentTag = { kind: 'lead' | 'worker' | 'reviewer' | 'other'; id: string; role?: string }
+
+export type TurnUsageIn = {
+  input_tokens: number
+  output_tokens: number
+  cache_read_input_tokens: number
+  cache_creation_input_tokens: number
+  model: string
+}
+
+export type UsageEntry = { turns: number; tokens: number; usd: number }
+export type UsageLog = { byAgent: Record<string, UsageEntry>; byPhase: Record<string, UsageEntry> }
+
+export const emptyUsageLog = (): UsageLog => ({ byAgent: {}, byPhase: {} })
+
+/** /ship phase to usage phase. approve is still planning; done and stopped take no usage. */
+export function phaseOf(ship: string | undefined, role?: string): UsagePhase | undefined {
+  const p = ship === 'approve' ? 'plan' : ship
+  const found = USAGE_PHASES.find(x => x === p)
+  if (found === 'build' && role === 'polish') return 'polish'
+  return found
+}
+
+// USD per million tokens: input, output. Cache read is 0.1x input, cache write 1.25x. An estimate; unknown models cost 0.
+const PRICE: readonly (readonly [string, number, number])[] = [
+  ['opus', 15, 75],
+  ['sonnet', 3, 15],
+  ['haiku', 1, 5],
+]
+
+export function turnUsd(u: TurnUsageIn): number {
+  const m = u.model.toLowerCase()
+  const p = PRICE.find(x => m.includes(x[0]))
+  if (!p) return 0
+  const [, inp, out] = p
+  return (u.input_tokens * inp + u.output_tokens * out + u.cache_read_input_tokens * inp * 0.1 + u.cache_creation_input_tokens * inp * 1.25) / 1e6
+}
+
+export const agentKey = (a: AgentTag): string => (a.kind === 'lead' ? 'lead' : `${a.kind}:${a.id}${a.role ? `/${a.role}` : ''}`)
+
+const bump = (m: Record<string, UsageEntry>, key: string, tokens: number, usd: number): Record<string, UsageEntry> => {
+  const e = m[key] ?? { turns: 0, tokens: 0, usd: 0 }
+  return { ...m, [key]: { turns: e.turns + 1, tokens: e.tokens + tokens, usd: e.usd + usd } }
+}
+
+/** Add one turn.complete row to the log under its agent and phase. */
+export function recordTurn(log: UsageLog, agent: AgentTag, phase: UsagePhase | undefined, u: TurnUsageIn): UsageLog {
+  const tokens = u.input_tokens + u.output_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens
+  const usd = turnUsd(u)
+  return {
+    byAgent: bump(log.byAgent, agentKey(agent), tokens, usd),
+    byPhase: phase ? bump(log.byPhase, phase, tokens, usd) : log.byPhase,
+  }
+}
+
+export function formatUsageLog(log: UsageLog): string {
+  const lines = (m: Record<string, UsageEntry>) =>
+    Object.keys(m)
+      .sort()
+      .map(k => `  ${k}: ${m[k]!.tokens} tokens, $${m[k]!.usd.toFixed(2)}, ${m[k]!.turns} turns`)
+  return ['By agent', ...lines(log.byAgent), 'By phase', ...lines(log.byPhase)].join('\n')
+}
+
+/** What orch.ts needs from the host to keep the log; register.tsx builds it from `$`. */
+export type UsageSink = {
+  read: () => Promise<UsageLog>
+  write: (log: UsageLog) => Promise<unknown>
+}

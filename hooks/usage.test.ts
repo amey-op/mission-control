@@ -51,3 +51,37 @@ test('lastDays keeps the window only', () => {
   expect(sumTotal(lastDays(rows, '2026-10-05', 2))).toBe(2)
   expect(sumTotal(lastDays(rows, '2026-10-05', 5))).toBe(3)
 })
+
+import { agentKey, emptyUsageLog, formatUsageLog, phaseOf, recordTurn } from './usage'
+
+const u = (i: number, o: number, model = 'claude-sonnet-4') => ({
+  input_tokens: i,
+  output_tokens: o,
+  cache_read_input_tokens: 0,
+  cache_creation_input_tokens: 0,
+  model,
+})
+
+test('a turn.complete row lands under its agent and phase', () => {
+  let log = emptyUsageLog()
+  log = recordTurn(log, { kind: 'worker', id: 'W0-1', role: 'builder' }, 'build', u(1000, 500))
+  log = recordTurn(log, { kind: 'lead', id: '' }, 'build', u(10, 10))
+  log = recordTurn(log, { kind: 'worker', id: 'W0-1', role: 'builder' }, 'build', u(1000, 500))
+  const w = log.byAgent[agentKey({ kind: 'worker', id: 'W0-1', role: 'builder' })]!
+  expect(w.turns).toBe(2)
+  expect(w.tokens).toBe(3000)
+  expect(log.byAgent['lead']!.tokens).toBe(20)
+  expect(log.byPhase['build']!.tokens).toBe(3020)
+  expect(log.byPhase['scout']).toBe(undefined)
+  expect(w.usd).toBeGreaterThan(0)
+})
+
+test('phases map from ship phases; no phase leaves byPhase alone', () => {
+  expect(phaseOf('approve')).toBe('plan')
+  expect(phaseOf('done')).toBe(undefined)
+  expect(phaseOf('build', 'polish')).toBe('polish')
+  const log = recordTurn(emptyUsageLog(), { kind: 'lead', id: '' }, undefined, u(1, 1, 'mystery'))
+  expect(Object.keys(log.byPhase).length).toBe(0)
+  expect(log.byAgent['lead']!.usd).toBe(0)
+  expect(formatUsageLog(log)).toContain('lead: 2 tokens')
+})
