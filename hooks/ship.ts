@@ -1,5 +1,6 @@
 import type { Item, TierName } from './board'
 import { fmtUsd } from './lib'
+import type { RunSummary } from './usage'
 
 /** /ship <goal>: one command that drives the existing orchestrate flow (propose_plan, dispatch, per-hand-off review). */
 export type ShipPhase = 'scout' | 'plan' | 'approve' | 'build' | 'review' | 'integrate' | 'integrate-failed' | 'report' | 'done' | 'stopped'
@@ -103,12 +104,20 @@ export const autoApprove = (limitUsd: number | undefined, estimate: number): boo
   limitUsd !== undefined && Number.isFinite(limitUsd) && limitUsd > 0 && estimate < limitUsd
 
 /** The closing report: what shipped, what it cost against the estimate, and what is left. */
-export function shipReport(goal: string, items: readonly Item[], opts: { estimate?: number; actualUsd?: number } = {}): string {
+export function shipReport(goal: string, items: readonly Item[], opts: { estimate?: number; actualUsd?: number; actual?: RunSummary } = {}): string {
   const done = items.filter(i => i.status === 'done')
   const open = items.filter(i => i.status !== 'done')
   const lines = [`Shipped: ${goal}`, `${done.length} of ${items.length} items done.`]
   for (const i of done) lines.push(`- ${i.id} (${i.tier}): ${i.handoff?.summary ?? i.title}`)
   if (open.length) lines.push(`Left open: ${open.map(i => `${i.id} (${i.status})`).join(', ')}`)
+  if (opts.actual) {
+    lines.push(`Cost: ${opts.estimate !== undefined ? `estimated ${fmtUsd(opts.estimate)}, ` : ''}actual ${fmtUsd(opts.actual.usd)}.`)
+    const top = Object.entries(opts.actual.byAgent)
+      .sort((a, b) => b[1].usd - a[1].usd || (a[0] < b[0] ? -1 : 1))
+      .slice(0, 3)
+    if (top.length) lines.push(`Top agents by cost: ${top.map(([k, e]) => `${k} ${fmtUsd(e.usd)}`).join(', ')}.`)
+    return lines.join('\n')
+  }
   const cost = [
     opts.actualUsd !== undefined ? `spent ${fmtUsd(opts.actualUsd)}` : '',
     opts.estimate !== undefined ? `estimated ${fmtUsd(opts.estimate)}` : '',

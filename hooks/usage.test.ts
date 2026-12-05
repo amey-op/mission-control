@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { byChat, byDay, byProject, lastDays, scanFiles, sumTotal, type UsageRow } from './usage'
+import { byChat, byDay, byProject, lastDays, runSummary, scanFiles, sumTotal, type UsageRow } from './usage'
 
 const line = (id: string, ts: string, u: [number, number, number, number]) =>
   JSON.stringify({
@@ -84,4 +84,16 @@ test('phases map from ship phases; no phase leaves byPhase alone', () => {
   expect(Object.keys(log.byPhase).length).toBe(0)
   expect(log.byAgent['lead']!.usd).toBe(0)
   expect(formatUsageLog(log)).toContain('lead: 2 tokens')
+})
+
+test('runSummary totals one run by agent and phase', () => {
+  const row = (runId: string, agent: string, phase: string | undefined, tokens: number, usd: number) => ({ at: 1, runId, agent, ...(phase ? { phase } : {}), tokens, usd })
+  const log = { byAgent: {}, byPhase: {}, rows: [row('r1', 'lead', 'plan', 10, 1), row('r1', 'role:scout', 'scout', 5, 0.5), row('r1', 'lead', 'build', 20, 2), row('r2', 'lead', 'plan', 99, 9)] }
+  const s = runSummary(log, 'r1')
+  expect(s.turns).toBe(3)
+  expect(s.tokens).toBe(35)
+  expect(Math.round(s.usd * 100)).toBe(350)
+  expect(s.byAgent.lead).toEqual({ turns: 2, tokens: 30, usd: 3 })
+  expect(s.byPhase.scout!.tokens).toBe(5)
+  expect(runSummary(log, 'none').turns).toBe(0)
 })

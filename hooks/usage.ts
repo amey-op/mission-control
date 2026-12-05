@@ -88,7 +88,7 @@ export const USAGE_PHASES = ['scout', 'plan', 'build', 'review', 'polish', 'inte
 export type UsagePhase = (typeof USAGE_PHASES)[number]
 
 /** Who ran the turn: the lead (main loop), a worker or reviewer (a subagent), with its board item and role if known. */
-export type AgentTag = { kind: 'lead' | 'worker' | 'reviewer' | 'other'; id: string; role?: string }
+export type AgentTag = { kind: 'lead' | 'worker' | 'reviewer' | 'role' | 'other'; id: string; role?: string }
 
 export type TurnUsageIn = {
   input_tokens: number
@@ -109,6 +109,26 @@ export const MAX_LOG_ROWS = 2000
 export function spentSince(log: UsageLog, setAt: number): { tokens: number; usd: number } {
   const rows = (log.rows ?? []).filter(r => r.budgetSetAt === setAt)
   return { tokens: rows.reduce((n, r) => n + r.tokens, 0), usd: rows.reduce((n, r) => n + r.usd, 0) }
+}
+
+export type RunSummary = { byAgent: Record<string, UsageEntry>; byPhase: Record<string, UsageEntry>; usd: number; tokens: number; turns: number }
+
+/** Totals for one run, from the rows that carry its runId. */
+export function runSummary(log: UsageLog, runId: string): RunSummary {
+  const out: RunSummary = { byAgent: {}, byPhase: {}, usd: 0, tokens: 0, turns: 0 }
+  const add = (m: Record<string, UsageEntry>, k: string, r: UsageRowOut) => {
+    const e = m[k] ?? { turns: 0, tokens: 0, usd: 0 }
+    m[k] = { turns: e.turns + 1, tokens: e.tokens + r.tokens, usd: e.usd + r.usd }
+  }
+  for (const r of log.rows ?? []) {
+    if (r.runId !== runId) continue
+    add(out.byAgent, r.agent, r)
+    if (r.phase) add(out.byPhase, r.phase, r)
+    out.usd += r.usd
+    out.tokens += r.tokens
+    out.turns += 1
+  }
+  return out
 }
 
 export const emptyUsageLog = (): UsageLog => ({ byAgent: {}, byPhase: {} })
