@@ -1,58 +1,136 @@
 # Mission Control: Office
 
-A [Claude Code](https://claude.com/claude-code) plugin that adds a live control surface to a session, and a pixel-art **Office** view where each agent is a character who sits at a desk, walks between rooms and hands work to a reviewer.
+A [Claude Code](https://claude.com/claude-code) plugin that adds a control surface to a session: a band above the prompt, a pane with the plan and the agents, a shared board, a cost ledger, a usage tab, and an **Office** view where each agent is a person at a desk.
 
-> **Status: the Office is built** (wave 8: six desks, doors, a board-driven raised hand and stamp, mount tests). The last step is the maintainer's acceptance. See [docs/DESIGN.md](docs/DESIGN.md) for the plan and [docs/DECISIONS.md](docs/DECISIONS.md) for the reasons behind it.
+> **Status:** the Office is built. Maintainer acceptance is pending. See [docs/DESIGN.md](docs/DESIGN.md) for the design and [docs/DECISIONS.md](docs/DECISIONS.md) for the reasons behind the choices.
 
 ## What it does
 
 | Part | What you get |
 |---|---|
 | **Band** | A row above the prompt: status, running agents, plan advice, pinned skills, toggles. |
-| **Pane** | Tabs for Work (plan, subagents, browser activity), Board, Skills and Ledger. |
-| **Orchestrator** (opt-in) | The model proposes a plan, you edit and approve it, then cheap-to-expensive workers (haiku, sonnet, opus) run in parallel and hand work back for review. Roles can be attached to plan items. |
-| **Shared board** | Several chats share one plan board through plain files; items can be claimed, assigned, handed off and reviewed. |
+| **Pane** | Tabs for Work, Board, Skills, Ledger, Usage, Office and Whiteboard. |
+| **Orchestrate** (opt-in) | Claude proposes a plan. You approve it, then workers in tiers (haiku, sonnet, opus) run in parallel and hand work back for review. |
+| **/ship** | One run: three directions from a scout, you pick one, a plan, workers build, a critic reviews visible work, checks, then a report. |
+| **Role agents** | Seven specialised agents (planner, scout, researcher, critic, writer, social, thinker) that the plan and the run can use. |
+| **Budget and Usage** | Caps for the five-hour and weekly plan windows, with a pace reading. |
+| **Shared board** | Several chats share one plan board through plain files. Items can be claimed, handed off and reviewed. |
 | **Ledger** | Cost, tokens and time per task, with an orchestrated-versus-inline comparison. |
-| **Skills** | Click-to-insert skills and skills.sh discovery. |
-| **Git rule** | Choose what the orchestrator may do with git, including one branch and pull request per accepted item. |
-| **Office** (desktop only) | A new **Office** tab in the pane. See below. |
+| **Git rule** | Choose what the orchestrator may do with git, including one branch and pull request per item. |
+| **Office** (desktop only) | A pixel-art view of the run, in the pane and as a separate app. |
 
-### The Office tab
+## Install
 
-The Office draws a portrait floor (as three stacked pictures that read as one, so each has its own size limit) in a three-quarter top-down view, in four rooms, each with its own job:
+1. Clone this repository.
+2. Add the folder to `CLAUDE_CODE_PLUGIN_DIRS` in the `env` block of `~/.claude/settings.json`. Use an absolute path.
+3. Start a new Claude Code session. The band appears above the prompt. `/mc` opens the pane.
 
-- **Work floor**: six desks in two rows of three (a desk screen is lit while its owner works), a whiteboard of plan notes, a five-bin progress terminal and a coffee corner, where a worker has a coffee after an item is accepted.
-- **Head's office**: management. The lead (your main chat) sits here; while a plan waits for your approval, Milchick presents it here; a worker whose item is sent to a stronger tier is called in here; a wall display shows the run's cost, tokens, items done and minutes.
-- **Reviewer's room**: checking. Every handed-off item's folder goes to Ms. Casey's inbox; her bubble says which item she is reviewing.
-- **Break room**: only for work sent back. The worker reads the review notes there, with Milchick standing over them.
+Claude Code generates the `claude-code` type definitions in `.claude-plugin/types/` itself. They are not part of this repository.
 
-Orchestrator events become movement. A plan appears as faded notes with Approve and Reject. A dispatch sends a worker to a desk. A hand-off carries a folder to the reviewer. An accepted item gets a stamp and moves to Done, and the progress bar rises. Doors open as people pass and close after them. Everyone has a name plate, and a bubble with what they are doing ('< reading SPEC.md', '$ running tests', 'awaiting review', 'done ✓'). The pictures cannot take clicks, so selecting a person uses the roster under the floor ('Click someone to see what they are doing'); the picked person gets an arrow on the floor, and the speech panel shows their conversation. Each item is reviewed as soon as its worker hands it off, without waiting for the rest of the batch.
+## Quick start
 
-Animation is always on.
+1. Turn on Orchestrate from the band, or set `"orchestrate": true` in the project's `.mission-control.json`.
+2. Run `/ship <goal>` for a full run, or ask for a plan in chat and approve it.
+3. Watch the run in the Work tab, the Board tab or the Office tab. Check cost in the Ledger and Usage tabs.
 
-**Play demo** and **Stop demo** in the Office tab run a scripted 60-second sequence through the whole life of a plan, without touching the real board. Use it to see the Office before any work is running.
+To see the Office before any work runs, open the Office tab and press **Play demo**. It runs a scripted 60-second sequence and does not touch the real board.
 
-### The Whiteboard tab
+## Commands
 
-Next to the Office tab, the **Whiteboard** tab shows the plan's sticky notes (To do, Doing, Review, Done) and the five-bin refinement terminal at a readable size, with Approve and Reject while a plan waits. They live on their own tab so the floor can use the whole width of the pane.
+| Command | What it does |
+|---|---|
+| `/mc` | Open the Mission Control pane. |
+| `/ledger` | Open the ledger. |
+| `/board join <name>`, `leave`, `add <title>`, `publish` | Use the shared board. |
+| `/mc-project` | Apply the folder's `.mission-control.json` (board, Orchestrate, git rule, budgets, ship limit). |
+| `/research <topic>` | Research a topic with parallel subagents. |
+| `/browse <site and goal>` | Browse a site, one tab per site. |
+| `/mc-spawn [type] <task>` | Start a subagent. Type is Explore, general-purpose or Plan. |
+| `/ship [$limit] <goal>` or `/ship stop` | Run the scout, plan, build, review and report cycle. The optional `$limit` is the auto-approve limit in USD. |
+| `/budget 5h <n>% week <n>%`, `off`, `later <text>` | Set or clear the plan-window caps, or park a task to resume later. Typed only; it is not in the command menu. |
 
-### Switching the Office off
+## Orchestrate and worker tiers
 
-Add this to `~/.claude/settings.json`:
+When Orchestrate is on, the lead proposes a plan with `propose_plan`. Each item has a size (S, M or L), exact files, dependencies, a check and a tier:
+
+- **haiku**: reading, searching and mechanical edits.
+- **sonnet**: normal build work. Visible builds are sonnet at least.
+- **opus**: hard debugging and hard creative or design work.
+
+Workers are started only by the plugin, through `dispatch`. They share one working tree and never run git. Up to a fixed number run in parallel. A hand-off is reviewed as soon as it arrives. Items that come back with changes go round again, up to a rework cap.
+
+A plan is approved by the plugin when its estimate is under the run's limit. Otherwise you approve it. The default limit is in `SHIP_LIMIT_USD` in `hooks/board.ts`, and a project can change it with `shipLimitUsd`.
+
+## /ship
+
+`/ship` runs in four steps:
+
+1. **Scout.** The scout role gives three distinct directions (palette, type, layout and a reference). A file scout lists the likely files and risks. You pick one. If you do not answer, direction 1 is taken.
+2. **Plan.** The lead proposes items from the chosen direction. Visible build work goes to sonnet or opus. A polish item follows each build.
+3. **Review.** For visible work, the critic role scores the hand-off out of 10, lists numbered defects and gives a verdict. Other hand-offs are checked by the reviewer.
+4. **Finish.** The project's checks run once on the merged result. `ship_checks` records the outcome, and the run ends with a report that includes the estimate against the actual cost.
+
+## Budget and the Usage tab
+
+`/budget` sets caps for the five-hour and weekly plan windows, for example `/budget 5h 30% week 10%`. The Usage tab shows each window's cap, what has been spent, and a pace of **ok**, **slow** or **stop**. `/budget off` clears the caps and the parked queue. `/budget later <text>` parks a task, to be picked up when the window has room again. Per-run usage is written to `~/.claude/boards/usage-log.json`, and the ship report reads from it.
+
+## Role agents
+
+| Role | Model | Use |
+|---|---|---|
+| planner | sonnet | Turns a direction into items: files, clashes, tiers, dependencies and checks. |
+| scout | sonnet | Proposes three distinct directions. |
+| researcher | haiku | Finds facts for a goal and returns short findings with sources. |
+| critic | sonnet | Independent check of a visible hand-off. Scores it and lists defects. |
+| writer | haiku | Writes README, docs and report prose in a plain style. Does not run git. |
+| social | haiku | Drafts posts from what shipped. Drafts only; never posts. |
+| thinker | opus | Weighs options and gives a second opinion. |
+
+The writer writes text only. The social role writes two variants per platform, names its sources and ends with `Draft only: post it yourself if you want it.` It has no posting tool. Posting is always your decision.
+
+## The Office
+
+The Office tab draws the run as a portrait floor in four rooms:
+
+- **Work floor**: six desks in two rows of three. A desk screen is lit while its worker is busy.
+- **Head's office**: the lead sits here. A plan waiting for approval is presented here. A worker sent up to a stronger tier is called in here. A wall display shows the run's cost, tokens, items done and minutes.
+- **Reviewer's room**: every handed-off item goes here for review.
+- **Break room**: only for work sent back. The worker reads the review notes here.
+
+Plan items appear as notes on the whiteboard, with Approve and Reject. An accepted item gets a stamp and moves to Done. Everyone has a name plate and a speech bubble with what they are doing. Click a person in the roster under the floor to see their conversation.
+
+**Whiteboard** is a separate tab with the plan's notes and the progress terminal at a readable size.
+
+To switch the Office off, add this to `~/.claude/settings.json`:
 
 ```json
 "office": { "enabled": false }
 ```
 
-With this set, the Office tab is not offered, and a pane that was last on the Office (or on the old groundwork tabs) opens on the Work tab instead. Any other value, or no setting, leaves the Office on. The Office is never shown in the terminal, whatever the setting.
+With this set, the Office tab is not offered. Any other value, or no setting, leaves it on. The Office is never shown in the terminal.
 
-## Install
+### The Office app
 
-1. Clone this repository.
-2. Point Claude Code at the folder by adding it to `CLAUDE_CODE_PLUGIN_DIRS` in the `env` block of `~/.claude/settings.json` (use an absolute path).
-3. Start a new Claude Code session. The band appears above the prompt; `/mc` opens the pane.
+`office-app/` is a separate page that shows the same run in a browser. Serve the folder over local http with any static file server, then open `index.html`. Opening the file directly will not load its data. Its tabs are Floor, Run, Inbox, Chats and Ledger. Add `?demo=1` to the address to use the built-in demo data.
 
-Claude Code generates the `claude-code` type definitions in `.claude-plugin/types/` itself. They are not part of this repository.
+The plugin writes the app's files to `~/.claude/boards/office`:
+
+- `state.json` and `state-<session>.json`: the current run for each chat, with `index.json` listing the chats.
+- `inbox/*.json`: commands from the app, such as approve, reject and steer. The plugin reads and runs them.
+
+## Git rule
+
+Set in the band, or in `.mission-control.json`:
+
+| Rule | What the lead may do |
+|---|---|
+| leave alone | Nothing with git. |
+| commit on this branch | Commit to the current branch. |
+| new branch | Create a branch and commit to it. |
+| new branch + PR | One branch and pull request for the run. |
+| branch + PR per item | One branch and pull request per accepted item. |
+
+Workers never run git. The lead puts only an item's files on its branch, and merges once the checks pass.
 
 ## Develop
 
@@ -62,27 +140,27 @@ claude plugin validate .
 npx -y -p typescript tsc -p . --noEmit --noUnusedLocals
 ```
 
-The first three must pass before a pull request is merged. The scene tests enforce the 131072-character limit per scene; `scripts/svgbudget.js` prints a rough size breakdown on a stand-in layout and is not a gate. See [CONTRIBUTING.md](CONTRIBUTING.md).
+The first three must pass before a pull request is merged. The scene tests enforce the 131072-character limit per scene. `scripts/svgbudget.js` prints a rough size breakdown and is not a gate. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ```
 .claude-plugin/plugin.json   plugin manifest
-hooks/register.tsx           entry: hooks, tools, pane, band, Office switch and demo
+commands/ship.md             the /ship command (a prompt)
+hooks/register.tsx           entry: hooks, commands, tools, pane, band, Office switch and demo
 hooks/board.ts, lib.ts       pure logic (plans, schedule, shared board, ledger)
+hooks/budget.ts, usage.ts    plan-window caps, pace and usage log
+hooks/roles/                 role agent prompts (one .md per role)
 hooks/ui/                    pane and band drawing
-hooks/office/                the Office: floor map, scene, people, animation, doors,
-                             whiteboard, progress, hotspots, demo, tests
-hooks/office/props/          furniture and door art
-hooks/office/sprites/        the nine characters
-theme/                       palette, cast, fonts and reference notes for the Severance look
-scripts/                     svgbudget.js (scene size), fontbake.js (font glyphs),
-                             tail-transcript.js (transcript reader)
+hooks/office/                the Office: floor map, scene, people, animation, demo, tests
+office-app/                  the Office as a browser app (static files)
+theme/                       palette, cast, fonts and reference notes for the retro office theme
+scripts/                     svgbudget.js, fontbake.js, tail-transcript.js
 types/index.d.ts             mod state types
-docs/                        design, decisions
+docs/                        design, reference, decisions
 ```
 
-## The theme, and what is not in this repository
+## The theme
 
-The Office is styled after the TV series *Severance* as a private fan trial. This project is **unofficial and unaffiliated** with Apple, Red Hour Films or anyone connected to the series; the series, its characters and the Lumon name belong to their owners. No stills, logos or fonts from the show are included. Everything the theme needs lives in `theme/` and in the character names used by `hooks/office/`, so it can be swapped for a neutral theme before any public release.
+The Office uses a retro office theme. It is an unofficial fan style, unaffiliated with any studio or rights holder. It uses no stills, logos or fonts from any production. The look lives in `theme/`, so it can be swapped for a neutral theme before any public release.
 
 ## Credits
 
