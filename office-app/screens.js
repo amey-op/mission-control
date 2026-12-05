@@ -1,0 +1,327 @@
+(function () {
+  'use strict';
+  var S = (window.OfficeScreens = window.OfficeScreens || {});
+
+  var css = [
+    '.of-grid{display:grid;gap:12px}',
+    '.of-tbl{width:100%;border-collapse:collapse;font-size:14px}',
+    '.of-tbl th{text-align:left;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--green-dk);border-bottom:2px solid var(--ink);padding:4px 8px 4px 0}',
+    '.of-tbl td{padding:8px 8px 8px 0;border-bottom:1px solid var(--line);vertical-align:top}',
+    '.of-tbl td.num,.of-tbl th.num{text-align:right;font-variant-numeric:tabular-nums;padding-right:0;padding-left:8px}',
+    '.of-tblwrap{overflow-x:auto}',
+    '.of-pill{display:inline-block;padding:0 8px;border:2px solid var(--green);color:var(--green-dk);font-size:12px;text-transform:uppercase;letter-spacing:.08em}',
+    '.of-pill.doing{background:var(--green-lt)}.of-pill.done{background:var(--green);color:var(--paper)}',
+    '.of-pill.review{border-color:var(--warn);color:var(--warn)}.of-pill.todo{border-style:dashed}',
+    '.of-pill.blocked{background:var(--warn);border-color:var(--warn);color:var(--paper)}',
+    '.of-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}',
+    '.of-row:last-child{border-bottom:0}',
+    '.of-grow{flex:1 1 220px;min-width:0}',
+    '.of-meta{font-size:12px;opacity:.7}',
+    '.of-actions{display:flex;flex-wrap:wrap;gap:8px}',
+    '.btn.alt{background:transparent;color:var(--ink)}.btn.alt:hover{background:var(--green-lt)}',
+    '.btn.warn{background:var(--warn)}',
+    '.of-dir{border:2px solid var(--ink);padding:10px 12px;background:var(--paper);display:flex;flex-direction:column;gap:8px}',
+    '.of-dirs{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}',
+    '.of-dir h3{margin:0;font-size:15px}',
+    '.of-dir p{margin:0;flex:1}',
+    '.of-attn{border-color:var(--warn);box-shadow:4px 4px 0 var(--warn)}',
+    '.of-bar{height:12px;border:2px solid var(--ink);background:var(--paper);margin:4px 0}',
+    '.of-bar i{display:block;height:100%;background:var(--green)}',
+    '.of-bar.hot i{background:var(--warn)}',
+    '.of-input{flex:1 1 200px;min-height:44px;padding:0 10px;font:inherit;background:var(--paper);color:var(--ink);border:2px solid var(--ink)}',
+    '.of-input:focus-visible{outline:3px solid var(--green-dk);outline-offset:-3px}',
+    '.of-empty{padding:8px 0}',
+    '.of-phase{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}',
+    '.of-ph{padding:2px 10px;border:2px solid var(--line);color:var(--line);text-transform:uppercase;font-size:12px;letter-spacing:.08em}',
+    '.of-ph.on{border-color:var(--green-dk);background:var(--green-dk);color:var(--paper)}',
+    '.of-ph.past{border-color:var(--green);color:var(--green-dk)}',
+    '.of-line{margin:2px 0}'
+  ].join('\n');
+  function ensureCss() {
+    if (document.getElementById('of-screens-css')) return;
+    var st = document.createElement('style'); st.id = 'of-screens-css'; st.textContent = css;
+    document.head.appendChild(st);
+  }
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function add(p) { for (var i = 1; i < arguments.length; i++) if (arguments[i]) p.appendChild(arguments[i]); return p; }
+  function card(title) { var c = el('section', 'card'); if (title) c.appendChild(el('h2', '', title)); return c; }
+  function empty(msg) { return el('p', 'muted of-empty', msg); }
+  function btn(label, cls, fn, aria) {
+    var b = el('button', 'btn' + (cls ? ' ' + cls : ''), label);
+    b.type = 'button';
+    if (aria) b.setAttribute('aria-label', aria);
+    b.addEventListener('click', fn);
+    return b;
+  }
+  function list(v) { return Array.isArray(v) ? v : []; }
+  function num(v) { return Number(v) || 0; }
+  function usd(n) { return '$' + num(n).toFixed(2); }
+  function tok(n) {
+    n = num(n);
+    return n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(Math.round(n));
+  }
+  function ago(t, now) {
+    if (!t) return '';
+    var s = Math.max(0, Math.round((now - t) / 1000));
+    if (s < 60) return 'just now';
+    if (s < 3600) return Math.floor(s / 60) + ' min ago';
+    if (s < 86400) return Math.floor(s / 3600) + ' h ago';
+    return Math.floor(s / 86400) + ' d ago';
+  }
+  function bar(pct, hot) {
+    var b = el('div', 'of-bar' + (hot ? ' hot' : ''));
+    b.setAttribute('aria-hidden', 'true');
+    var i = el('i'); i.style.width = Math.max(0, Math.min(100, pct)) + '%';
+    b.appendChild(i); return b;
+  }
+  function norm(v) { // array, or object map keyed by name, into [{name,...}]
+    if (Array.isArray(v)) return v;
+    if (v && typeof v === 'object') return Object.keys(v).map(function (k) {
+      var o = v[k]; return typeof o === 'object' && o ? Object.assign({ name: k }, o) : { name: k, usd: o };
+    });
+    return [];
+  }
+
+  // ---------- Run ----------
+  var PHASES = ['scout', 'pick', 'plan', 'build', 'review', 'checks', 'report'];
+
+  function directionsOf(s) { return list(s.directions || (s.run && s.run.directions)); }
+  function planOf(s) { return s.plan || (s.run && s.run.plan) || null; }
+
+  S.run = function (root, state, send) {
+    ensureCss();
+    var s = state || {}, run = s.run || {}, items = list(s.items);
+    var wrap = el('div', 'of-grid');
+
+    var head = card('Ship phase');
+    var phase = String(run.phase || 'idle');
+    add(head, el('p', '', (run.name || 'No run yet') + (run.goal ? ' - ' + run.goal : '')));
+    var idx = PHASES.indexOf(phase);
+    var strip = el('div', 'of-phase');
+    strip.setAttribute('role', 'list');
+    PHASES.forEach(function (p, i) {
+      var c = el('span', 'of-ph' + (p === phase ? ' on' : idx >= 0 && i < idx ? ' past' : ''), p);
+      c.setAttribute('role', 'listitem');
+      if (p === phase) c.setAttribute('aria-current', 'step');
+      strip.appendChild(c);
+    });
+    if (idx < 0) strip.appendChild(el('span', 'of-ph on', phase));
+    add(head, strip);
+    wrap.appendChild(head);
+
+    var dirs = directionsOf(s);
+    if (dirs.length) {
+      var dc = card('Pick a direction');
+      dc.classList.add('of-attn');
+      add(dc, el('p', 'muted', 'The scout found ' + dirs.length + ' directions. Choose one to continue.'));
+      var g = el('div', 'of-dirs');
+      dirs.forEach(function (d, i) {
+        var o = typeof d === 'string' ? { title: d } : d || {};
+        var box = el('div', 'of-dir');
+        add(box, el('h3', '', o.title || o.name || 'Direction ' + (i + 1)));
+        if (o.summary || o.text) box.appendChild(el('p', '', o.summary || o.text));
+        var choice = o.id != null ? o.id : i;
+        box.appendChild(btn('Pick this', '', function () {
+          send({ type: 'pick-direction', choice: choice });
+        }, 'Pick direction ' + (i + 1) + ': ' + (o.title || o.name || '')));
+        g.appendChild(box);
+      });
+      dc.appendChild(g); wrap.appendChild(dc);
+    }
+
+    var plan = planOf(s);
+    if (plan) {
+      var pc = card('Plan waiting for you');
+      pc.classList.add('of-attn');
+      var po = typeof plan === 'string' ? { summary: plan } : plan;
+      var pid = po.item || po.id || (items[0] && items[0].id) || 'plan';
+      if (po.title) add(pc, el('p', '', po.title));
+      if (po.summary) add(pc, el('p', '', po.summary));
+      var steps = list(po.steps);
+      if (steps.length) {
+        var ol = el('ol');
+        steps.forEach(function (t) { ol.appendChild(el('li', '', typeof t === 'string' ? t : (t.title || t.text || ''))); });
+        pc.appendChild(ol);
+      }
+      var act = el('div', 'of-actions');
+      add(act, btn('Approve', '', function () { send({ type: 'approve', item: String(pid) }); }, 'Approve the plan'),
+        btn('Reject', 'alt', function () { send({ type: 'reject', item: String(pid) }); }, 'Reject the plan'));
+      pc.appendChild(act); wrap.appendChild(pc);
+    }
+
+    var ic = card('Items');
+    if (!items.length) add(ic, empty('No items on the board yet.'));
+    else {
+      var tw = el('div', 'of-tblwrap'), t = el('table', 'of-tbl');
+      var hr = el('tr');
+      ['ID', 'Item', 'Status', 'Tier', 'Owner'].forEach(function (h) { hr.appendChild(el('th', '', h)); });
+      add(t, add(el('thead'), hr));
+      var tb = el('tbody');
+      items.forEach(function (it) {
+        var r = el('tr');
+        add(r, el('td', '', it.id || ''));
+        var td = el('td');
+        add(td, el('div', '', it.title || ''));
+        if (it.role || it.size) td.appendChild(el('div', 'of-meta', [it.role, it.size].filter(Boolean).join(' / ')));
+        if (it.rework) td.appendChild(el('div', 'of-meta', 'sent back ' + it.rework + 'x'));
+        r.appendChild(td);
+        var st = String(it.status || 'todo');
+        add(r, add(el('td'), el('span', 'of-pill ' + st, st)));
+        add(r, el('td', '', it.tier || '-'));
+        add(r, el('td', '', it.owner || '-'));
+        // plan approval per item
+        if (it.status === 'plan' || it.status === 'awaiting-approval') {
+          var ac = el('td', 'of-actions');
+          add(ac, btn('Approve', '', function () { send({ type: 'approve', item: it.id }); }, 'Approve ' + it.id),
+            btn('Reject', 'alt', function () { send({ type: 'reject', item: it.id }); }, 'Reject ' + it.id));
+          r.appendChild(ac);
+        }
+        tb.appendChild(r);
+      });
+      t.appendChild(tb); tw.appendChild(t); ic.appendChild(tw);
+    }
+    wrap.appendChild(ic);
+    root.appendChild(wrap);
+  };
+
+  // ---------- Inbox ----------
+  S.inbox = function (root, state, send) {
+    ensureCss();
+    var s = state || {}, now = num(s.updatedAt) || Date.now();
+    var rows = [];
+    list(s.memos).forEach(function (m) { rows.push({ t: num(m.t || m.at), from: m.from, kind: m.kind || 'memo', text: m.text, memo: m }); });
+    list(s.items).forEach(function (it) {
+      var h = it.handoff;
+      if (!h) return;
+      var txt = [h.summary, h.files && 'Files: ' + h.files, h.checks && 'Checks: ' + h.checks, h.issues && 'Issues: ' + h.issues].filter(Boolean).join('  ');
+      rows.push({ t: num(it.doneAt || it.handoffAt), from: it.owner || it.role, kind: 'hand-off', text: it.id + ' ' + (it.title || '') + ': ' + txt });
+    });
+    rows.sort(function (a, b) { return b.t - a.t; });
+
+    var c = card('Inbox');
+    if (!rows.length) add(c, empty('Nothing here yet. Memos and hand-offs will land in this list.'));
+    rows.forEach(function (r) {
+      var row = el('div', 'of-row');
+      var body = el('div', 'of-grow');
+      add(body, el('div', 'of-meta', [r.from || 'unknown', r.kind, r.t ? ago(r.t, now) : ''].filter(Boolean).join(' / ')));
+      add(body, el('div', '', r.text || ''));
+      row.appendChild(body);
+      if (r.memo && r.memo.needsReply) {
+        row.appendChild(el('span', 'of-pill review', 'needs reply'));
+        var inp = el('input', 'of-input');
+        inp.type = 'text'; inp.placeholder = 'Reply'; inp.setAttribute('aria-label', 'Reply to ' + (r.from || 'sender'));
+        var go = function () {
+          var v = inp.value.trim();
+          if (!v) { inp.focus(); return; }
+          send({ type: 'send', to: r.from, text: v }); inp.value = '';
+        };
+        inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') go(); });
+        add(row, inp, btn('Send', '', go, 'Send reply to ' + (r.from || 'sender')));
+      }
+      c.appendChild(row);
+    });
+    root.appendChild(c);
+  };
+
+  // ---------- Chats ----------
+  S.chats = function (root, state, send) {
+    ensureCss();
+    var s = state || {}, now = num(s.updatedAt) || Date.now();
+    var chats = list(s.chats), seen = {}, rows = [];
+    function lastLine(keys) {
+      var best = null;
+      chats.forEach(function (ch) {
+        if (keys.indexOf(ch.with) < 0) return;
+        list(ch.lines).forEach(function (l) { if (!best || num(l.t) >= num(best.t)) best = l; });
+      });
+      return best;
+    }
+    list(s.workers).forEach(function (w) {
+      seen[w.id] = seen[w.role] = true;
+      rows.push({ id: w.id, label: w.label || w.id, sub: [w.role, w.state || w.status].filter(Boolean).join(' / '), line: lastLine([w.id, w.role]) });
+    });
+    chats.forEach(function (ch) {
+      if (seen[ch.with]) return;
+      seen[ch.with] = true;
+      rows.push({ id: ch.with, label: ch.with, sub: 'chat', line: lastLine([ch.with]) });
+    });
+
+    var c = card('Chats');
+    if (!rows.length) add(c, empty('No one to talk to yet.'));
+    rows.forEach(function (r) {
+      var row = el('div', 'of-row');
+      var body = el('div', 'of-grow');
+      add(body, el('div', '', r.label), el('div', 'of-meta', r.sub));
+      if (r.line) body.appendChild(el('div', 'of-line', (r.line.from ? r.line.from + ': ' : '') + r.line.text + (r.line.t ? '  (' + ago(r.line.t, now) + ')' : '')));
+      else body.appendChild(el('div', 'of-meta', 'No messages yet.'));
+      row.appendChild(body);
+      row.appendChild(btn('Open chat', 'alt', function () { send({ type: 'open-chat', item: String(r.id) }); }, 'Open chat with ' + r.label));
+      c.appendChild(row);
+    });
+    root.appendChild(c);
+  };
+
+  // ---------- Ledger ----------
+  function usageTable(title, rows) {
+    var c = card(title);
+    if (!rows.length) { add(c, empty('No usage recorded.')); return c; }
+    var max = Math.max.apply(null, rows.map(function (r) { return num(r.usd); }).concat([0.0001]));
+    var tw = el('div', 'of-tblwrap'), t = el('table', 'of-tbl');
+    var hr = el('tr');
+    [['Name', ''], ['In', 'num'], ['Out', 'num'], ['Cost', 'num']].forEach(function (h) { hr.appendChild(el('th', h[1], h[0])); });
+    hr.appendChild(el('th', '', 'Share'));
+    add(t, add(el('thead'), hr));
+    var tb = el('tbody');
+    rows.forEach(function (r) {
+      var tr = el('tr');
+      add(tr, el('td', '', r.name || r.agent || r.phase || '-'),
+        el('td', 'num', tok(r.input)), el('td', 'num', tok(r.output)), el('td', 'num', usd(r.usd)));
+      var sh = el('td'); sh.style.minWidth = '80px'; sh.appendChild(bar(num(r.usd) / max * 100, false));
+      tr.appendChild(sh); tb.appendChild(tr);
+    });
+    t.appendChild(tb); tw.appendChild(t); c.appendChild(tw);
+    return c;
+  }
+
+  S.ledger = function (root, state) {
+    ensureCss();
+    var s = state || {}, bud = s.budget || {}, usage = s.usage || {};
+    var wrap = el('div', 'of-grid');
+
+    var bc = card('Budget');
+    var cap = num(bud.capUsd), spent = num(bud.usd), pct = cap ? spent / cap * 100 : 0;
+    add(bc, el('p', '', usd(spent) + (cap ? ' of ' + usd(cap) + ' (' + Math.round(pct) + '%)' : ' spent, no cap set')));
+    if (cap) bc.appendChild(bar(pct, pct >= 80));
+    var tk = bud.tokens || {};
+    var kinds = [['input', 'Input'], ['output', 'Output'], ['cacheRead', 'Cache read'], ['cacheWrite', 'Cache write']];
+    var tmax = Math.max.apply(null, kinds.map(function (k) { return num(tk[k[0]]); }).concat([1]));
+    kinds.forEach(function (k) {
+      if (tk[k[0]] == null) return;
+      var line = el('div', 'of-line', k[1] + ': ' + tok(tk[k[0]]) + ' tokens');
+      add(bc, line, bar(num(tk[k[0]]) / tmax * 100, false));
+    });
+    wrap.appendChild(bc);
+
+    wrap.appendChild(usageTable('By agent', norm(usage.byAgent || usage.agents)));
+    wrap.appendChild(usageTable('By phase', norm(usage.byPhase || usage.phases)));
+
+    var past = list(s.ledger), pc = card('Past runs');
+    if (!past.length) add(pc, empty('No finished runs yet.'));
+    var pmax = Math.max.apply(null, past.map(function (r) { return num(r.usd); }).concat([0.0001]));
+    past.forEach(function (r) {
+      var row = el('div', 'of-row');
+      var b = el('div', 'of-grow');
+      add(b, el('div', '', r.title || r.id), el('div', 'of-meta', [r.level, r.endedAt ? 'finished' : 'running'].filter(Boolean).join(' / ')), bar(num(r.usd) / pmax * 100, false));
+      add(row, b, el('strong', '', usd(r.usd)));
+      pc.appendChild(row);
+    });
+    wrap.appendChild(pc);
+    root.appendChild(wrap);
+  };
+})();
