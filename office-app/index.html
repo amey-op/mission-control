@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Office</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar" role="banner">
+  <h1 class="title">THE OFFICE</h1>
+  <span id="phase" class="chip" aria-label="Run phase">--</span>
+  <span id="runname" class="runname"></span>
+  <span id="budget" class="budget" aria-label="Budget">
+    <span id="budgetText">$0.00</span>
+    <span class="meter" aria-hidden="true"><i id="budgetFill"></i></span>
+  </span>
+</header>
+<div id="banner" class="banner" role="alert" hidden></div>
+<nav class="tabs" role="tablist" aria-label="Office views" id="tabs"></nav>
+<main id="main" class="main" role="tabpanel" tabindex="-1"></main>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

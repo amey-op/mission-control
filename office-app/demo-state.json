@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "updatedAt": 1796400000000,
+  "run": { "name": "Bakery landing page", "phase": "build", "goal": "Ship a one-page site for the bakery with menu, hours and an order form." },
+  "budget": { "usd": 1.84, "capUsd": 4.0, "tokens": { "input": 182000, "output": 41000, "cacheRead": 640000, "cacheWrite": 52000 } },
+  "items": [
+    { "id": "W1-1", "title": "Page layout and menu", "goal": "Hero, menu grid, hours.", "tier": "sonnet", "size": "M", "role": "designer", "status": "done", "deps": [], "files": ["bakery/index.html", "bakery/style.css"], "rework": 0, "notes": "", "owner": "ada" },
+    { "id": "W1-2", "title": "Order form", "goal": "Form with validation and a thank-you state.", "tier": "sonnet", "size": "M", "role": "builder", "status": "doing", "deps": ["W1-1"], "files": ["bakery/order.js"], "rework": 0, "notes": "", "owner": "bo" },
+    { "id": "W1-3", "title": "Copy pass", "goal": "Tighten headings and menu blurbs.", "tier": "haiku", "size": "S", "role": "writer", "status": "review", "deps": ["W1-1"], "files": ["bakery/index.html"], "rework": 1, "notes": "Hours line was vague.", "owner": "cy", "handoff": { "summary": "Rewrote 9 blurbs.", "files": "bakery/index.html", "checks": "read through", "issues": "none" } },
+    { "id": "W1-4", "title": "Contrast check", "goal": "Text passes AA on all sections.", "tier": "haiku", "size": "S", "role": "reviewer", "status": "todo", "deps": ["W1-2"], "files": [], "rework": 0, "notes": "" }
+  ],
+  "workers": [
+    { "id": "ada", "role": "designer", "label": "Ada", "state": "idle", "item": null },
+    { "id": "bo", "role": "builder", "label": "Bo", "state": "typing", "item": "W1-2" },
+    { "id": "cy", "role": "writer", "label": "Cy", "state": "waiting", "item": "W1-3" },
+    { "id": "dee", "role": "reviewer", "label": "Dee", "state": "idle", "item": null }
+  ],
+  "memos": [
+    { "id": "m1", "t": 1796399400000, "from": "head", "kind": "decision", "text": "Pick a direction for the hero: photo-led or type-led?", "needsReply": true },
+    { "id": "m2", "t": 1796399700000, "from": "reviewer", "kind": "note", "text": "W1-3 sent back once; the hours line needs a day range.", "needsReply": false }
+  ],
+  "chats": [
+    { "id": "c1", "with": "head", "lines": [ { "t": 1796399300000, "from": "head", "text": "Scout gave three directions. Waiting on your pick." } ] }
+  ],
+  "ledger": [
+    { "id": "t1", "title": "Bakery landing page", "level": "medium", "startedAt": 1796396000000, "usd": 1.84 },
+    { "id": "t0", "title": "Bookshop catalog", "level": "small", "startedAt": 1796300000000, "endedAt": 1796303000000, "usd": 0.62 }
+  ]
+}
