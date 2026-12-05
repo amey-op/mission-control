@@ -1,10 +1,11 @@
 import type { BoardView, ShipRun, TierName } from '../types'
 import { MAX_PARALLEL_WORKERS, REWORK_CAP, canStart, escalate, nextRunnable, normalizeItems, parseProjectConfig, validatePlan } from './board'
 import type { Budget, LaterItem } from './budget'
-import { budgetAllowsAuto, dispatchWithBudget, resetWake, runBudgetCommand, scheduleAutoApprove, setItem, type BudgetCells, type OrchHost } from './orch'
+import { budgetAllowsAuto, dispatchWithBudget, fileUsageSink, runIdFor, resetWake, runBudgetCommand, scheduleAutoApprove, setItem, type BudgetCells, type OrchHost } from './orch'
 import { openPane, setOrchestrate, type Cell, type Host, type KeyValueStore } from './shared'
 import { autoApprove, dispatchDenied, estimateUsd, nextPhase, shipReport, shipSkillText, stopShip, typedShip, type ShipPhase } from './ship'
 import { checksResult, finishEvent } from './shipfinish'
+import { runSummary } from './usage'
 
 export type BudgetStoreHost = Pick<Host, 'session'> & {
   store: KeyValueStore
@@ -211,7 +212,14 @@ export async function reviewCommand(h: ShipCommandHost, e: unknown) {
     const ship = await h.ship.get()
     if (ship !== null && ship.phase !== 'done' && ship.phase !== 'stopped' && ship.phase !== 'integrate') {
       await h.ship.set(r => (r === null ? r : { ...r, phase: 'integrate' }))
-      lines.push(`This was a /ship run. Run the project's checks once on the merged result, then give the user this report with what the checks said:\n${shipReport(ship.goal, after, ship.estimate !== undefined ? { estimate: ship.estimate } : {})}`)
+      let actual
+      try {
+        actual = runSummary(await (await fileUsageSink(h)).read(), runIdFor(await h.st.board.get(), ship))
+      } catch {
+        actual = undefined
+      }
+      const opts = { ...(ship.estimate !== undefined ? { estimate: ship.estimate } : {}), ...(actual && actual.turns > 0 ? { actual } : {}) }
+      lines.push(`This was a /ship run. Run the project's checks once on the merged result, then give the user this report with what the checks said:\n${shipReport(ship.goal, after, opts)}`)
     } else lines.push('All items are done. Give the user a short final report.')
   } else {
     const next = nextRunnable(after)
