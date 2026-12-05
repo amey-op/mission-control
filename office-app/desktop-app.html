@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Office Floor</title>
+<script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access"]}</script>
+<style>
+/*
+VOICE: quiet terminal of a sealed office floor.
+IDEA: the boot screen of an old office console that loads the real floor from this computer.
+PICTURE: one green console panel with a blinking cursor; it disappears once the floor loads.
+COLOUR and TYPE: deep green ground, pale paper text, one mint accent; monospace system type.
+LAYOUT: one centred panel, stacks on a phone.
+*/
+:root{color-scheme:dark;--bg:#0f3d2e;--panel:#123f31;--ink:#e9efe6;--mint:#7fd1a8;--dim:#9fbcae}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 ui-monospace,Consolas,monospace;overflow-x:clip}
+.boot{min-height:100vh;display:grid;place-items:center;padding:24px}
+.panel{width:min(560px,100%);background:var(--panel);border:2px solid var(--mint);padding:24px;box-shadow:6px 6px 0 #0a2a20}
+h1{font-size:32px;line-height:1.05;margin:0 0 12px;letter-spacing:.04em}
+p{margin:8px 0;color:var(--dim)}
+label{display:block;margin-top:16px;font-size:14px}
+input{width:100%;font:16px ui-monospace,Consolas,monospace;padding:10px;margin-top:6px;background:#0a2a20;color:var(--ink);border:2px solid var(--dim)}
+button{min-height:44px;margin-top:16px;padding:0 18px;font:inherit;background:var(--mint);color:#0a2a20;border:0;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.err{color:#ffb3a7}
+.cur{display:inline-block;width:.6em;height:1em;background:var(--mint);vertical-align:-2px;animation:b 1s steps(1) infinite}
+@keyframes b{50%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.cur{animation:none}}
+</style>
+</head>
+<body>
+<main class="boot" id="boot">
+  <div class="panel">
+    <h1>Office Floor<span class="cur" aria-hidden="true"></span></h1>
+    <p id="msg">Starting.</p>
+    <div id="controls"></div>
+  </div>
+</main>
+<script>
+{
+  // The real app lives on this computer (office-app/ of the mod); this page reads it from disk and runs it,
+  // so updating the mod updates the app without a new version here. The mod's live state is in ~/.claude/boards/office.
+  const KEY = 'officeFloorAppDir'
+  const DEFAULT_DIR = 'C:/dev/severance-floor/office-app'
+  const STATE_DIR = '~/.claude/boards/office'
+  const STATE_FILE = /^(?:\.\/)?(index|state(?:-[A-Za-z0-9_-]+)?|hello)\.json(?:\?.*)?$/
+  const msg = document.getElementById('msg')
+  const controls = document.getElementById('controls')
+  const say = (text, bad) => { msg.textContent = text; msg.className = bad ? 'err' : '' }
+  const dirNow = () => { try { return localStorage.getItem(KEY) || DEFAULT_DIR } catch { return DEFAULT_DIR } }
+
+  function button(text, onClick) {
+    const b = document.createElement('button')
+    b.type = 'button'; b.textContent = text; b.onclick = onClick
+    controls.appendChild(b)
+    return b
+  }
+
+  function askDir(desktop, why) {
+    controls.textContent = ''
+    say(why, true)
+    const label = document.createElement('label')
+    label.textContent = 'Folder of the Office app (office-app in the mod folder)'
+    const input = document.createElement('input')
+    input.id = 'dir'; input.value = dirNow()
+    label.appendChild(input)
+    controls.appendChild(label)
+    button('Load', () => {
+      try { localStorage.setItem(KEY, input.value.trim().replace(/\\/g, '/').replace(/\/+$/, '')) } catch {}
+      boot(desktop)
+    })
+  }
+
+  async function boot(desktop) {
+    const fs = desktop.fs
+    const dir = dirNow()
+    controls.textContent = ''
+    say('Reading the Office from ' + dir + '.')
+    let html, css, sprites
+    try {
+      [html, css, sprites] = await Promise.all(['index.html', 'style.css', 'sprites.svg'].map(f => fs.readFile(dir + '/' + f, 'utf8')))
+    } catch (e) {
+      return askDir(desktop, 'Could not read the Office app (' + e.message + '). Check the folder.')
+    }
+
+    // fonts become data URIs, since the page cannot load files by relative path
+    const fonts = [...css.matchAll(/url\("(fonts\/[A-Za-z0-9_.-]+\.ttf)"\)/g)].map(m => m[1])
+    for (const f of new Set(fonts)) {
+      try { css = css.split('url("' + f + '")').join('url("data:font/ttf;base64,' + await fs.readFile(dir + '/' + f, 'base64') + '")') } catch {}
+    }
+
+    // relative fetches: live state from the mod's folder, everything else from the app folder
+    const nativeFetch = window.fetch.bind(window)
+    window.fetch = (input, init) => {
+      const url = typeof input === 'string' ? input : (input && input.url) || ''
+      if (/^[a-z]+:/i.test(url) || url.startsWith('//')) return nativeFetch(input, init)
+      const m = STATE_FILE.exec(url)
+      const path = m ? STATE_DIR + '/' + m[1] + '.json' : dir + '/' + url.replace(/^\.\//, '').split('?')[0]
+      if (!m && url.includes('..')) return Promise.resolve(new Response('', { status: 403 }))
+      return fs.readFile(path, 'utf8').then(
+        text => new Response(text, { status: 200, headers: { 'Content-Type': 'application/json' } }),
+        e => new Response('{}', { status: String(e.message).startsWith('ENOENT') ? 404 : 500 }))
+    }
+
+    // sprites: put the symbols in this document and point every <use href="sprites.svg#id"> at them
+    const set = Element.prototype.setAttribute
+    Element.prototype.setAttribute = function (name, value) {
+      if ((name === 'href' || name === 'xlink:href') && typeof value === 'string' && value.startsWith('sprites.svg#')) value = value.slice(11)
+      return set.call(this, name, value)
+    }
+
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+    const scripts = [...doc.querySelectorAll('script[src]')].map(s => s.getAttribute('src'))
+    doc.querySelectorAll('script, link[rel=stylesheet]').forEach(n => n.remove())
+    const style = document.createElement('style')
+    style.textContent = css
+    document.head.appendChild(style)
+    document.title = 'Office Floor'
+    document.getElementById('boot').remove()
+    for (const n of [...doc.body.childNodes]) document.body.appendChild(document.importNode(n, true))
+    const holder = document.createElement('div')
+    holder.hidden = true
+    holder.innerHTML = sprites.replace(/^<\?xml[^>]*>/, '')
+    document.body.appendChild(holder)
+
+    for (const src of scripts) {
+      const code = await fs.readFile(dir + '/' + src, 'utf8').catch(() => null)
+      if (code === null) continue
+      const s = document.createElement('script')
+      s.textContent = code + '\n//# sourceURL=' + src
+      document.body.appendChild(s)
+    }
+  }
+
+  async function start() {
+    const desktop = window.claude && typeof window.claude.use === 'function' ? await window.claude.use('desktop') : null
+    if (desktop && desktop.fs) {
+      const state = await desktop.permissions.state('full-access').catch(() => 'unavailable')
+      if (state === 'granted') return boot(desktop)
+      say('The Office reads the mod\u2019s files on this computer, so it needs full access.')
+      button('Allow and open', async () => {
+        const got = await desktop.permissions.request(['full-access']).catch(() => ({}))
+        if (got['full-access'] === 'granted') boot(desktop)
+        else if (got['full-access'] === 'denied') { say('Full access was refused.', true); controls.textContent = ''; button('Open permissions', () => desktop.permissions.manage().catch(() => {})) }
+        else say('Full access is not available in this window (' + (got['full-access'] || 'unknown') + ').', true)
+      })
+      return
+    }
+    const st = desktop && desktop.install ? await desktop.install.state().catch(() => 'unavailable') : 'unavailable'
+    if (st === 'available' || (st === 'installed' && desktop.install.open)) {
+      say(st === 'installed' ? 'The Office app is installed.' : 'Install the Office as a desktop app to see your live runs.')
+      const b = button(st === 'installed' ? 'Open app' : 'Install as app', () => {
+        desktop.install[st === 'installed' ? 'open' : 'request']().then(r => { if (r === 'installed') say('Installed. Open it from your apps.') }, e => say(e.message, true))
+      })
+      b.id = 'install'
+    } else {
+      say('This page works only in its desktop app: install it from the Claude desktop app, then open it from your apps.')
+    }
+  }
+  start().catch(e => say(String(e && e.message || e), true))
+}
+</script>
+</body>
+</html>

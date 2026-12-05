@@ -88,8 +88,14 @@ export async function officeTick(h: OfficeBridgeHost) {
     if (commands.length === 0) return
     await h.store.set('officeSeen', [...seen].slice(-500))
     for (const c of commands) await officeCommand(h, c)
-  } catch {
-    // the app is optional; a missing folder or a bad file never breaks the mod
+  } catch (err) {
+    // the app is optional; a missing folder or a bad file never breaks the mod. Keep the reason where it can be read.
+    try {
+      const sid = (await h.session.id()).replace(/[^A-Za-z0-9_-]/g, '')
+      await h.fs.write(`${await homeOf(h)}/.claude/boards/office/tick-error-${sid}.txt`, String((err as Error)?.stack ?? err).slice(0, 1500))
+    } catch {
+      // nothing more to do
+    }
   }
 }
 
