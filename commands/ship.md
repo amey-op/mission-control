@@ -6,7 +6,7 @@ Mission Control /ship run. Arguments: $ARGUMENTS
 
 If the arguments are only the word "stop", reply in one line that the /ship run was dropped and do nothing else.
 
-Otherwise the goal is the arguments without a leading "$<number>" (that number is the auto-approve limit, which Mission Control already recorded). Keep messages short and do not re-read files you already read.
+Otherwise, first load mcp__mission-control__ship_start with ToolSearch and call it with args set to the arguments exactly as given (it records the run and turns Orchestrate on if that has not happened yet). Then the goal is the arguments without a leading "$<number>" (that number is the auto-approve limit, which Mission Control already recorded). Keep messages short and do not re-read files you already read.
 
 Step 1, scout. In ONE message start two agents in parallel with the Agent tool and wait for both:
 1. subagent_type "mission-control:scout", description "scout": give it the goal. It answers with exactly three DIRECTION blocks (name, concept, palette, type, layout) and an avoid-list. If the goal is not visual it gives three approaches.

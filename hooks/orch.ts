@@ -357,6 +357,12 @@ export async function registerOrchestration(h: Host) {
     isDeferred: true,
   })
   await h.tool.register({
+    name: 'ship_start',
+    description: 'Mission Control /ship only. Call it first, with the /ship arguments exactly as given (for example "$3 a landing page"). Records the run and turns Orchestrate on if that has not happened yet; a run already recorded is kept.',
+    inputSchema: { type: 'object', properties: { args: { type: 'string' } }, required: ['args'] },
+    isDeferred: true,
+  })
+  await h.tool.register({
     name: 'board_status',
     description: 'Mission Control orchestrate mode only. Show the current board: every item with its tier and status.',
     inputSchema: { type: 'object', properties: {} },

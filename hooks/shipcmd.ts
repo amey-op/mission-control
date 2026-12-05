@@ -79,6 +79,18 @@ async function beginShip(h: ShipCommandHost, args: string) {
   h.ui.toast(limitUsd === undefined ? 'Shipping: the plan will wait for your approval.' : `Shipping: a plan estimated under $${limitUsd} starts by itself.`)
 }
 
+/** The ship_start tool: /ship's first step, so a run is recorded even when the prompt hook did not see the command
+ *  (a chat the app starts with a prompt runs it before the hook is ready). A run already recorded is kept. */
+export async function shipStartCommand(h: ShipCommandHost, e: unknown) {
+  const args = String((e as { args?: unknown }).args ?? '').trim()
+  if (args === '' || args === 'stop') return { result: 'Nothing to start.' }
+  const run = await h.ship.get()
+  if (run !== null && run.phase !== 'done' && run.phase !== 'stopped') return { result: `A /ship run is already recorded (phase ${run.phase}); carry on.` }
+  await beginShip(h, args)
+  const now = await h.ship.get()
+  return { result: `Recorded the /ship run and turned Orchestrate on${now?.limitUsd !== undefined ? ` (auto-approve under $${now.limitUsd})` : ' (no limit: the user approves the plan)'}.` }
+}
+
 export async function shipBudgetPrompt(h: ShipCommandHost, e: {
   command?: { name: string; args: string }
   origin: { kind: string }

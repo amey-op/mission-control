@@ -7,7 +7,7 @@ import type { Budget, LaterItem, Reading } from './budget'
 import { reviewPhase } from './shipfinish'
 import { officeTick, type OfficeBridgeHost } from './officebridge'
 import { ensureRoles, refreshAgents, registerRoles, type AgentRefreshHost, type RoleSetupHost } from './rolesetup'
-import { dispatchCommand, loadBudget, proposePlanCommand, reviewCommand, saveBudget, shipBudgetPrompt, shipChecksCommand, type ShipCommandHost } from './shipcmd'
+import { dispatchCommand, loadBudget, proposePlanCommand, reviewCommand, saveBudget, shipBudgetPrompt, shipChecksCommand, shipStartCommand, type ShipCommandHost } from './shipcmd'
 import { ledgerUsage, renderUsageTab, type UsageTabHost } from './usagetab'
 import type { Advice, AgentRow, Rules, Board, BoardView, BrowserEvent, LedgerTask, Now, OfficeCall, ShipRun, BreakerState, OfficeFloor, OfficeSel, Shared, SkillRow, Tab, Todo } from '../types'
 import { orchText, applyAgentDone, planTable, replayEvents } from './board'
@@ -370,6 +370,7 @@ export const register: Register = on => {
   on('tool.call', { tool: 'mcp__mission-control__review' }, async ($, e) => reviewCommand(host($), e))
 
   on('tool.call', { tool: 'mcp__mission-control__memo' as never }, async ($: EngineInterface, e: unknown) => memoCommand($, e))
+  on('tool.call', { tool: 'mcp__mission-control__ship_start' as never }, async ($: EngineInterface, e: unknown) => shipStartCommand(host($), e))
   on('tool.call', { tool: 'mcp__mission-control__ship_checks' as never }, async ($: EngineInterface, e: unknown) => shipChecksCommand(host($), e))
 
   on('tool.call', { tool: 'mcp__mission-control__board_status' }, async $ => {
