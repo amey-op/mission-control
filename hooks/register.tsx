@@ -20,9 +20,9 @@ import { isStaleWake, withoutPastes } from './paste'
 import { autoApprove, dispatchDenied, estimateUsd, shipReport, shipSkillText, stopShip, typedShip, type ShipPhase } from './ship'
 import { C } from './theme'
 import { BIG_AT, BROWSE_TEXT, FIND_SKILLS_TEXT, HEAVY_TEXT, PLAN_FIRST_PREFIX, PLAN_TEXT, RESEARCH_TEXT, addUsage, detectIntent, findOneText, fmtTokens, fmtUsd, isBrowserTool, labelFor, ledgerMarkdown, migrateHistory, newTask, parseFrontmatter, recommend, scoreBigness, summarizeBrowserCall } from './lib'
-import { approvePlan, askReviewer, recordTurnUsage, closeOutBoard, endOrchestration, maybeWake, registerOrchestration, rejectPlan, removeItem, resetWake, setItem, startWorker } from './orch'
-import { SAID_FIELDS, officeData, officeEnabled, playDemo, refreshFloor, steerOffice, stopDemo } from './pane'
-import { type Host, PANE, addSharedItem, ensureProjectConfig, finishCurrentTask, handoffShared, homeOf, joinBoard, leaveBoard, openPane, pollShared, postEvent, publishPlan, setGit, setOrchestrate, sharedStatus, startShared } from './shared'
+import { approvePlan, askReviewer, recordTurnUsage, closeOutBoard, endOrchestration, maybeWake, registerOrchestration, rejectPlan, removeItem, resetWake, scheduleAutoApprove, setItem, startWorker, steerAgent, type OrchHost } from './orch'
+import { SAID_FIELDS, officeData, officeEnabled, playDemo, refreshFloor, stopDemo } from './pane'
+import { PANE, addSharedItem, ensureProjectConfig, finishCurrentTask, handoffShared, homeOf, joinBoard, leaveBoard, openPane, pollShared, postEvent, publishPlan, setGit, setOrchestrate, sharedStatus, startShared } from './shared'
 
 const nowAtom = atom({ plugin: 'mission-control', key: 'now' } as const, null as Now | null)
 const todosAtom = atom({ plugin: 'mission-control', key: 'todos' } as const, [] as Todo[])
@@ -340,7 +340,10 @@ Record these results under Results in memory/spike-agents.md.`, asUser: true })
 }
 
 /** The engine parts the other modules use; only this file touches `$`. */
-function host($: EngineInterface): Host {
+/** the wake ack when the store cannot be reached (it is the store's copy that survives a reload) */
+let wakeAckMem = ''
+
+function host($: EngineInterface): OrchHost {
   return {
     st: {
       advice: { get: () => read($, adviceAtom), set: c => update($, adviceAtom, c) },
@@ -368,6 +371,23 @@ function host($: EngineInterface): Host {
     env: { profile: () => $.env.get('USERPROFILE') },
     fs: { list: p => $.fs.list(p), read: p => $.fs.read(p), write: (p, d) => $.fs.write(p, d) },
     prompt: { submit: a => $.prompt.submit(a) },
+    submitSoon: text => submitSoon($, text),
+    wakeAck: {
+      get: async () => {
+        try {
+          const v = await $.store.get('wakeAck')
+          if (typeof v === 'string') return v
+        } catch {}
+        return wakeAckMem
+      },
+      set: async sig => {
+        wakeAckMem = sig
+        try {
+          await $.store.set('wakeAck', sig)
+        } catch {}
+      },
+    },
+    send: req => $.session.send(req),
     session: { cwd: () => $.session.cwd(), id: () => $.session.id(), model: () => $.session.model(), usage: () => $.session.usage() },
     settings: { office: () => $.settings.read({ key: 'office' }) },
     store: { setRules: v => $.store.set('rules', v), setHistory: v => $.store.set('history', v) },
@@ -547,7 +567,7 @@ export const register: Register = on => {
       const estimate = estimateUsd(items)
       const go = !isElsewhere && autoApprove(ship.limitUsd, estimate)
       await update($, shipAtom, r => (r === null ? r : { ...r, phase: go ? 'build' : 'approve', estimate }))
-      if (go) $.clock.after(800, () => void approvePlan(host($)))
+      if (go) scheduleAutoApprove(host($))
       shipNote = go
         ? ` /ship: estimated $${estimate.toFixed(2)}, under the $${ship.limitUsd} limit, so it is approved automatically; wait for the go message.`
         : ` /ship: estimated $${estimate.toFixed(2)}${ship.limitUsd === undefined ? ', no limit set' : `, over the $${ship.limitUsd} limit`}, so the user approves it.`
@@ -631,7 +651,7 @@ export const register: Register = on => {
       const next = nextRunnable(after)
       lines.push(next.length > 0 ? `Runnable now: ${next.join(', ')}. Dispatch them in one call.` : 'Nothing runnable right now.')
     }
-    resetWake()
+    await resetWake(host($))
     return { result: lines.join('\n') }
   })
 
@@ -987,7 +1007,7 @@ export const register: Register = on => {
           clear: () => update($, officeSelAtom, () => null),
           approve: () => approvePlan(host($)),
           reject: () => rejectPlan(host($)),
-          steer: note => steerOffice(host($), selectedPerson(d.selected, d.people), note),
+          steer: note => steerAgent(host($), selectedPerson(d.selected, d.people), note),
           playDemo: () => playDemo(host($)),
           stopDemo: () => stopDemo(host($)),
           toggleImage: () => update($, officeImageAtom, v => !v),
@@ -1010,7 +1030,7 @@ export const register: Register = on => {
           clear: () => update($, officeSelAtom, () => null),
           approve: () => approvePlan(host($)),
           reject: () => rejectPlan(host($)),
-          steer: note => steerOffice(host($), selectedPerson(d.selected, d.people), note),
+          steer: note => steerAgent(host($), selectedPerson(d.selected, d.people), note),
           playDemo: () => playDemo(host($)),
           stopDemo: () => stopDemo(host($)),
           toggleImage: () => update($, officeImageAtom, v => !v),
