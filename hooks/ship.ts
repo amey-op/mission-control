@@ -88,9 +88,10 @@ export const shipSkillText = (args: string): string =>
  * on a typical mix; these are planning numbers, not prices. Inline work is done by the lead and costs nothing extra.
  */
 export const USD_PER_ITEM: Record<TierName, Record<'S' | 'M' | 'L', number>> = {
-  haiku: { S: 0.02, M: 0.05, L: 0.12 },
-  sonnet: { S: 0.15, M: 0.4, L: 1 },
-  opus: { S: 0.4, M: 1, L: 2.5 },
+  // measured at G1 (2026-12-05): a sonnet M build $1.65, a sonnet S polish with one rework $1.46
+  haiku: { S: 0.1, M: 0.25, L: 0.5 },
+  sonnet: { S: 0.8, M: 1.6, L: 3 },
+  opus: { S: 1.5, M: 3, L: 6 },
   inline: { S: 0, M: 0, L: 0 },
 }
 
