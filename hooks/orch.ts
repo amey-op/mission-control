@@ -2,7 +2,8 @@
 import type { Board, Item } from '../types'
 import { NO_AI_CREDIT, ROLES, TIERS, approvedText, briefFor, reviewBriefFor, tierModel, estimateSavings, parallelism, validatePlan, reviewWake } from './board'
 import { emptyTokens, fmtDuration, fmtUsd } from './lib'
-import { type Host, finishCurrentTask } from './shared'
+import { type Host, finishCurrentTask, homeOf } from './shared'
+import { type AgentTag, type TurnUsageIn, type UsageLog, type UsageSink, emptyUsageLog, phaseOf, recordTurn } from './usage'
 
 export const TOOL = 'mcp__mission-control__'
 export const WORKER_PROMPT =
@@ -234,4 +235,43 @@ export async function registerOrchestration(h: Host) {
     disallowedTools: guard,
     omitClaudeMd: true,
   })
+}
+
+/** Who ran a turn, from the board: no agentId is the lead; an item's owner is its worker, its reviewerAgent its reviewer. */
+export function agentTagFor(b: Board | null, agentId: string | undefined): AgentTag {
+  if (agentId === undefined) return { kind: 'lead', id: '' }
+  const w = b?.items.find(i => i.owner === agentId)
+  if (w) return { kind: 'worker', id: w.id, ...(w.role ? { role: w.role } : {}) }
+  const r = b?.items.find(i => i.reviewerAgent === agentId)
+  if (r) return { kind: 'reviewer', id: r.id }
+  return { kind: 'other', id: agentId }
+}
+
+/** The usage log as a file in the home folder, outside every mod folder. */
+export async function fileUsageSink(h: Host): Promise<UsageSink> {
+  const path = `${await homeOf(h)}/.claude/boards/usage-log.json`
+  return {
+    read: async () => {
+      try {
+        return JSON.parse(String(await h.fs.read(path))) as UsageLog
+      } catch {
+        return emptyUsageLog()
+      }
+    },
+    write: log => h.fs.write(path, JSON.stringify(log)),
+  }
+}
+
+/** Call from the turn.complete hook: books the turn's tokens and cost under its agent and /ship phase. Never throws. */
+export async function recordTurnUsage(h: Host, e: { agentId?: string; usage?: TurnUsageIn }, shipPhase?: string, sink?: UsageSink) {
+  if (!e.usage) return
+  try {
+    const b = await h.st.board.get()
+    const tag = agentTagFor(b, e.agentId)
+    const role = b?.items.find(i => i.owner === e.agentId)?.role
+    const s = sink ?? (await fileUsageSink(h))
+    await s.write(recordTurn(await s.read(), tag, phaseOf(shipPhase, role), e.usage))
+  } catch {
+    // the log is a nicety; never block a turn
+  }
 }
