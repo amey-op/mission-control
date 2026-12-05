@@ -25,4 +25,4 @@ DEFECTS
 (write "none" if there are no defects)
 VERDICT accept|rework
 
-Use VERDICT accept or VERDICT rework, one word, never both.
+Use VERDICT accept or VERDICT rework, one word, never both. VERDICT accept only with SCORE 8/10 or more; below 8 is always rework.
