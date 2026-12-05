@@ -16,6 +16,8 @@ import {
   tierModel,
   mirrorEvents,
   parseProjectConfig,
+  REWORK_CAP,
+  SHIP_LIMIT_USD,
   orchText,
   parallelism,
   rulesText,
@@ -212,7 +214,7 @@ test('worker briefs and the protocol carry the folder and git rules', () => {
   expect(rulesText({ git: 'branch' })).toContain('orch/')
   expect(rulesText({ git: 'items' })).toContain('pull request')
   expect(rulesText({ git: 'items' })).toContain('keep the branch')
-  expect(parseProjectConfig('{"git":"items"}')).toEqual({ git: 'items' })
+  expect(parseProjectConfig('{"git":"items"}')).toEqual({ git: 'items', budgets: { allowStop: true }, shipLimitUsd: 20 })
   expect(rulesText({ git: 'pr' })).toContain('pull request')
   const text = orchText({ git: 'pr' })
   expect(text).toContain('workdir')
@@ -263,10 +265,12 @@ test('reads the project config file defensively', () => {
     board: 'severance-floor',
     orchestrate: true,
     git: 'leave',
+    budgets: { allowStop: true },
+    shipLimitUsd: 20,
   })
-  expect(parseProjectConfig('not json')).toEqual({})
-  expect(parseProjectConfig('[1]')).toEqual({})
-  expect(parseProjectConfig('{"board":"../evil path","git":"force","orchestrate":"yes"}')).toEqual({})
+  expect(parseProjectConfig('not json')).toEqual({ budgets: { allowStop: true }, shipLimitUsd: 20 })
+  expect(parseProjectConfig('[1]')).toEqual({ budgets: { allowStop: true }, shipLimitUsd: 20 })
+  expect(parseProjectConfig('{"board":"../evil path","git":"force","orchestrate":"yes"}')).toEqual({ budgets: { allowStop: true }, shipLimitUsd: 20 })
 })
 
 test('role is optional and parsed from the field or a goal prefix', () => {
@@ -359,5 +363,13 @@ test('the project config carries breaker budgets and the /ship limit, ignoring j
   const c = parseProjectConfig(JSON.stringify({ budgets: { agentTokens: 200000, runTokens: -5, allowStop: true }, shipLimitUsd: 2 }))
   expect(c.budgets).toEqual({ agentTokens: 200000, allowStop: true })
   expect(c.shipLimitUsd).toBe(2)
-  expect(parseProjectConfig(JSON.stringify({ shipLimitUsd: 'lots' })).shipLimitUsd).toBe(undefined)
+  expect(parseProjectConfig(JSON.stringify({ shipLimitUsd: 'lots' })).shipLimitUsd).toBe(20)
+})
+
+test('defaults: /ship auto-approves under $20, breaker allowStop is on, one rework per item', () => {
+  const d = parseProjectConfig('{}')
+  expect(d.shipLimitUsd).toBe(20)
+  expect(d.budgets?.allowStop).toBe(true)
+  expect(REWORK_CAP).toBe(1)
+  expect(SHIP_LIMIT_USD).toBe(20)
 })

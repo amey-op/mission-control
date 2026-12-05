@@ -17,8 +17,8 @@ Step 2, plan from what they found. Call mcp__mission-control__propose_plan with 
 - A visible build item is sonnet at least, opus for hard creative or design work. Its goal names the design skill to load with the Skill tool first and carries the direction scout's concept verbatim.
 - Add one polish item that depends on the build: same files, sonnet, size S. It fixes what the screenshot review found and raises the craft (spacing, type scale, motion, empty and mobile states).
 - Non-visual goals keep the cheapest tier that fits (haiku for reading and mechanical edits, sonnet for normal work, opus only for hard debugging).
-Then stop: Mission Control approves the plan by itself when the estimate is under the limit, otherwise the user approves it.
+Then stop: Mission Control approves the plan by itself when the estimate is under the limit (the limit given with the command, else the project's shipLimitUsd, whose default is SHIP_LIMIT_USD in hooks/board.ts), otherwise the user approves it.
 
-Step 3, review each hand-off as Mission Control sends it. For visible work, before accepting a build or polish hand-off, open the result in the built-in browser, take one screenshot at desktop width and one at 375px, and score it 1-10 against the goal and the direction. Below 8 means rework with concrete notes (at most one rework per item). Console errors also mean rework. Non-visual work is reviewed by evidence: what changed, and the check that was run.
+Step 3, review each hand-off as Mission Control sends it. For visible work, before accepting a build or polish hand-off, open the result in the built-in browser, take one screenshot at desktop width and one at 375px, and score it 1-10 against the goal and the direction. Below 8 means rework with concrete notes (at most REWORK_CAP rework per item; the cap is defined once, in hooks/board.ts). Console errors also mean rework. Non-visual work is reviewed by evidence: what changed, and the check that was run.
 
 Step 4, finish. Give the report Mission Control hands you, plus the screenshots' verdict for visible work.
