@@ -70,6 +70,10 @@ body::after { /* faint CRT scanlines */
   background: var(--green); color: var(--paper); border: 2px solid var(--ink); letter-spacing: .06em;
 }
 .btn:hover { background: var(--green-dk); }
+.btn.alt { background:transparent; color:var(--ink); }
+.btn.alt:hover { background:var(--green-lt); }
+.btn.warn { background:var(--warn); color:var(--cream); }
+.btn.warn:hover { background:var(--ink); }
 .muted { opacity: .7; }
 .toast {
   position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
@@ -145,6 +149,11 @@ body::after { /* faint CRT scanlines */
 .fl-ta { display:block; width:calc(100% - 20px); margin:0 10px; min-height:60px; padding:8px; font:inherit; border:2px solid var(--ink); color:var(--ink); background:var(--paper); resize:vertical; }
 .fl-menu { display:flex; flex-wrap:wrap; gap:6px; margin:10px; }
 .fl-menu .btn { padding-inline:8px; font-size:13px; }
+.fl-p { touch-action:manipulation; -webkit-touch-callout:none; user-select:none; }
+.fl-context { position:fixed; inset:auto; margin:0; min-width:142px; max-width:calc(100% - 16px); max-height:calc(100dvh - 16px); overflow:auto; padding:6px; border:2px solid var(--ink); background:var(--cream); box-shadow:3px 3px 0 var(--green-dk); }
+.fl-context:popover-open { display:grid; gap:4px; }
+.fl-context .btn { width:100%; min-height:44px; text-align:left; }
+.fl-context .btn:focus-visible { outline-offset:-4px; }
 .fl-side > [role=status] { margin:0 10px 6px; }
 .fl-side > [role=status]:empty { display:none; }
 
@@ -171,6 +180,14 @@ body::after { /* faint CRT scanlines */
 .of-cost-head strong { font-variant-numeric:tabular-nums; }
 .of-cost-row .of-bar { margin-block:3px; }
 .of-tblwrap:focus-visible { outline-offset:-2px; }
+.of-decisions { margin-bottom:12px; padding:12px; border:2px solid var(--line); background:var(--paper-2); }
+.of-decisions h3 { margin:0 0 4px; font-size:13px; }
+.of-decision .of-grow { overflow-wrap:anywhere; }
+.of-palette { display:grid; gap:4px; }
+.of-swatches { display:flex; gap:3px; }
+.of-swatch { flex:1; height:18px; border:1px solid var(--ink); background:var(--swatch); }
+.of-stop { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; margin-top:12px; }
+.of-stop-status { font-size:12px; color:var(--ink); }
 
 button:focus-visible, textarea:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline:3px solid var(--green-dk); outline-offset:2px; }
 .fl-panel-head :focus-visible, .bar :focus-visible { outline-color:var(--cream); outline-offset:-3px; }

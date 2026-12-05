@@ -108,5 +108,48 @@
     }, 5000);
   }
 
-  window.OfficeFX = { effects: effects, positions: positions, walk: walk, showBubble: showBubble, replay: replay };
+  function contextPress(button, open) {
+    var press = null;
+    var held = null;
+    function cancel() {
+      if (press) clearTimeout(press.timer);
+      press = null;
+    }
+    button.addEventListener('pointerdown', function (e) {
+      cancel();
+      held = null;
+      if (e.pointerType === 'mouse' || e.button !== 0 || !e.isPrimary) return;
+      press = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      press.timer = setTimeout(function () {
+        held = press;
+        cancel();
+        if (button.isConnected) open(held.x, held.y);
+      }, 500);
+    });
+    button.addEventListener('pointermove', function (e) {
+      if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) cancel();
+    });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (name) { button.addEventListener(name, cancel); });
+    button.addEventListener('click', function (e) {
+      if (held && e.detail) { held = null; e.preventDefault(); e.stopImmediatePropagation(); }
+    }, true);
+    button.addEventListener('contextmenu', function (e) {
+      e.preventDefault();
+      if (held) return;
+      if (press) {
+        // Some browsers offer their own touch menu before the hold timer finishes.
+        return;
+      }
+      open(e.clientX, e.clientY);
+    });
+    button.addEventListener('keydown', function (e) {
+      if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return;
+      e.preventDefault();
+      if (e.repeat) return;
+      var rect = button.getBoundingClientRect();
+      open(rect.left, rect.bottom);
+    });
+  }
+
+  window.OfficeFX = { effects: effects, positions: positions, walk: walk, showBubble: showBubble, replay: replay, contextPress: contextPress };
 })();

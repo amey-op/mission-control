@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { fitState, buildState, pollInbox, writeChatState, writeState, type BridgeFs, type BridgeInput } from './bridge'
+import { fitState, buildState, pollInbox, writeChatState, writeHello, writeState, type BridgeFs, type BridgeInput } from './bridge'
 
 function memFs(): BridgeFs & { files: Map<string, string> } {
   const files = new Map<string, string>()
@@ -15,7 +15,7 @@ function memFs(): BridgeFs & { files: Map<string, string> } {
       files.set(b, d)
     },
     list: async dir => [...files.keys()].filter(k => k.startsWith(dir + '/') && !k.slice(dir.length + 1).includes('/')).map(k => k.slice(dir.length + 1)),
-    remove: async p => void files.delete(p),
+    remove: async () => { throw new Error('inbox files must be archived') },
   }
 }
 
@@ -72,6 +72,9 @@ test('pollInbox accepts a valid command and moves it to done/', async () => {
   expect(r.acks[0]).toEqual({ file: 'a.json', nonce: 'n1', ok: true })
   expect(fs.files.has(`${D}/inbox/a.json`)).toBe(false)
   expect(fs.files.has(`${D}/inbox/done/a.json`)).toBe(true)
+  const ack = JSON.parse(fs.files.get(`${D}/ack.json`)!)
+  expect(ack.lastId).toBe('n1')
+  expect(typeof ack.at).toBe('number')
 })
 
 test('pollInbox ignores a type outside the whitelist', async () => {
@@ -115,6 +118,76 @@ test('pollInbox schema checks per type and bad json', async () => {
   const r = await pollInbox(fs, D)
   expect(r.commands.map(c => c.type)).toEqual(['pick-direction', 'reject'])
   expect(r.acks.filter(a => !a.ok).length).toBe(3)
+})
+
+test('pollInbox accepts worker controls, run stop and plan approval without an item, and maps deny to reject', async () => {
+  const fs = memFs()
+  const types = ['pause', 'resume', 'stop', 'ship-stop', 'approve', 'deny'] as const
+  for (const [i, type] of types.entries()) {
+    const target = i < 3 ? { to: 'worker_1' } : {}
+    put(fs, `${i}.json`, { type, nonce: `n${i}`, ...target })
+  }
+  put(fs, '9.json', { type: 'stop', nonce: 'missing-target' })
+  const result = await pollInbox(fs, D)
+  expect(result.commands.map(c => c.type)).toEqual(['pause', 'resume', 'stop', 'ship-stop', 'approve', 'reject'])
+  expect(result.commands.slice(0, 3).map(c => c.to)).toEqual(['worker_1', 'worker_1', 'worker_1'])
+  expect(result.acks.at(-1)?.reason).toBe('missing target')
+})
+
+test('pollInbox clips text for all command types and drops invalid IDs even when optional', async () => {
+  const fs = memFs()
+  const text = '../as-text ' + 'x'.repeat(2100)
+  put(fs, 'a.json', { type: 'send', nonce: 'a', text })
+  put(fs, 'b.json', { type: 'branch', nonce: 'b', item: 'x'.repeat(64), text })
+  put(fs, 'c.json', { type: 'send', nonce: 'c', text, item: '../x' })
+  put(fs, 'd.json', { type: 'approve', nonce: 'd', to: 'x'.repeat(65) })
+  put(fs, 'e.json', { type: 'steer', nonce: 'e', to: 'with spaces', text })
+  put(fs, 'f.json', { type: 'open-chat', nonce: 'f', to: 'a_1' })
+  const result = await pollInbox(fs, D)
+  expect(result.commands.map(c => [c.nonce, c.text])).toEqual([['a', text.slice(0, 2000)], ['b', text.slice(0, 2000)], ['f', undefined]])
+  expect(result.acks.filter(a => !a.ok).map(a => a.reason)).toEqual(['bad item', 'bad to', 'bad to'])
+})
+
+test('hello.json publishes the challenge and only matching commands pass when configured', async () => {
+  const fs = memFs()
+  await writeHello(fs, D, 'test-challenge')
+  const hello = JSON.parse(fs.files.get(`${D}/hello.json`)!)
+  expect(hello.nonce).toBe('test-challenge')
+  expect(typeof hello.at).toBe('number')
+  expect([...fs.files.keys()]).toEqual([`${D}/hello.json`])
+  put(fs, 'a.json', { type: 'approve', nonce: 'a' })
+  put(fs, 'b.json', { type: 'approve', nonce: 'b', hello: 'wrong' })
+  put(fs, 'c.json', { type: 'approve', nonce: 'c', hello: hello.nonce })
+  const result = await pollInbox(fs, D, new Set(), hello.nonce)
+  expect(result.commands).toEqual([{ type: 'approve', nonce: 'c' }])
+  expect(result.acks.map(a => a.reason)).toEqual(['bad hello', 'bad hello', undefined])
+  expect(fs.files.has(`${D}/inbox/done/a.json`)).toBe(true)
+  expect(fs.files.has(`${D}/inbox/done/b.json`)).toBe(true)
+})
+
+test('a failed move leaves the command for retry without dispatch, deletion or an ack', async () => {
+  const fs = memFs()
+  put(fs, 'a.json', { type: 'ship-stop', nonce: 'a' })
+  const rename = fs.rename
+  fs.rename = async () => { throw new Error('archive is temporarily unavailable') }
+  const seen = new Set<string>()
+  expect(await pollInbox(fs, D, seen)).toEqual({ commands: [], acks: [] })
+  expect(fs.files.has(`${D}/inbox/a.json`)).toBe(true)
+  expect(fs.files.has(`${D}/ack.json`)).toBe(false)
+  expect(seen.size).toBe(0)
+  fs.rename = rename
+  expect((await pollInbox(fs, D, seen)).commands).toEqual([{ type: 'ship-stop', nonce: 'a' }])
+})
+
+test('concurrent polls claim the inbox file once and keep an older archive with the same name', async () => {
+  const fs = memFs()
+  const prior = JSON.stringify({ type: 'ship-stop', nonce: 'old' })
+  fs.files.set(`${D}/inbox/done/a.json`, prior)
+  put(fs, 'a.json', { type: 'ship-stop', nonce: 'new' })
+  const results = await Promise.all([pollInbox(fs, D), pollInbox(fs, D)])
+  expect(results.flatMap(r => r.commands)).toEqual([{ type: 'ship-stop', nonce: 'new' }])
+  expect(fs.files.get(`${D}/inbox/done/a.json`)).toBe(prior)
+  expect([...fs.files.entries()].some(([p, raw]) => p.startsWith(`${D}/inbox/done/a-`) && JSON.parse(raw).nonce === 'new')).toBe(true)
 })
 
 test('directions, plan and usage are written; usage trimmed to top 12 agents', async () => {
@@ -172,4 +245,14 @@ test('writeChatState rejects unsafe session ids and survives a corrupt index', a
   fs.files.set(`${D}/index.json`, '{nope')
   await writeChatState(fs, D, 'ok', '/p', input({ at: 5 }))
   expect(JSON.parse(fs.files.get(`${D}/index.json`)!).length).toBe(1)
+})
+
+test('pollInbox leaves a command addressed to another chat in the inbox', async () => {
+  const fs = memFs()
+  put(fs, 'a.json', { type: 'approve', nonce: 'n-other', chat: 'other' })
+  put(fs, 'b.json', { type: 'approve', nonce: 'n-mine', chat: 'mine' })
+  const { commands } = await pollInbox(fs, D, new Set(), undefined, 'mine')
+  expect(commands.map(c => c.nonce)).toEqual(['n-mine'])
+  expect(fs.files.has(`${D}/inbox/a.json`)).toBe(true)
+  expect(fs.files.has(`${D}/inbox/b.json`)).toBe(false)
 })

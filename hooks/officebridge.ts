@@ -1,12 +1,12 @@
 import type { ShipRun } from '../types'
-import { pollInbox, writeChatState, writeState, type BridgeFs, type Command } from './bridge'
-import { estimateUsd } from './ship'
+import { pollInbox, writeChatState, writeHello, writeState, type BridgeFs, type Command } from './bridge'
+import { estimateUsd, stopShip, type ShipPhase } from './ship'
 import { fileUsageSink } from './orch'
 import { approvePlan, budgetProtocolLine, rejectPlan, steerAgent, type OrchHost } from './orch'
 import { homeOf, type Cell, type Host, type KeyValueStore } from './shared'
 
 export type OfficeBridgeHost = OrchHost & {
-  ship: Pick<Cell<ShipRun | null>, 'get'>
+  ship: Pick<Cell<ShipRun | null>, 'get' | 'set'>
   fs: Host['fs'] & {
     rename: BridgeFs['rename']
     remove: (path: string) => Promise<unknown>
@@ -72,7 +72,19 @@ export async function officeTick(h: OfficeBridgeHost) {
     }
     const seenList = ((await h.store.get('officeSeen')) as string[] | undefined) ?? []
     const seen = new Set(seenList)
-    const { commands } = await pollInbox(fs, dir, seen)
+    // one hello nonce per machine, shared by every chat: the first chat writes it, the app copies it into each command
+    let hello = ''
+    try {
+      hello = String((JSON.parse((await fs.read(`${dir}/hello.json`)) ?? '{}') as { nonce?: unknown }).nonce ?? '')
+    } catch {
+      hello = ''
+    }
+    if (hello === '') {
+      hello = `${await h.clock.now()}-${Math.random().toString(36).slice(2, 12)}`
+      await writeHello(fs, dir, hello)
+    }
+    const chat = (await h.session.id()).replace(/[^A-Za-z0-9_-]/g, '')
+    const { commands } = await pollInbox(fs, dir, seen, hello, chat)
     if (commands.length === 0) return
     await h.store.set('officeSeen', [...seen].slice(-500))
     for (const c of commands) await officeCommand(h, c)
@@ -91,6 +103,27 @@ async function officeCommand(h: OfficeBridgeHost, c: Command) {
     case 'steer': {
       const id = c.to ?? c.item ?? ''
       return steerAgent(h, { id, name: id, ...(c.to ? { agentId: c.to } : {}) }, c.text ?? '')
+    }
+    case 'pause':
+    case 'resume':
+    case 'stop': {
+      const id = c.to ?? c.item ?? ''
+      const owner = c.to ?? (await h.st.board.get())?.items.find(i => i.id === c.item)?.owner
+      const text = c.type === 'pause'
+        ? 'pause now: finish the current step, make no new changes, and wait for a resume message.'
+        : c.type === 'resume'
+          ? 'resume your work where you paused.'
+          : 'stop now, make no more changes, and reply with a HANDOFF block saying what is done and what is not.'
+      await steerAgent(h, { id, name: id, ...(owner ? { agentId: owner } : {}) }, text)
+      if (c.type === 'stop') return lead(`the user stopped ${id}; review or rework its item when it hands off.`)
+      return
+    }
+    case 'ship-stop': {
+      const run = await h.ship.get()
+      if (run === null) return lead('the user pressed Stop run, but no /ship run is active.')
+      const out = await stopShip({ goal: run.goal, phase: run.phase as ShipPhase }, (await h.st.board.get())?.items ?? [], { send: h.send })
+      await h.ship.set(r => (r === null ? r : { ...r, phase: out.state.phase }))
+      return lead(`the user stopped the /ship run; ${out.notified.length} worker(s) were told to stop. Dispatch nothing new.`)
     }
     case 'pick-direction':
       await h.store.set(`directions:${await h.session.id()}`, [])

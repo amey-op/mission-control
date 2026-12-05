@@ -1,43 +1,39 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { Item } from './board'
-import { autoApprove, dispatchDenied, estimateUsd, integrateEvent, nextPhase, shipReport, shipSkillText, startShip, stopShip, typedShip, type ShipEvent, type ShipPhase } from './ship'
+import { autoApprove, dispatchDenied, estimateUsd, nextPhase, shipReport, shipSkillText, stopShip, typedShip, type ShipPhase } from './ship'
 
 const at = (phase: ShipPhase) => ({ goal: 'g', phase })
-const step = (phase: ShipPhase, e: ShipEvent) => nextPhase(at(phase), e).phase
 
 test('every phase transition', () => {
-  expect(startShip(' x ')).toEqual({ goal: 'x', phase: 'scout' })
-  expect(step('scout', 'scouted')).toBe('plan')
-  expect(step('plan', 'planned')).toBe('approve')
-  expect(step('approve', 'approved')).toBe('build')
-  expect(step('approve', 'rejected')).toBe('plan')
-  expect(step('build', 'built')).toBe('review')
-  expect(step('review', 'accepted')).toBe('integrate')
-  expect(step('review', 'rework')).toBe('build')
-  expect(step('integrate', 'integrated')).toBe('report')
-  expect(step('report', 'reported')).toBe('done')
+  const events = ['scouted', 'picked', 'planned', 'approved', 'built', 'accepted', 'integrated', 'reported'] as const
+  let phase: ShipPhase = 'scout'
+  const phases = events.map(event => (phase = nextPhase(phase, event)))
+  expect(phases).toEqual(['pick', 'plan', 'plan', 'build', 'review', 'integrate', 'report', 'done'])
+  expect(nextPhase('review', 'rework')).toBe('build')
+  expect(nextPhase('approve', 'approved')).toBe('build')
+  expect(nextPhase('approve', 'rejected')).toBe('plan')
+  expect(nextPhase(at('scout'), 'scouted')).toEqual(at('pick'))
 })
 
-test('stop ends live phases; wrong events and finished runs do not move', () => {
-  for (const p of ['scout', 'plan', 'approve', 'build', 'review', 'integrate', 'integrate-failed', 'report'] as const) expect(step(p, 'stop')).toBe('stopped')
-  expect(step('scout', 'built')).toBe('scout')
-  expect(step('done', 'stop')).toBe('done')
-  expect(step('stopped', 'approved')).toBe('stopped')
+test('stop works from every phase while unrelated events keep the current phase', () => {
+  for (const p of ['scout', 'pick', 'plan', 'approve', 'build', 'review', 'integrate', 'integrate-failed', 'report', 'done', 'stopped'] as const)
+    expect(nextPhase(p, 'stop')).toBe('stopped')
+  expect(nextPhase('scout', 'built')).toBe('scout')
+  expect(nextPhase('pick', 'approved')).toBe('pick')
+  expect(nextPhase('done', 'approved')).toBe('done')
+  expect(nextPhase('stopped', 'approved')).toBe('stopped')
 })
 
-test('done only after the integrate check passes; a failed check is integrate-failed', () => {
-  expect(step('integrate', integrateEvent(true))).toBe('report')
-  expect(step('integrate', integrateEvent(false))).toBe('integrate-failed')
-  expect(step('integrate-failed', 'reported')).toBe('integrate-failed')
-  expect(step('integrate-failed', 'integrated')).toBe('integrate-failed')
-  expect(step('integrate', 'reported')).toBe('integrate')
-  expect(step('review', 'reported')).toBe('review')
-  expect(step('integrate-failed', 'accepted')).toBe('integrate')
-  expect(step('integrate-failed', 'stop')).toBe('stopped')
-  let s = at('review')
-  for (const e of ['accepted', 'integrated', 'reported'] as const) s = nextPhase(s, e)
-  expect(s.phase).toBe('done')
+test('a failed integration can retry and reach done only after passing and reporting', () => {
+  const failed = nextPhase('integrate', 'integrate-failed')
+  expect(failed).toBe('integrate-failed')
+  expect(nextPhase(failed, 'reported')).toBe(failed)
+  expect(nextPhase(failed, 'integrate-failed')).toBe(failed)
+  expect(nextPhase(failed, 'accepted')).toBe('integrate')
+  expect(nextPhase('integrate', 'reported')).toBe('integrate')
+  expect(nextPhase('review', 'reported')).toBe('review')
+  expect(nextPhase(nextPhase(failed, 'integrated'), 'reported')).toBe('done')
 })
 
 test('stop denies dispatch and messages every running worker', async () => {
