@@ -3,10 +3,11 @@ import { fmtUsd } from './lib'
 import type { RunSummary } from './usage'
 
 /** /ship <goal>: one command that drives the existing orchestrate flow (propose_plan, dispatch, per-hand-off review). */
-export type ShipPhase = 'scout' | 'plan' | 'approve' | 'build' | 'review' | 'integrate' | 'integrate-failed' | 'report' | 'done' | 'stopped'
+export type ShipPhase = 'scout' | 'pick' | 'plan' | 'approve' | 'build' | 'review' | 'integrate' | 'integrate-failed' | 'report' | 'done' | 'stopped'
 
 export type ShipEvent =
   | 'scouted' // the scout briefs are back
+  | 'picked' // the user chose a direction
   | 'planned' // the lead called propose_plan
   | 'approved' // the user (or the auto-approve limit) accepted the plan
   | 'rejected' // the user sent the plan back
@@ -18,39 +19,41 @@ export type ShipEvent =
   | 'reported' // the report has been shown
   | 'stop' // the user stopped it, or the circuit breaker tripped
 
-export type ShipState = { goal: string; phase: ShipPhase }
+type ShipState = { goal: string; phase: ShipPhase }
 
 const NEXT: Record<ShipPhase, Partial<Record<ShipEvent, ShipPhase>>> = {
-  scout: { scouted: 'plan' },
-  plan: { planned: 'approve' },
+  scout: { scouted: 'pick' },
+  pick: { picked: 'plan' },
+  plan: { approved: 'build' },
+  // Compatibility for in-flight runs whose approval is already recorded as a phase.
   approve: { approved: 'build', rejected: 'plan' },
   build: { built: 'review' },
   review: { accepted: 'integrate', rework: 'build' },
   integrate: { integrated: 'report', 'integrate-failed': 'integrate-failed' },
-  'integrate-failed': { accepted: 'integrate', rework: 'build' },
+  'integrate-failed': { integrated: 'report', accepted: 'integrate', rework: 'build' },
   report: { reported: 'done' },
   done: {},
   stopped: {},
 }
 
-/** The phase after an event. 'stop' ends any live phase; an event that does not fit the phase changes nothing. */
-export function nextPhase(state: ShipState, event: ShipEvent): ShipState {
-  if (state.phase === 'done' || state.phase === 'stopped') return state
-  const phase = event === 'stop' ? 'stopped' : NEXT[state.phase][event]
-  return phase ? { ...state, phase } : state
+/** Advance the phase. The object overload supports existing callers while they move to the phase-only API. */
+export function nextPhase(phase: ShipPhase, event: ShipEvent): ShipPhase
+export function nextPhase(state: ShipState, event: ShipEvent): ShipState
+export function nextPhase(state: ShipPhase | ShipState, event: ShipEvent): ShipPhase | ShipState {
+  const current = typeof state === 'string' ? state : state.phase
+  const phase = event === 'stop' ? 'stopped' : NEXT[current]?.[event] ?? current
+  if (typeof state === 'string') return phase
+  return phase === current ? state : { ...state, phase }
 }
-
-/** The integrate check's verdict as an event: only a pass lets the run reach report and done. */
-export const integrateEvent = (ok: boolean): ShipEvent => (ok ? 'integrated' : 'integrate-failed')
 
 /** Dispatch is refused once the run is stopped. */
 export const dispatchDenied = (state: ShipState | null | undefined): string | undefined =>
   state?.phase === 'stopped' ? 'Mission Control /ship was stopped: no new work may be dispatched.' : undefined
 
 /** The part of the engine /ship stop needs: message one agent. */
-export type ShipStopEngine = { send: (req: { to: { agentId: string }; text: string }) => Promise<unknown> }
+type ShipStopEngine = { send: (req: { to: { agentId: string }; text: string }) => Promise<unknown> }
 
-export const STOP_TEXT = 'Mission Control: /ship was stopped by the user. Stop now, make no more changes, and reply with a HANDOFF block saying what is done and what is not.'
+const STOP_TEXT = 'Mission Control: /ship was stopped by the user. Stop now, make no more changes, and reply with a HANDOFF block saying what is done and what is not.'
 
 /** /ship stop: the stopped state, plus a stop message to every running worker (a failed send does not block the rest). */
 export async function stopShip(
@@ -71,8 +74,6 @@ export async function stopShip(
   return { state: nextPhase(state, 'stop'), notified }
 }
 
-export const startShip = (goal: string): ShipState => ({ goal: goal.trim(), phase: 'scout' })
-
 /** A typed '/ship ...' the engine did not resolve: a plugin's markdown command answers only to its full name
  *  (/mission-control:ship), so a bare /ship reaches prompt.submit as plain text. Returns the arguments, '' for none. */
 export const typedShip = (text: string): string | undefined => {
@@ -88,7 +89,7 @@ export const shipSkillText = (args: string): string =>
  * Rough USD per item by tier and size S/M/L. Assumes a worker run of about 60K, 150K and 400K tokens
  * on a typical mix; these are planning numbers, not prices. Inline work is done by the lead and costs nothing extra.
  */
-export const USD_PER_ITEM: Record<TierName, Record<'S' | 'M' | 'L', number>> = {
+const USD_PER_ITEM: Record<TierName, Record<'S' | 'M' | 'L', number>> = {
   // measured at G1 (2026-12-05): a sonnet M build $1.65, a sonnet S polish with one rework $1.46
   haiku: { S: 0.1, M: 0.25, L: 0.5 },
   sonnet: { S: 0.8, M: 1.6, L: 3 },

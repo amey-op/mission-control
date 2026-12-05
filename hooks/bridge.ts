@@ -153,49 +153,70 @@ export async function writeChatState(fs: BridgeFs, dir: string, sessionId: strin
   return state
 }
 
-export const COMMAND_TYPES = ['open-chat', 'send', 'branch', 'pick-direction', 'approve', 'reject', 'steer'] as const
+export const COMMAND_TYPES = ['open-chat', 'send', 'branch', 'pick-direction', 'approve', 'reject', 'deny', 'steer', 'pause', 'resume', 'stop', 'ship-stop'] as const
 export type CommandType = (typeof COMMAND_TYPES)[number]
-export type Command = { type: CommandType; nonce: string; item?: string; text?: string; to?: string; choice?: number | string; reason?: string }
+export type Command = { type: Exclude<CommandType, 'deny'>; nonce: string; item?: string; text?: string; to?: string; choice?: number | string; reason?: string }
 export type Ack = { file: string; nonce: string; ok: boolean; reason?: string }
 
-const str = (v: unknown, max = 4000): v is string => typeof v === 'string' && v.trim().length > 0 && v.length <= max
+const COMMAND_ID = /^[A-Za-z0-9_-]{1,64}$/
+const TEXT_LIMIT = 2000
+const str = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max && v.trim().length > 0
+const commandId = (v: unknown): v is string => typeof v === 'string' && COMMAND_ID.test(v)
+const suffix = () => `${Date.now()}-${Math.random().toString(36).slice(2)}`
+
+/** Publish the app handshake challenge atomically. The command's own nonce remains its replay ID. */
+export async function writeHello(fs: BridgeFs, dir: string, nonce: string): Promise<void> {
+  if (!str(nonce, 128)) throw new Error('bad hello nonce')
+  const tmp = join(dir, `.hello-${suffix()}.tmp`)
+  await fs.write(tmp, JSON.stringify({ nonce, at: Date.now() }))
+  await fs.rename(tmp, join(dir, 'hello.json'))
+}
 
 /** Schema check for one parsed inbox object. Returns the clean command or an error string. */
-export function checkCommand(raw: unknown): Command | string {
+export function checkCommand(raw: unknown, expectedNonce?: string): Command | string {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'not an object'
   const o = raw as Record<string, unknown>
   if (typeof o.type !== 'string' || !(COMMAND_TYPES as readonly string[]).includes(o.type)) return 'type not allowed'
-  const type = o.type as CommandType
+  const type = o.type === 'deny' ? 'reject' : o.type as Command['type']
   if (!str(o.nonce, 128)) return 'bad nonce'
+  if (expectedNonce !== undefined && (!str(expectedNonce, 128) || o.hello !== expectedNonce)) return 'bad hello'
   const c: Command = { type, nonce: o.nonce }
   if (o.to !== undefined) {
-    if (!str(o.to, 100)) return 'bad to'
+    if (!commandId(o.to)) return 'bad to'
     c.to = o.to
+  }
+  if (o.item !== undefined) {
+    if (!commandId(o.item)) return 'bad item'
+    c.item = o.item
+  }
+  if (o.text !== undefined) {
+    if (typeof o.text !== 'string') return 'bad text'
+    // Avoid leaving half of a surrogate pair at the clipping boundary.
+    c.text = o.text.slice(0, TEXT_LIMIT).replace(/[\uD800-\uDBFF]$/, '')
   }
   if (o.reason !== undefined) {
     if (typeof o.reason !== 'string' || o.reason.length > 4000) return 'bad reason'
     c.reason = o.reason
   }
   if (type === 'send' || type === 'steer') {
-    if (!str(o.text)) return 'bad text'
-    c.text = o.text
+    if (!c.text?.trim()) return 'bad text'
   } else if (type === 'pick-direction') {
     const ch = o.choice
     if (!((typeof ch === 'number' && Number.isInteger(ch) && ch >= 0 && ch <= 9) || str(ch, 100))) return 'bad choice'
     c.choice = ch as number | string
-  } else {
-    if (!str(o.item, 200)) return 'bad item'
-    c.item = o.item
-  }
+  } else if (type === 'branch' && c.item === undefined) return 'bad item'
+  else if ((type === 'open-chat' || type === 'pause' || type === 'resume' || type === 'stop') && c.to === undefined && c.item === undefined)
+    return 'missing target'
   return c
 }
 
 /**
  * Read inbox/*.json, validate, and move every handled file to inbox/done/.
- * Files not ending in .json (e.g. .tmp) are left alone. `seen` holds nonces already accepted; the caller keeps it between polls.
+ * Files not ending in .json (e.g. .tmp) are left alone. The caller keeps `seen` between polls and passes the hello nonce once configured.
  */
-export async function pollInbox(fs: BridgeFs, dir: string, seen: Set<string> = new Set()): Promise<{ commands: Command[]; acks: Ack[] }> {
+export async function pollInbox(fs: BridgeFs, dir: string, seen: Set<string> = new Set(), expectedNonce?: string, chat?: string): Promise<{ commands: Command[]; acks: Ack[] }> {
   const inbox = join(dir, 'inbox')
+  const done = join(inbox, 'done')
   const commands: Command[] = []
   const acks: Ack[] = []
   let names: string[] = []
@@ -204,7 +225,9 @@ export async function pollInbox(fs: BridgeFs, dir: string, seen: Set<string> = n
   } catch {
     return { commands, acks }
   }
-  for (const name of names.filter(n => n.endsWith('.json') && !/[\\/]/.test(n) && !n.includes('..')).sort()) {
+  let archiveReady = false
+  let lastReceipt: { lastId: string; at: number } | undefined
+  for (const name of names.filter(n => /^[A-Za-z0-9_-][A-Za-z0-9_.-]*\.json$/.test(n) && !n.includes('..')).sort()) {
     const path = join(inbox, name)
     let raw: string | null = null
     try {
@@ -217,11 +240,30 @@ export async function pollInbox(fs: BridgeFs, dir: string, seen: Set<string> = n
     let res: Command | string
     try {
       parsed = JSON.parse(raw)
-      res = checkCommand(parsed)
+      res = checkCommand(parsed, expectedNonce)
     } catch {
       res = 'bad json'
     }
-    const nonce = typeof (parsed as { nonce?: unknown } | undefined)?.nonce === 'string' ? (parsed as { nonce: string }).nonce : ''
+    // every chat polls the same inbox: a command addressed to another chat stays for that chat
+    const target = (parsed as { chat?: unknown } | null | undefined)?.chat
+    if (chat !== undefined && typeof target === 'string' && target !== chat) continue
+    const candidate = (parsed as { nonce?: unknown } | null | undefined)?.nonce
+    const nonce = str(candidate, 128) ? candidate : ''
+    const receipt = { lastId: nonce || name.slice(0, -5), at: Date.now() }
+    try {
+      if (!archiveReady) {
+        const marker = join(done, '.archive-ready')
+        if (await fs.read(marker) === null) await fs.write(marker, '')
+        archiveReady = true
+      }
+      const archive = join(done, name)
+      const dest = await fs.read(archive) === null ? archive : join(done, `${name.slice(0, -5)}-${suffix()}.json`)
+      await fs.rename(path, dest)
+    } catch {
+      // A failed move leaves the file for another poll. Another poll may already have claimed it.
+      continue
+    }
+    lastReceipt = receipt
     if (typeof res === 'string') acks.push({ file: name, nonce, ok: false, reason: res })
     else if (seen.has(res.nonce)) acks.push({ file: name, nonce: res.nonce, ok: false, reason: 'replayed nonce' })
     else {
@@ -229,14 +271,14 @@ export async function pollInbox(fs: BridgeFs, dir: string, seen: Set<string> = n
       commands.push(res)
       acks.push({ file: name, nonce: res.nonce, ok: true })
     }
+  }
+  if (lastReceipt !== undefined) {
+    const ackTmp = join(dir, `.ack-${suffix()}.tmp`)
     try {
-      await fs.rename(path, join(join(inbox, 'done'), name))
+      await fs.write(ackTmp, JSON.stringify(lastReceipt))
+      await fs.rename(ackTmp, join(dir, 'ack.json'))
     } catch {
-      try {
-        await fs.remove(path)
-      } catch {
-        // leave it; the nonce check stops a replay
-      }
+      // Receipt publication does not invalidate commands already moved into done/.
     }
   }
   return { commands, acks }

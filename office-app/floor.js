@@ -10,6 +10,14 @@
   var lastItems = new Map();
   var updateEffects = fx.effects();
   var ROLES = /^(analyst|builder|designer|head|manager|marketer|researcher|reviewer|writer)$/;
+  var PERSON_ACTIONS = [['Nudge', 'steer'], ['Pause', 'pause'], ['Resume', 'resume'], ['Stop', 'stop']];
+
+  function personId(id) { return 'office-person-' + id; }
+
+  document.addEventListener('pointerdown', function (e) {
+    var menu = document.querySelector('.fl-context:popover-open');
+    if (menu && !menu.contains(e.target)) menu.hidePopover();
+  }, true);
 
   var NS = 'http://www.w3.org/2000/svg';
   function el(tag, cls, text) {
@@ -127,14 +135,92 @@
     return board;
   }
 
-  function sendSteer(send, w, it, ta, fb) {
+  function sendSteer(send, w, ta, fb) {
     var text = ta.value.trim();
     if (!text) { fb.textContent = 'Type a note first.'; ta.focus(); return; }
     var command = w.id === 'head' && w.role === 'head'
       ? { type: 'steer', item: 'head', text: text }
-      : { type: 'steer', to: w.id, item: it ? it.id : null, text: text };
+      : { type: 'steer', to: w.id, text: text };
     send(command);
-    drafts.delete(w.id); ta.value = ''; fb.textContent = 'Sent to ' + (w.label || w.id) + '.';
+    drafts.delete(w.id); ta.value = ''; fb.textContent = '';
+  }
+
+  function personAction(send, action, w) {
+    send({ type: action, to: w.id });
+  }
+
+  function menuButton(action, label, invoke) {
+    var style = action === 'stop' ? ' warn' : action === 'steer' ? '' : ' alt';
+    var button = el('button', 'btn' + style, label);
+    button.type = 'button';
+    button.addEventListener('click', invoke);
+    return button;
+  }
+
+  function openWebMenu(anchor, w, actions, x, y) {
+    var wrap = anchor.closest('.fl');
+    var previous = wrap.querySelector('.fl-context');
+    if (previous) previous.remove();
+    var menu = el('div', 'fl-context');
+    // A hold opens while the finger is still down. Dismiss on a new press outside the menu.
+    menu.setAttribute('popover', 'manual');
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', 'Actions for ' + (w.label || w.id));
+    var buttons = actions.map(function (action, i) {
+      var button = menuButton(PERSON_ACTIONS[i][1], action.label, function () {
+        menu.hidePopover();
+        anchor.focus({ preventScroll: true });
+        action.click();
+      });
+      button.setAttribute('role', 'menuitem');
+      button.tabIndex = -1;
+      menu.appendChild(button);
+      return button;
+    });
+    menu.addEventListener('toggle', function (e) { if (e.newState === 'closed') menu.remove(); });
+    menu.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') {
+        e.preventDefault(); e.stopPropagation();
+        menu.hidePopover(); anchor.focus({ preventScroll: true });
+        return;
+      }
+      if (e.key === 'Tab') { menu.hidePopover(); anchor.focus({ preventScroll: true }); return; }
+      var i = buttons.indexOf(document.activeElement), next;
+      if (e.key === 'ArrowDown') next = (i + 1) % buttons.length;
+      else if (e.key === 'ArrowUp') next = (i + buttons.length - 1) % buttons.length;
+      else if (e.key === 'Home') next = 0;
+      else if (e.key === 'End') next = buttons.length - 1;
+      if (next !== undefined) { e.preventDefault(); buttons[next].focus(); }
+    });
+    wrap.appendChild(menu);
+    menu.showPopover();
+    var bounds = menu.getBoundingClientRect();
+    menu.style.left = Math.max(8, Math.min(x, document.documentElement.clientWidth - bounds.width - 8)) + 'px';
+    menu.style.top = Math.max(8, Math.min(y, window.innerHeight - bounds.height - 8)) + 'px';
+    buttons[0].focus({ preventScroll: true });
+  }
+
+  async function openPersonMenu(w, send, chatKey, x, y) {
+    function anchor() { return chatKey === scope && document.getElementById(personId(w.id)); }
+    var actions = PERSON_ACTIONS.map(function (action) {
+      return { label: action[0], click: function () {
+        var actor = anchor();
+        if (!actor) return;
+        if (action[1] !== 'steer') { personAction(send, action[1], w); return; }
+        if (actor.getAttribute('aria-pressed') !== 'true') actor.click();
+        var input = document.getElementById('fl-steer-' + w.id);
+        if (input) input.focus();
+      } };
+    });
+    try {
+      var desktop = await window.claude?.use?.('desktop');
+      if (!anchor()) return;
+      if (typeof desktop?.Menu?.popup === 'function') { await desktop.Menu.popup(actions); return; }
+    } catch {
+      // The in-page menu is available if the desktop menu capability fails.
+    }
+    var actor = anchor();
+    if (actor) openWebMenu(actor, w, actions, x, y);
   }
 
   function panel(state, send, w, items, close) {
@@ -185,22 +271,27 @@
     side.appendChild(dl);
 
     var id = 'fl-steer-' + w.id;
-    var lab = el('label', 'fl-lab', 'Steer ' + (w.label || w.id)); lab.htmlFor = id;
+    var lab = el('label', 'fl-lab', 'Nudge ' + (w.label || w.id)); lab.htmlFor = id;
     var ta = el('textarea', 'fl-ta'); ta.id = id; ta.rows = 3;
+    ta.maxLength = 2000;
     ta.placeholder = it ? 'A note for ' + it.id : 'A note for them';
     ta.value = drafts.get(w.id) || '';
     ta.addEventListener('input', function () { drafts.set(w.id, ta.value); });
     var fb = el('p', 'muted of-meta'); fb.setAttribute('role', 'status');
     ta.addEventListener('keydown', function (e) {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); sendSteer(send, w, it, ta, fb); }
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); if (!e.repeat) sendSteer(send, w, ta, fb); }
     });
-    var go = el('button', 'btn', 'Send steer'); go.type = 'button';
-    go.id = 'office-crt-send';
-    go.addEventListener('click', function () { sendSteer(send, w, it, ta, fb); });
     side.appendChild(lab); side.appendChild(ta);
 
     var menu = el('div', 'fl-menu'); menu.setAttribute('role', 'group'); menu.setAttribute('aria-label', 'Actions for ' + (w.label || w.id));
-    menu.appendChild(go);
+    PERSON_ACTIONS.forEach(function (action) {
+      var button = menuButton(action[1], action[0], function () {
+        if (action[1] === 'steer') sendSteer(send, w, ta, fb);
+        else personAction(send, action[1], w);
+      });
+      button.id = 'office-crt-' + action[1];
+      menu.appendChild(button);
+    });
     var chat = el('button', 'btn alt', 'Open chat'); chat.type = 'button';
     chat.id = 'office-crt-chat';
     chat.addEventListener('click', function () { send({ type: 'open-chat', to: w.id, item: it ? it.id : null }); });
@@ -277,7 +368,10 @@
         }
         var b = el('button', 'fl-p');
         b.type = 'button'; b.dataset.id = w.id; b.dataset.room = r.key;
+        b.id = personId(w.id);
         b.setAttribute('aria-controls', 'office-crt');
+        b.setAttribute('aria-haspopup', 'menu');
+        b.setAttribute('aria-keyshortcuts', 'Shift+F10');
         b.setAttribute('aria-pressed', String(picked === w.id));
         b.setAttribute('aria-label', (w.label || w.id) + ', ' + (w.role || 'worker') + ', ' + r.name + (it ? ', ' + it.id + ' ' + it.status : ', idle'));
         var role = ROLES.test(w.role) ? w.role : 'builder';
@@ -295,6 +389,7 @@
           pick(picked === w.id ? null : w.id);
           if (picked && window.matchMedia('(max-width: 700px)').matches) rail.querySelector('.fl-side h2').focus();
         });
+        fx.contextPress(b, function (x, y) { openPersonMenu(w, send, chatKey, x, y); });
         btns.set(w.id, b);
         spot.appendChild(b);
         people.appendChild(spot);

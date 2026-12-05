@@ -8,7 +8,7 @@
   },
   "budget": {
     "usd": 1.84,
-    "capUsd": 4,
+    "capUsd": 1.75,
     "tokens": {
       "input": 182000,
       "output": 41000,
@@ -83,13 +83,14 @@
       "tier": "haiku",
       "size": "S",
       "role": "reviewer",
-      "status": "todo",
+      "status": "blocked",
       "deps": [
         "W1-2"
       ],
       "files": [],
       "rework": 0,
-      "notes": ""
+      "notes": "Waiting for help with the contrast check.",
+      "owner": "dee"
     }
   ],
   "workers": [

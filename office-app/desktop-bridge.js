@@ -32,7 +32,9 @@
       var tmp = DIR + '/inbox/.' + name + '.tmp';
       var dest = DIR + '/inbox/' + name + '.json';
       fs.mkdir(DIR + '/inbox', { recursive: true })
-        .then(function () { return fs.writeFile(tmp, JSON.stringify(cmd), 'utf8'); })
+        // the mod drops commands without the current hello nonce (it writes hello.json)
+        .then(function () { return fs.readFile(DIR + '/hello.json', 'utf8').then(function (t) { return JSON.parse(t).nonce; }, function () { return undefined; }); })
+        .then(function (hello) { var out = Object.assign({}, cmd); if (hello) out.hello = hello; return fs.writeFile(tmp, JSON.stringify(out), 'utf8'); })
         .then(function () { return fs.rename(tmp, dest); })
         .then(function () { if (window.OfficeApp) window.OfficeApp.toast('Sent: ' + cmd.type); })
         .catch(function (e) { if (window.OfficeApp) window.OfficeApp.toast('Could not send: ' + e.message); });

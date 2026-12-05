@@ -33,10 +33,13 @@
     var out = Object.assign({}, cmd);
     if (!out.type) { console.warn('[office] command without type', cmd); return null; }
     out.nonce = out.nonce || nonce();
-    var w = writer || (state && state._demo ? demoWriter : function (c) {
+    // every chat polls the same inbox: name the chat this command is for
+    var cur = typeof currentChat === 'function' ? currentChat() : null;
+    if (cur && !out.chat) out.chat = cur.sessionId;
+    var w = state && state._demo ? demoWriter : writer || function (c) {
       console.log('[office] command (no writer)', c);
       toast('No command writer connected');
-    });
+    };
     try { w(out); } catch (e) { console.error('[office] writer failed', e); toast('Command failed: ' + e.message); }
     return out.nonce;
   }
@@ -61,10 +64,6 @@
     $('budgetFill').parentNode.classList.toggle('hot', pct >= 80);
   }
 
-  function pendingMemos() {
-    return ((state && state.memos) || []).filter(function (m) { return m.needsReply; }).length;
-  }
-
   function renderTabs() {
     var nav = $('tabs');
     if (!nav.children.length) {
@@ -78,7 +77,7 @@
     }
     TABS.forEach(function (t) {
       var b = $('tab-' + t[0]);
-      var n = t[0] === 'inbox' ? pendingMemos() : 0;
+      var n = t[0] === 'inbox' && screens.inboxCount ? screens.inboxCount(state) : 0;
       b.textContent = t[1];
       if (n) { var c = document.createElement('span'); c.className = 'count'; c.textContent = n; b.appendChild(c); }
       var on = t[0] === current;

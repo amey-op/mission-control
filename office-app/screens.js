@@ -18,8 +18,6 @@
     '.of-grow{flex:1 1 220px;min-width:0}',
     '.of-meta{font-size:12px;opacity:.7}',
     '.of-actions{display:flex;flex-wrap:wrap;gap:8px}',
-    '.btn.alt{background:transparent;color:var(--ink)}.btn.alt:hover{background:var(--green-lt)}',
-    '.btn.warn{background:var(--warn)}',
     '.of-dir{border:2px solid var(--ink);padding:10px 12px;background:var(--paper);display:flex;flex-direction:column;gap:8px}',
     '.of-dirs{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}',
     '.of-dir h3{margin:0;font-size:15px}',
@@ -123,8 +121,118 @@
     return list;
   }
 
-  function directionsOf(s) { return list(s.directions || (s.run && s.run.directions)); }
+  function directionsOf(s) { return list(s.directions || (s.run && s.run.directions)).slice(0, 3); }
   function planOf(s) { return s.plan || (s.run && s.run.plan) || null; }
+
+  function approvalRows(s) {
+    var rows = [];
+    var plan = planOf(s);
+    if (plan) rows.push({ item: 'plan', title: 'Proposed plan', text: plan.goal || plan.title || plan.summary || (typeof plan === 'string' ? plan : '') });
+    var budget = s.budget;
+    var over = typeof budget === 'string'
+      ? /\b(?:over(?:\s+the)?[\s-]+budget|budget\s+(?:(?:cap|limit)\s+)?(?:exceeded|exhausted|reached)|pace\s+stop|0\s+points left)\b/i.test(budget) ||
+        Array.from(budget.matchAll(/(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)\s+pts/gi)).some(function (m) { return Number(m[1]) >= Number(m[2]); })
+      : budget && (budget.overBudget || (num(budget.capUsd) > 0 && num(budget.usd) >= num(budget.capUsd)));
+    if (over) rows.push({
+      item: 'budget',
+      title: 'Budget limit reached',
+      text: typeof budget === 'string' ? budget : budget.capUsd ? usd(budget.usd) + ' spent of ' + usd(budget.capUsd) : ''
+    });
+    list(s.board || s.items).forEach(function (it) {
+      if (it.status !== 'blocked') return;
+      rows.push({ item: it.id, to: it.owner, title: it.title || it.id, text: it.notes || 'Worker blocked' });
+    });
+    return rows;
+  }
+
+  S.inboxCount = function (state) {
+    var s = state || {};
+    return approvalRows(s).length + list(s.memos).filter(function (m) { return m.needsReply; }).length;
+  };
+
+  function decisionButtons(row, send) {
+    var actions = el('div', 'of-actions');
+    [['Approve', 'approve'], ['Deny', 'deny']].forEach(function (action) {
+      actions.appendChild(btn(action[0], action[1] === 'deny' ? 'alt' : '', function () {
+        var cmd = { type: action[1], item: row.item };
+        if (row.to) cmd.to = row.to;
+        send(cmd);
+      }, action[0] + ' ' + row.title));
+    });
+    return actions;
+  }
+
+  var tones = [
+    ['cream', /white|flour|cream|butter|beige|ivory|yellow/],
+    ['paper', /blush|pink|pale|pearl/],
+    ['ink', /black|ink|charcoal|brown|crust/],
+    ['warn', /red|berry|orange|tomato|rust|coral/],
+    ['carpet', /mint|lime|sage|leaf/],
+    ['green', /green|emerald|teal|olive/],
+    ['screen-lit', /blue|navy|violet|purple|indigo/],
+    ['line', /gray|grey|slate/],
+    ['green-lt', /aqua|turquoise|cyan/]
+  ];
+
+  function rgb(hex) {
+    if (hex.length === 4) hex = '#' + Array.from(hex.slice(1), function (c) { return c + c; }).join('');
+    return [1, 3, 5].map(function (n) { return parseInt(hex.slice(n, n + 2), 16); });
+  }
+
+  function palettePreview(palette) {
+    var preview = el('div', 'of-palette');
+    var swatches = el('div', 'of-swatches');
+    swatches.setAttribute('aria-hidden', 'true');
+    var labels = String(palette).split(/[,;/|]+|\s+(?=#)/).map(function (part) { return part.trim(); }).filter(Boolean);
+    var theme = getComputedStyle(document.documentElement);
+    labels.slice(0, 6).forEach(function (label) {
+      var hex = label.match(/#(?:[\da-f]{6}|[\da-f]{3})\b/i);
+      var tone = tones.find(function (entry) { return entry[1].test(label.toLowerCase()); });
+      if (hex) {
+        var input = rgb(hex[0]), nearest = Infinity;
+        tones.forEach(function (entry) {
+          var channels = rgb(theme.getPropertyValue('--' + entry[0]).trim());
+          var distance = channels.reduce(function (sum, value, i) { return sum + (input[i] - value) ** 2; }, 0);
+          if (distance < nearest) { nearest = distance; tone = entry; }
+        });
+      }
+      var swatch = el('span', 'of-swatch');
+      swatch.style.setProperty('--swatch', 'var(--' + (tone ? tone[0] : 'paper-2') + ')');
+      swatch.title = label;
+      swatches.appendChild(swatch);
+    });
+    return add(preview, swatches, el('div', 'of-meta', 'Palette: ' + palette));
+  }
+
+  function stopRun(send) {
+    var armed = false;
+    var timer;
+    var button = btn('Stop run', 'warn', function () {
+      if (armed) {
+        reset();
+        send({ type: 'ship-stop' });
+        return;
+      }
+      armed = true;
+      button.textContent = 'Press again to stop';
+      prompt.textContent = 'Press again within 5 seconds to stop the run.';
+      timer = setTimeout(reset, 5000);
+    });
+    var prompt = el('span', 'of-stop-status');
+    prompt.setAttribute('role', 'status');
+    function reset() {
+      clearTimeout(timer);
+      armed = false;
+      button.textContent = 'Stop run';
+      prompt.textContent = '';
+    }
+    button.addEventListener('keydown', function (e) {
+      if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
+      if (e.key === 'Escape') reset();
+    });
+    button.addEventListener('blur', reset);
+    return add(el('div', 'of-stop'), button, prompt);
+  }
 
   S.run = function (root, state, send) {
     ensureCss();
@@ -135,26 +243,29 @@
     var phase = String(run.phase || s.phase || 'idle');
     add(head, el('p', '', [run.name, run.goal].filter(Boolean).join(' · ') || (s.plan && s.plan.goal) || ('Status: ' + phase)));
     add(head, phaseProgress(phase, items));
+    if (PHASES.some(function (row) { return row[0] === phase; }) || ['integrate', 'integrate-failed'].includes(phase)) {
+      head.appendChild(stopRun(send));
+    }
     wrap.appendChild(head);
 
     var dirs = directionsOf(s);
     if (dirs.length) {
       var dc = card('Pick a direction');
       dc.classList.add('of-attn');
-      add(dc, el('p', 'muted', 'The scout found ' + dirs.length + ' directions. Choose one to continue.'));
       var g = el('div', 'of-dirs');
       dirs.forEach(function (d, i) {
         var o = typeof d === 'string' ? { title: d } : d || {};
         var box = el('div', 'of-dir');
-        add(box, el('h3', '', o.title || o.name || 'Direction ' + (i + 1)));
+        var name = o.name || o.title || 'Direction ' + (i + 1);
+        add(box, el('h3', '', name));
         if (o.concept || o.summary || o.text) box.appendChild(el('p', '', o.concept || o.summary || o.text));
-        [['Palette', o.palette], ['Type', o.type], ['Layout', o.layout]].forEach(function (f) {
+        if (o.palette) box.appendChild(palettePreview(o.palette));
+        [['Type', o.type], ['Layout', o.layout]].forEach(function (f) {
           if (f[1]) box.appendChild(el('div', 'of-meta', f[0] + ': ' + f[1]));
         });
-        var choice = o.id != null ? o.id : i;
-        box.appendChild(btn('Pick this', '', function () {
-          send({ type: 'pick-direction', choice: choice });
-        }, 'Pick direction ' + (i + 1) + ': ' + (o.title || o.name || '')));
+        box.appendChild(btn('Pick', '', function () {
+          send({ type: 'pick-direction', choice: i + 1 });
+        }, 'Pick direction ' + (i + 1) + ': ' + name));
         g.appendChild(box);
       });
       dc.appendChild(g); wrap.appendChild(dc);
@@ -238,7 +349,19 @@
     rows.sort(function (a, b) { return b.t - a.t; });
 
     var c = card('Inbox');
-    if (!rows.length) add(c, empty('Nothing here yet. Memos and hand-offs will land in this list.'));
+    var approvals = approvalRows(s);
+    if (approvals.length) {
+      var pending = el('section', 'of-decisions');
+      pending.appendChild(el('h3', '', 'Needs a decision'));
+      approvals.forEach(function (entry) {
+        var row = el('div', 'of-row of-decision');
+        var body = add(el('div', 'of-grow'), el('strong', '', entry.title));
+        if (entry.text) body.appendChild(el('div', 'of-meta', entry.text));
+        add(pending, add(row, body, decisionButtons(entry, send)));
+      });
+      c.appendChild(pending);
+    }
+    if (!rows.length && !approvals.length) add(c, empty('Nothing here yet. Memos and hand-offs will land in this list.'));
     rows.forEach(function (r) {
       var row = el('div', 'of-row');
       var body = el('div', 'of-grow');
