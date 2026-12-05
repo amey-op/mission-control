@@ -2,6 +2,9 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Budget, LaterItem, Reading } from './budget'
+import { KIND, pace, resumable, spent, unpark } from './budget'
+import { spentSince } from './usage'
+import type { BudgetView } from './ui/usage'
 import type { Advice, AgentRow, Rules, Board, BoardView, BrowserEvent, LedgerTask, Now, OfficeCall, ShipRun, BreakerState, OfficeFloor, OfficeSel, Shared, SkillRow, Tab, TierName, Todo } from '../types'
 import { MAX_PARALLEL_WORKERS, orchText, REWORK_CAP, applyAgentDone, canStart, escalate, nextRunnable, normalizeItems, parseProjectConfig, planTable, replayEvents, validatePlan } from './board'
 import { drawBand } from './ui/band'
@@ -21,7 +24,7 @@ import { isStaleWake, withoutPastes } from './paste'
 import { autoApprove, dispatchDenied, estimateUsd, shipReport, shipSkillText, stopShip, typedShip, type ShipPhase } from './ship'
 import { C } from './theme'
 import { BIG_AT, BROWSE_TEXT, FIND_SKILLS_TEXT, HEAVY_TEXT, PLAN_FIRST_PREFIX, PLAN_TEXT, RESEARCH_TEXT, addUsage, detectIntent, findOneText, fmtTokens, fmtUsd, isBrowserTool, labelFor, ledgerMarkdown, migrateHistory, newTask, parseFrontmatter, recommend, scoreBigness, summarizeBrowserCall } from './lib'
-import { approvePlan, askReviewer, budgetAllowsAuto, budgetProtocolLine, dispatchWithBudget, onMeasure, runBudgetCommand, recordTurnUsage, closeOutBoard, endOrchestration, maybeWake, registerOrchestration, rejectPlan, removeItem, resetWake, scheduleAutoApprove, setItem, steerAgent, type OrchHost } from './orch'
+import { approvePlan, askReviewer, fileUsageSink, budgetAllowsAuto, budgetProtocolLine, dispatchWithBudget, onMeasure, runBudgetCommand, recordTurnUsage, closeOutBoard, endOrchestration, maybeWake, registerOrchestration, rejectPlan, removeItem, resetWake, scheduleAutoApprove, setItem, steerAgent, type OrchHost } from './orch'
 import { SAID_FIELDS, officeData, officeEnabled, playDemo, refreshFloor, stopDemo } from './pane'
 import { PANE, addSharedItem, ensureProjectConfig, finishCurrentTask, handoffShared, homeOf, joinBoard, leaveBoard, openPane, pollShared, postEvent, publishPlan, setGit, setOrchestrate, sharedStatus, startShared } from './shared'
 
@@ -1151,6 +1154,7 @@ ${budgetLine}` : ''), scope: 'session' })
     } else if (tab === USAGE_TAB) {
       const period = usagePeriod
       const rows = await periodRows($)
+      const budget = await budgetView($)
       body = drawUsage(
         kit,
         {
@@ -1165,8 +1169,14 @@ ${budgetLine}` : ''), scope: 'session' })
             chat: byChat(rows.filter(r => r.project === b.key))[0]?.key,
           })),
           chats: byChat(rows).map(b => ({ id: b.key, tokens: b.tokens })),
+          ...(budget ? { budget } : {}),
         },
         {
+          resume: async id => {
+            await update($, laterAtom, q => unpark(q, [id]))
+            await saveBudget($, 'later', await read($, laterAtom))
+            $.ui.toast(`${id} is runnable again; the lead can dispatch it.`)
+          },
           open: chat => {
             ledgerPick = chat
             return update($, tabAtom, () => 'ledger' as Tab)
@@ -1222,4 +1232,28 @@ ${budgetLine}` : ''), scope: 'session' })
       </Box>
     )
   })
+}
+
+
+/** The Usage tab's Budget section, from the stored budget, the latest rate-limit reading and the usage log. */
+async function budgetView($: EngineInterface): Promise<BudgetView | undefined> {
+  const b = await read($, budgetAtom)
+  if (b === null) return undefined
+  const reading = await read($, rateLimitsAtom)
+  const used = spent(b, reading)
+  const windows: BudgetView['windows'] = []
+  for (const [key, label] of [['fiveHour', '5-hour'], ['week', 'Weekly']] as const) {
+    const w = b[key]
+    if (!w) continue
+    const r = reading.find(x => x.kind === KIND[key])
+    windows.push({ key, label, used: used[key] ?? 0, cap: w.cap, ...(r ? { percentUsed: r.percentUsed } : {}), ...(r?.resetsAt ? { resetsAt: r.resetsAt } : {}) })
+  }
+  let tokens = 0
+  try {
+    tokens = spentSince(await (await fileUsageSink(host($))).read(), b.setAt).tokens
+  } catch {
+    // no log yet
+  }
+  const later = (await read($, laterAtom)).map(q => ({ id: q.id, label: q.id, reason: q.reason, ready: resumable(q) }))
+  return { windows, pace: pace(b, reading), tokens, later }
 }

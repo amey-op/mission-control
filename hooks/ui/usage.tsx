@@ -24,8 +24,18 @@ export const pctOf = (n: number, max: number): number =>
 export type UsageView = Omit<UsageData, 'projects'> & {
   projects: { name: string; tokens: number; chat?: string }[]
   chats?: { id: string; tokens: number }[]
+  budget?: BudgetView
 }
-export type UsagePickActs = UsageActs & { open?: (chat: string) => unknown }
+export type UsagePickActs = UsageActs & { open?: (chat: string) => unknown; resume?: (id: string) => unknown }
+
+/** Budget as drawn: points are plan-window points, never dollars. Callers precompute it from hooks/budget. */
+export type BudgetView = {
+  windows: { key: string; label: string; used: number; cap: number; percentUsed?: number; resetsAt?: string }[]
+  pace: 'ok' | 'slow' | 'stop'
+  /** tokens spent since the budget was set */
+  tokens: number
+  later: { id: string; label: string; reason: string; ready: boolean }[]
+}
 
 const MAX_CHATS = 8
 
@@ -75,8 +85,62 @@ export function drawUsage(kit: Kit, d: UsageView, a: UsagePickActs): Drawn {
     </Box>
   )
 
+  const bg = d.budget
+  const paceColor = bg?.pace === 'stop' ? C.red : bg?.pace === 'slow' ? C.amber : undefined
+
   return (
     <Box flexDirection="column" gap={1}>
+      {bg && (
+        <Box key="budget" flexDirection="column">
+          {rule('Budget', bg.pace)}
+          <Box flexDirection="column" paddingLeft={2}>
+            {bg.windows.map(w => (
+              <Box key={`bw-${w.key}`} flexDirection="column">
+                {bar(
+                  `bwb-${w.key}`,
+                  w.label,
+                  w.used,
+                  w.cap,
+                  6,
+                  `${Math.round(w.used)}/${Math.round(w.cap)} pts`,
+                )}
+                <Text dimColor wrap="truncate">
+                  {[w.percentUsed !== undefined ? `plan ${Math.round(w.percentUsed)}% used` : '', w.resetsAt ? `resets ${w.resetsAt}` : '']
+                    .filter(Boolean)
+                    .join(' · ')}
+                </Text>
+              </Box>
+            ))}
+            <Box columnGap={1}>
+              <Text dimColor>pace</Text>
+              <Text bold color={paceColor}>
+                {bg.pace}
+              </Text>
+              <Text dimColor>· since set</Text>
+              <Text color={C.amber}>{fmtTokens(bg.tokens)}</Text>
+              <Text dimColor>tokens</Text>
+            </Box>
+            {bg.later.length > 0 && (
+              <Box flexDirection="column">
+                <Text dimColor>Later ({bg.later.length})</Text>
+                {bg.later.map(q => (
+                  <Box key={`later-${q.id}`} columnGap={1}>
+                    <Box flexGrow={1} flexShrink={1} overflow="hidden">
+                      <Text wrap="truncate">{`${q.label} · ${q.reason}`}</Text>
+                    </Box>
+                    {q.ready && a.resume ? (
+                      <Button key={`resume-${q.id}`} plain label="Resume" onPress={() => a.resume?.(q.id)} />
+                    ) : (
+                      <Text dimColor>after reset</Text>
+                    )}
+                  </Box>
+                ))}
+              </Box>
+            )}
+          </Box>
+        </Box>
+      )}
+
       <Box flexDirection="column">
         {rule('Usage', PERIODS.find(p => p.id === d.period)?.label ?? '')}
         <Box flexDirection="column" paddingLeft={2}>
