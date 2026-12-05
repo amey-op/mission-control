@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { verdict, report, STEER_TEXT, type Call } from './breaker'
+import { capHistory, nextAction, verdict, report, STEER_TEXT, WARNING_TTL_MS, type Call } from './breaker'
 
 const M = 60_000
 const c = (at: number, o: Partial<Call> = {}): Call => ({ agentId: 'a', tool: 'Read', inputKey: 'x', ok: true, tokens: 1, at, ...o })
@@ -34,16 +34,44 @@ test('runaway spend: agent and run budgets', () => {
   expect(verdict(two, { runTokens: 800 })).toEqual({ a: 'steer', b: 'steer' })
 })
 
-test('escalates steer then limit, stop only when allowed; mute holds for 10 minutes', () => {
+test('escalates through a cheaper tier before stopping, with a cooldown between repeated warnings', () => {
+  const history = [...loop(0), ...loop(30_000), c(2 * M), c(4 * M), c(6 * M)]
+  const budgets = { tiers: { a: 'opus' as const } }
+  expect(nextAction(report(history.slice(0, 8), budgets), budgets, M).kind).toBe('steer')
+  expect(nextAction(report(history.slice(0, 9), budgets), budgets, 2 * M).kind).toBe('limit')
+  expect(nextAction(report(history.slice(0, 10), budgets), budgets, 4 * M)).toEqual({ kind: 'tierDown', agentId: 'a', reason: 'loop', tier: 'sonnet' })
+  const sonnet = { tiers: { a: 'sonnet' as const } }
+  expect(nextAction(report(history.slice(0, 10), sonnet), sonnet, 4 * M)).toEqual({ kind: 'tierDown', agentId: 'a', reason: 'loop', tier: 'haiku' })
+  expect(nextAction(report(history, budgets), budgets, 6 * M).kind).toBe('stop')
+  expect(verdict(history, { ...budgets, allowStop: false })).toEqual({ a: 'tierDown' })
+  expect(verdict(history.slice(0, 10), { tiers: { a: 'haiku' }, allowStop: false })).toEqual({ a: 'limit' })
+  expect(verdict(history, {})).toEqual({ a: 'limit' })
+})
+
+test('warnings expire and an agent starts at steer after ten quiet minutes', () => {
   const first = loop(0)
-  const inMute = [...first, ...loop(5 * M)]
-  expect(verdict(inMute)).toEqual({ a: 'steer' })
-  const second = [...first, ...loop(11 * M)]
-  expect(verdict(second)).toEqual({ a: 'limit' })
-  const third = [...second, ...loop(22 * M)]
-  expect(verdict(third)).toEqual({ a: 'stop' })
-  expect(verdict(third, { allowStop: false })).toEqual({ a: 'limit' })
-  expect(verdict(second, { allowStop: true })).toEqual({ a: 'limit' })
+  expect(nextAction(report(first), {}, 3000 + WARNING_TTL_MS).kind).toBe('none')
+  const after = [...first, ...loop(12 * M)]
+  expect(nextAction(report(after), {}, 12 * M + 3000)).toEqual({ kind: 'steer', agentId: 'a', reason: 'loop' })
+})
+
+test('keeps the most recent 120 calls per agent and 400 overall', () => {
+  const calls = Array.from({ length: 650 }, (_, i) => c(i, { agentId: i < 250 ? 'a' : String(i % 4) }))
+  const capped = capHistory([...calls].reverse())
+  expect(capHistory(calls.slice(0, 250)).map(call => call.at)).toEqual(calls.slice(130, 250).map(call => call.at))
+  expect(capped.length).toBe(400)
+  expect(capped[0]?.at).toBe(250)
+  expect(capped.at(-1)?.at).toBe(649)
+})
+
+test('edit and test cycles make progress but re-running a test by itself can still loop', () => {
+  const check = { tool: 'Bash', inputKey: JSON.stringify({ command: 'npm run test:unit' }), ok: false }
+  const edit = { tool: 'Edit', inputKey: JSON.stringify({ file_path: 'src/index.ts' }) }
+  const progress = Array.from({ length: 8 }, (_, i) => c(i * 1000, i % 2 === 0 ? edit : check))
+  expect(verdict(progress)).toEqual({ a: 'none' })
+  expect(report([...progress, c(8000, check), c(9000, check), c(10_000, check)]).a?.reason).toBe('loop')
+  const build = { tool: 'Bash', inputKey: JSON.stringify({ command: 'npm run build' }) }
+  expect(report(progress.map(call => call.tool === 'Bash' ? { ...call, ...build } : call)).a?.reason).toBe('loop')
 })
 
 test('different reasons escalate without muting each other; agents are independent', () => {

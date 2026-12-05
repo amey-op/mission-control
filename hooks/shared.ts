@@ -3,6 +3,7 @@ import type { EngineInterface } from 'claude-code'
 import type { Advice, AgentRow, GitMode, Rules, SkillRow, Board, BoardEvent, BoardView, LedgerTask, Now, BreakerState, OfficeFloor, OfficeSel, Presence, Shared, Status, Tab, OfficeCall } from '../types'
 import { isOnline, mirrorEvents, normalizeItems, parseProjectConfig, parseHandoff, replayEvents } from './board'
 import { finishTask, parseFrontmatter } from './lib'
+import { syncEvents, type EventCache } from './compact'
 
 /** What the modules get instead of `$`: the engine parts they use. register.tsx builds it with host($). */
 type Fn<N extends keyof EngineInterface, K extends keyof EngineInterface[N]> = EngineInterface[N][K]
@@ -11,6 +12,13 @@ export type KeyValueStore = {
   set: (key: string, value: unknown) => Promise<unknown>
 }
 export type Cell<T> = { get: () => Promise<T>; set: (change: (value: T) => T) => Promise<T> }
+type SharedSync = {
+  mirrored: Record<string, string>
+  files?: EventCache
+  poll?: { id: string; startedAt: number; posted: Record<string, BoardEvent> }
+  presenceAt?: number
+}
+type SharedState = Shared & { sync?: SharedSync }
 /** The state atoms the modules use, each read and written by register.tsx. */
 export type State = {
   advice: Cell<Advice | null>
@@ -26,7 +34,7 @@ export type State = {
   orchestrate: Cell<boolean>
   rules: Cell<Rules>
   sessionUsd: Cell<number | null>
-  shared: Cell<Shared>
+  shared: Cell<SharedState>
   tab: Cell<Tab>
   task: Cell<LedgerTask | null>
 }
@@ -36,7 +44,7 @@ export type Host = {
   clock: { after: Fn<'clock', 'after'>; now: Fn<'clock', 'now'> }
   /** USERPROFILE, the one variable the modules read */
   env: { profile: () => Promise<string | undefined> }
-  fs: { list: Fn<'fs', 'list'>; read: (path: string) => Promise<unknown>; write: (path: string, data: string) => Promise<unknown> }
+  fs: { list: Fn<'fs', 'list'>; read: (path: string) => Promise<unknown>; write: (path: string, data: string) => Promise<unknown>; exists: Fn<'fs', 'exists'>; rename: Fn<'fs', 'rename'> }
   prompt: { submit: Fn<'prompt', 'submit'> }
   session: { cwd: Fn<'session', 'cwd'>; id: Fn<'session', 'id'>; model: Fn<'session', 'model'>; usage: Fn<'session', 'usage'> }
   settings: { office: () => Promise<unknown> }
@@ -47,9 +55,6 @@ export type Host = {
 
 export const PANE = 'mission-control'
 export const BOARD_NAME_OK = /[^a-z0-9_-]/gi
-let mirrored: Record<string, string> = {}
-export const seenFiles = new Set<string>()
-let polls = 0
 
 export async function openPane(h: Host, tab?: Tab) {
   if (tab !== undefined) await h.st.tab.set(() => tab)
@@ -93,18 +98,26 @@ export async function postEvent(h: Host, ev: Omit<BoardEvent, 't' | 'by'>) {
   if (sh.name === null) return
   const t = await h.clock.now()
   const full: BoardEvent = { ...ev, t, by: sh.me }
-  const file = `${String(t).padStart(14, '0')}-${sh.me}-${Math.random().toString(36).slice(2, 6)}.json`
-  seenFiles.add(file)
-  await h.st.shared.set(s => ({ ...s, events: [...s.events, full].slice(-800) }))
+  const file = `${String(t).padStart(14, '0')}-${sh.me}-${Math.random().toString(36).slice(2)}.json`
   await h.fs.write(`${boardDir(await homeOf(h), sh.name)}/events/${file}`, JSON.stringify(full))
+  await h.st.shared.set(s => {
+    if (s.name !== sh.name || s.me !== sh.me) return s
+    const sync = s.sync ?? { mirrored: {} }
+    const files = sync.files ?? { events: {}, snapshots: {} }
+    if (files.events[file] || Object.values(files.snapshots).some(snapshot => snapshot.files.includes(file))) return s
+    const poll = sync.poll ? { ...sync.poll, posted: { ...sync.poll.posted, [file]: full } } : undefined
+    return {
+      ...s,
+      events: [...s.events, full],
+      sync: { ...sync, poll, files: { ...files, events: { ...files.events, [file]: full } } },
+    }
+  })
 }
 
 export async function joinBoard(h: Host, raw: string, quiet = false) {
   const name = raw.trim().replace(BOARD_NAME_OK, '-').slice(0, 40)
   if (name === '') return
   const me = (await h.session.id()).replace(/[^a-z0-9]/gi, '').slice(0, 6) || 'chat'
-  seenFiles.clear()
-  mirrored = {}
   await h.st.shared.set(() => ({ name, events: [], chats: [], me }))
   if (quiet) return void pollShared(h).catch(() => undefined)
   await h.st.boardView.set(() => 'shared' as BoardView)
@@ -114,7 +127,7 @@ export async function joinBoard(h: Host, raw: string, quiet = false) {
 }
 
 export async function leaveBoard(h: Host) {
-  await h.st.shared.set(s => ({ ...s, name: null, events: [], chats: [] }))
+  await h.st.shared.set(s => ({ name: null, events: [], chats: [], me: s.me }))
   await h.st.boardView.set(() => 'plan' as BoardView)
 }
 
@@ -123,42 +136,49 @@ export async function pollShared(h: Host) {
   if (sh.name === null) return
   const dir = boardDir(await homeOf(h), sh.name)
   const now = await h.clock.now()
-  polls += 1
+  const id = `${now}-${Math.random().toString(36).slice(2)}`
+  await h.st.shared.set(s => {
+    if (s.name !== sh.name || s.me !== sh.me || (s.sync?.poll && now - s.sync.poll.startedAt < 120_000)) return s
+    return { ...s, sync: { mirrored: {}, ...s.sync, poll: { id, startedAt: now, posted: {} } } }
+  })
+  const current = await h.st.shared.get()
+  if (current.sync?.poll?.id !== id) return
+  try {
+    await readShared(h, current, dir, now, id)
+  } finally {
+    await h.st.shared.set(s => s.sync?.poll?.id === id ? { ...s, sync: { ...s.sync, poll: undefined } } : s)
+  }
+}
 
-  if (polls % 2 === 1) {
+async function readShared(h: Host, sh: SharedState, dir: string, now: number, pollId: string) {
+  if (now - (sh.sync?.presenceAt ?? -Infinity) >= 6000) {
     const cwd = String(await h.session.cwd()).replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? ''
     const last = (await h.st.history.get())[0]?.title ?? ''
     const busy = (await h.st.task.get()) !== null
     const me: Presence = { id: sh.me, label: `${cwd}${last ? ' · ' + last.slice(0, 24) : ''}`, busy, updatedAt: now }
     try {
       await h.fs.write(`${dir}/presence/${sh.me}.json`, JSON.stringify(me))
+      await h.st.shared.set(s => s.sync?.poll?.id === pollId ? { ...s, sync: { ...s.sync, presenceAt: now } } : s)
     } catch {
       // board folder not writable right now
     }
   }
 
-  let names: string[] = []
-  try {
-    names = (await h.fs.list(`${dir}/events`)).map(x => x.name)
-  } catch {
-    names = []
-  }
-  const fresh = names.filter(n => n.endsWith('.json') && !seenFiles.has(n)).sort().slice(0, 100)
-  if (fresh.length > 0) {
-    const got: BoardEvent[] = []
-    for (const n of fresh) {
-      seenFiles.add(n)
-      try {
-        const ev = JSON.parse(String(await h.fs.read(`${dir}/events/${n}`))) as BoardEvent
-        if (typeof ev.t === 'number' && typeof ev.id === 'string' && typeof ev.type === 'string') got.push(ev)
-      } catch {
-        // half-written file, skip
-      }
-    }
-    for (const ev of got) {
+  const loaded = await syncEvents(h.fs, `${dir}/events`, now, sh.sync?.files).catch(() => undefined)
+  if (loaded !== undefined) {
+    await h.st.shared.set(s => {
+      if (s.sync?.poll?.id !== pollId) return s
+      const { cache } = loaded
+      const covered = new Set(Object.values(cache.snapshots).flatMap(snapshot => snapshot.files))
+      const posted = Object.entries(s.sync.poll.posted).filter(([name]) => !cache.events[name] && !covered.has(name))
+      const files = { ...cache, events: { ...cache.events, ...Object.fromEntries(posted) } }
+      return { ...s, events: [...loaded.events, ...posted.map(([, event]) => event)], sync: { ...s.sync, files } }
+    })
+    if ((await h.st.shared.get()).sync?.poll?.id !== pollId) return
+    for (const ev of loaded.fresh) {
       if (ev.type === 'assign' && ev.chat === sh.me && ev.by !== sh.me) h.ui.toast(`${ev.id} was assigned to this chat`)
     }
-    if (got.length > 0) await h.st.shared.set(s => ({ ...s, events: [...s.events, ...got].slice(-800) }))
+    await mirrorLocal(h)
   }
 
   const chats: Presence[] = []
@@ -176,9 +196,9 @@ export async function pollShared(h: Host) {
       // skip unreadable
     }
   }
-  await mirrorLocal(h)
   chats.sort((a, b) => a.id.localeCompare(b.id))
   await h.st.shared.set(s => {
+    if (s.sync?.poll?.id !== pollId) return s
     const same = JSON.stringify(s.chats.map(c => [c.id, c.busy, c.label])) === JSON.stringify(chats.map(c => [c.id, c.busy, c.label]))
     return same ? s : { ...s, chats }
   })
@@ -238,9 +258,11 @@ export async function mirrorLocal(h: Host) {
   const sh = await h.st.shared.get()
   const b = await h.st.board.get()
   if (sh.name === null || b === null || b.state === 'proposed') return
-  const out = mirrorEvents(b.items, replayEvents(sh.events), mirrored)
-  mirrored = out.seen
+  const out = mirrorEvents(b.items, replayEvents(sh.events), sh.sync?.mirrored ?? {})
   for (const ev of out.events) await postEvent(h, ev)
+  await h.st.shared.set(s => s.name === sh.name && s.me === sh.me
+    ? { ...s, sync: { ...s.sync, mirrored: out.seen } }
+    : s)
 }
 
 export async function publishPlan(h: Host) {
