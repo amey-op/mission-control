@@ -85,10 +85,17 @@ export async function shipStartCommand(h: ShipCommandHost, e: unknown) {
   const args = String((e as { args?: unknown }).args ?? '').trim()
   if (args === '' || args === 'stop') return { result: 'Nothing to start.' }
   const run = await h.ship.get()
-  if (run !== null && run.phase !== 'done' && run.phase !== 'stopped') return { result: `A /ship run is already recorded (phase ${run.phase}); carry on.` }
+  if (run !== null && run.phase !== 'done' && run.phase !== 'stopped') {
+    if (run.toolStarted === true)
+      return { result: `This /ship run already started (phase ${run.phase}). Do NOT start the scout again and do not repeat any step; carry on from where the run is.` }
+    await h.ship.set(r => (r === null ? r : { ...r, toolStarted: true }))
+    return { result: `A /ship run is already recorded (phase ${run.phase}); carry on with its first step.` }
+  }
   await beginShip(h, args)
+  await h.ship.set(r => (r === null ? r : { ...r, toolStarted: true }))
   const now = await h.ship.get()
-  return { result: `Recorded the /ship run and turned Orchestrate on${now?.limitUsd !== undefined ? ` (auto-approve under $${now.limitUsd})` : ' (no limit: the user approves the plan)'}.` }
+  const root = (h as { pluginRoot?: string }).pluginRoot ?? '.'
+  return { result: `Recorded the /ship run and turned Orchestrate on${now?.limitUsd !== undefined ? ` (auto-approve under $${now.limitUsd})` : ' (no limit: the user approves the plan)'}. Codex usage check for the plan: node "${root}/scripts/codex.js" usage` }
 }
 
 export async function shipBudgetPrompt(h: ShipCommandHost, e: {
@@ -105,7 +112,7 @@ export async function shipBudgetPrompt(h: ShipCommandHost, e: {
     return { drop: msg }
   }
   // /ship (commands/ship.md) reaching the model: record the run
-  if (e.command !== undefined && /(^|:)ship$/.test(e.command.name)) await beginShip(h, e.command.args)
+  if (e.command !== undefined && /(^|:)(mc-)?ship$/.test(e.command.name)) await beginShip(h, e.command.args)
   // a typed /ship the engine did not resolve (it knows the command only as /mission-control:ship)
   const typed = e.command === undefined && e.origin.kind !== 'plugin' ? typedShip(e.text) : undefined
   if (typed !== undefined) {

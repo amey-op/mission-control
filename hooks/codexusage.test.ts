@@ -45,7 +45,7 @@ test('Codex usage reads the newest nested JSONL by modification time and uses it
     ].join('\r\n'),
   })
 
-  expect(await readCodexUsage(fs, 'C:\\Users\\test\\')).toEqual({
+  expect(await readCodexUsage(fs, 'C:\\Users\\test\\', 0)).toEqual({
     fiveHour: { usedPct: 12.5, resetsAt: '1970-01-01T01:00:00.000Z' },
     week: { usedPct: 89, resetsAt: '1970-01-02T00:00:00.000Z' },
     ok: true,
@@ -55,8 +55,22 @@ test('Codex usage reads the newest nested JSONL by modification time and uses it
 test('Codex usage is over the threshold when either window reaches 90%', async () => {
   for (const [fiveHour, week] of [[90, 10], [10, 90]] as const) {
     const fs = fakeFs({ [root]: [file('log.jsonl', 1)] }, { [`${root}/log.jsonl`]: snapshot(fiveHour, week) })
-    expect((await readCodexUsage(fs, home))?.ok).toBe(false)
+    expect((await readCodexUsage(fs, home, 0))?.ok).toBe(false)
   }
+})
+
+test('Codex usage zeroes expired windows independently and omits their reset times', async () => {
+  const fs = fakeFs({ [root]: [file('log.jsonl', 1)] }, { [root + '/log.jsonl']: snapshot(99, 90) })
+  expect(await readCodexUsage(fs, home, 3_600_001)).toEqual({
+    fiveHour: { usedPct: 0 },
+    week: { usedPct: 90, resetsAt: '1970-01-02T00:00:00.000Z' },
+    ok: false,
+  })
+  expect(await readCodexUsage(fs, home, 86_400_001)).toEqual({
+    fiveHour: { usedPct: 0 },
+    week: { usedPct: 0 },
+    ok: true,
+  })
 })
 
 test('Codex usage returns null when the session directory or log is missing', async () => {

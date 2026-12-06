@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  var TABS = [['floor', 'Floor'], ['run', 'Run'], ['inbox', 'Inbox'], ['chats', 'Chats'], ['ledger', 'Ledger']];
+  var TABS = [['floor', 'Floor'], ['run', 'Run'], ['inbox', 'Inbox'], ['people', 'People'], ['ledger', 'Ledger']];
   var params = new URLSearchParams(location.search);
   var demo = params.get('demo') === '1';
   var state = null;
@@ -34,9 +34,10 @@
     if (!out.type) { console.warn('[office] command without type', cmd); return null; }
     out.nonce = out.nonce || nonce();
     // every chat polls the same inbox: name the chat this command is for
-    var cur = typeof currentChat === 'function' ? currentChat() : null;
-    if (cur && !out.chat) out.chat = cur.sessionId;
-    var w = state && state._demo ? demoWriter : writer || function (c) {
+    var isDemo = state && state._demo;
+    var chatId = isDemo ? state.sessionId : selectedId;
+    if (chatId && !out.chat) out.chat = chatId;
+    var w = isDemo ? demoWriter : writer || function (c) {
       console.log('[office] command (no writer)', c);
       toast('No command writer connected');
     };
@@ -92,7 +93,7 @@
     if (current !== 'floor') root.textContent = '';
     var fn = screens[current];
     if (typeof fn === 'function') {
-      try { fn(root, state, send, state && state._demo ? 'demo' : (currentChat() || {}).sessionId || 'default'); } catch (e) {
+      try { fn(root, state, send, state && state._demo ? 'demo' : selectedId || 'default'); } catch (e) {
         console.error('[office] screen ' + current + ' failed', e);
         root.textContent = '';
         var c = document.createElement('div'); c.className = 'card';
@@ -149,6 +150,7 @@
   function useDemo(reason) {
     return load('demo-state.json').then(function (d) {
       d._demo = true;
+      renderPicker([d], d.sessionId);
       banner(reason || '');
       setState(d);
     }).catch(function (e) {
@@ -162,78 +164,95 @@
     setState: setState,
     send: send,
     toast: toast,
-    select: function (n) { if (TABS.some(function (t) { return t[0] === n; })) select(n, false); },
+    select: function (n) {
+      if (n === 'chats') n = 'people';
+      if (TABS.some(function (t) { return t[0] === n; })) select(n, false);
+    },
     get state() { return state; }
   };
 
   var h = location.hash.slice(1);
+  if (h === 'chats') h = 'people';
   if (TABS.some(function (t) { return t[0] === h; })) current = h;
   renderTabs();
 
   // ---------- chats: index.json lists chats, state-<id>.json holds each; state.json is the fallback ----------
-  var chats = [], selectedId = null;
-  var pick = document.createElement('select');
-  pick.id = 'chatpick'; pick.hidden = true;
-  pick.setAttribute('aria-label', 'Chat');
-  pick.style.cssText = 'font:inherit;font-size:13px;max-width:200px;padding:2px 6px;background:var(--green-dk);color:var(--paper);border:2px solid var(--green-lt);margin-left:auto';
-  var bar0 = document.querySelector('header.bar');
-  if (bar0) bar0.appendChild(pick);
+  var selectedId = null;
+  var pick = $('chatpick');
 
   function chatLabel(c) {
-    var base = String(c.cwd || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || c.sessionId;
+    var goal = String(c.goal || '').trim();
+    var folder = String(c.cwd || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || c.sessionId;
     var d = new Date(Number(c.updatedAt) || 0);
-    return base + ' ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+    return (goal || folder) + ' · ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
   }
-  function currentChat() {
-    var hit = chats.filter(function (c) { return c.sessionId === selectedId; })[0];
-    return hit || chats[0] || null;
+  function renderPicker(chats, id) {
+    $('chatpicker').hidden = !chats.length;
+    var options = chats.map(function (c) { return new Option(chatLabel(c), c.sessionId); });
+    if (options.length !== pick.options.length || options.some(function (o, i) {
+      return o.value !== pick.options[i].value || o.text !== pick.options[i].text;
+    })) pick.replaceChildren.apply(pick, options);
+    pick.value = id || '';
+    pick.title = pick.selectedOptions.length ? pick.selectedOptions[0].text : '';
   }
-  function renderPicker() {
-    var cur = currentChat();
-    pick.hidden = chats.length < 2;
-    pick.textContent = '';
-    chats.forEach(function (c) {
-      var o = document.createElement('option');
-      o.value = c.sessionId; o.textContent = chatLabel(c); o.selected = !!cur && c.sessionId === cur.sessionId;
-      pick.appendChild(o);
-    });
-  }
-  pick.addEventListener('change', function () { selectedId = pick.value; lastRaw = ''; refresh().catch(function () {}); });
 
-  function fetchCurrent() {
-    return load('index.json').then(function (ix) {
-      var rows = Array.isArray(ix) ? ix : [];
-      chats = rows.filter(function (c) { return c && /^[A-Za-z0-9_-]+$/.test(String(c.sessionId)); })
-        .sort(function (x, y) { return (Number(y.updatedAt) || 0) - (Number(x.updatedAt) || 0); });
-      if (!chats.length) throw new Error('empty index');
-      renderPicker();
-      return load('state-' + currentChat().sessionId + '.json');
-    }, function () { chats = []; renderPicker(); return load('state.json'); });
+  function chooseChat(id) {
+    if (id === selectedId) return;
+    selectedId = id;
+    lastRaw = '';
+    setState(null);
   }
 
   var lastRaw = '';
-  function adopt(s) {
-    var raw = JSON.stringify(s);
-    banner(''); if (raw === lastRaw) return;
-    lastRaw = raw; setState(s);
+  var request = 0;
+  function refresh() {
+    var generation = ++request;
+    return load('index.json').catch(function () {
+      if (selectedId) throw new Error('Chat index unavailable');
+      return [];
+    }).then(function (ix) {
+      if (generation !== request) return;
+      var chats = (Array.isArray(ix) ? ix : [])
+        .filter(function (c) { return c && typeof c.sessionId === 'string' && /^[A-Za-z0-9_-]+$/.test(c.sessionId); })
+        .sort(function (x, y) { return (Number(y.updatedAt) || 0) - (Number(x.updatedAt) || 0); });
+      if (!chats.length && selectedId) throw new Error('Chat index is empty');
+      var chat = chats.find(function (c) { return c.sessionId === selectedId; }) ||
+        chats.find(function (c) { return c.active === true; }) || chats[0];
+      chooseChat(chat ? chat.sessionId : null);
+      renderPicker(chats, selectedId);
+      return load(chat ? 'state-' + chat.sessionId + '.json' : 'state.json');
+    }).then(function (s) {
+      if (generation !== request) return;
+      var raw = JSON.stringify(s);
+      banner(''); if (raw === lastRaw) return;
+      lastRaw = raw; setState(s);
+    }).catch(function (e) {
+      if (generation === request) throw e;
+    });
   }
-  function refresh() { return fetchCurrent().then(adopt); }
+
+  function showLiveError(e) {
+    banner('Cannot read the Office state (' + e.message + '). Check the app has permission to read the mod folder.');
+  }
+
+  function poll() {
+    setTimeout(function () { refresh().catch(showLiveError).then(poll); }, 2000);
+  }
+
+  pick.addEventListener('change', function () {
+    chooseChat(pick.value);
+    refresh().catch(showLiveError);
+  });
 
   if (demo) {
     useDemo('');
   } else {
-    fetchCurrent().catch(function () { return load('state.json'); }).then(function (s) {
-      adopt(s); setInterval(function () { refresh().catch(function (e) {
-        banner('Cannot read the Office state (' + e.message + '). Check the app has permission to read the mod folder.');
-      }); }, 2000);
-    }).catch(function (e) {
-      useDemo('Cannot read state.json (' + e.message + '). Showing demo data. Check the app has permission to read the mod folder.');
-      var retry = setInterval(function () {
-        refresh().then(function () {
-          clearInterval(retry);
-          setInterval(function () { refresh().catch(function () {}); }, 2000);
-        }).catch(function () {});
-      }, 4000);
-    });
+    refresh().catch(function (e) {
+      if (selectedId) {
+        showLiveError(e);
+      } else {
+        return useDemo('Cannot read state.json (' + e.message + '). Showing demo data. Check the app has permission to read the mod folder.');
+      }
+    }).then(poll);
   }
 })();

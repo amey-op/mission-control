@@ -39,7 +39,8 @@ function usage() {
   if (!m) return null
   try {
     const r = JSON.parse(m[1] + '}')
-    const w = x => x && { usedPct: x.used_percent, resetsAt: new Date(x.resets_at * 1000).toISOString() }
+    // a window whose reset time has passed is fresh again: 0% and no stale reset time
+    const w = x => x && (x.resets_at * 1000 <= Date.now() ? { usedPct: 0 } : { usedPct: x.used_percent, resetsAt: new Date(x.resets_at * 1000).toISOString() })
     const out = { fiveHour: w(r.primary), week: w(r.secondary) }
     out.ok = (out.fiveHour?.usedPct ?? 0) < LIMIT_PCT && (out.week?.usedPct ?? 0) < LIMIT_PCT
     return out

@@ -246,7 +246,11 @@ function host($: EngineInterface): RuntimeHost {
     settings: { office: () => $.settings.read({ key: 'office' }) },
     store,
     tool: { register: a => $.tool.register(a) },
-    ui: { invalidate: k => $.ui.invalidate(k), open: a => $.ui.open(a), toast: m => $.ui.toast(m) },
+    // with no window attached (a chat's first moments) the engine would print a no-surface notice, so skip quietly
+    ui: { invalidate: k => $.ui.invalidate(k), open: async a => {
+      if ((await $.session.surfaces()).length === 0) throw new Error('no window attached')
+      return $.ui.open(a)
+    }, toast: m => $.ui.toast(m) },
   }
 }
 

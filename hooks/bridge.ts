@@ -19,6 +19,7 @@ export type BridgePlanItem = { id: string; title: string; tier: string; size: st
 export type BridgePlan = { goal: string; items: BridgePlanItem[]; estimateUsd: number }
 export type BridgeUsageRow = { name: string; input?: number; output?: number; usd: number }
 export type BridgeUsage = { byAgent: BridgeUsageRow[]; byPhase: BridgeUsageRow[] }
+export type BridgeLedgerRun = { goal: string; usd: number; tokens: number; when: number }
 export const USAGE_AGENTS = 12
 export type BridgeInput = {
   at: number
@@ -32,15 +33,11 @@ export type BridgeInput = {
   directions?: BridgeDirection[]
   plan?: BridgePlan
   usage?: BridgeUsage
+  ledger?: BridgeLedgerRun[]
 }
-export type BridgeState = Required<Omit<BridgeInput, 'phase' | 'budget' | 'directions' | 'plan' | 'usage'>> & {
+export type BridgeState = Required<Omit<BridgeInput, 'directions' | 'plan' | 'usage' | 'ledger'>> & {
   seq: number
-  phase: string
-  budget: string
-  directions?: BridgeDirection[]
-  plan?: BridgePlan
-  usage?: BridgeUsage
-}
+} & Pick<BridgeInput, 'directions' | 'plan' | 'usage' | 'ledger'>
 
 const join = (dir: string, name: string) => `${dir.replace(/[\\/]+$/, '')}/${name}`
 const bytes = (s: string) => new TextEncoder().encode(s).length
@@ -73,6 +70,7 @@ export function buildState(seq: number, input: BridgeInput): BridgeState {
     }
   }
   if (input.usage) extra.usage = trimUsage(input.usage)
+  if (input.ledger) extra.ledger = [...input.ledger]
   return {
     ...extra,
     seq,
@@ -87,16 +85,18 @@ export function buildState(seq: number, input: BridgeInput): BridgeState {
   }
 }
 
-/** Serialize under the cap: drop oldest log lines, then oldest notes, then oldest memos, then trailing board items. */
+/** Serialize under the cap by trimming logs, notes, memos, usage agents, past runs, then board items. */
 export function fitState(state: BridgeState, cap = STATE_CAP): string {
   const s: BridgeState = { ...state, notes: [...state.notes], log: [...state.log], memos: [...state.memos], board: [...state.board] }
   if (s.usage) s.usage = { byAgent: [...s.usage.byAgent], byPhase: [...s.usage.byPhase] }
+  if (s.ledger) s.ledger = [...s.ledger]
   let out = JSON.stringify(s)
   while (bytes(out) > cap) {
     if (s.log.length) s.log.shift()
     else if (s.notes.length) s.notes.shift()
     else if (s.memos.length) s.memos.shift()
     else if (s.usage && s.usage.byAgent.length) s.usage = { ...s.usage, byAgent: s.usage.byAgent.slice(0, -1) }
+    else if (s.ledger?.length) s.ledger.pop()
     else if (s.board.length) s.board.pop()
     else break
     out = JSON.stringify(s)
@@ -125,12 +125,12 @@ async function writeStateFile(fs: BridgeFs, file: string, input: BridgeInput, ca
   return state
 }
 
-export type ChatIndexEntry = { sessionId: string; cwd: string; updatedAt: number }
+export type ChatIndexEntry = { sessionId: string; cwd: string; updatedAt: number; goal?: string; active?: boolean }
 export const CHAT_LIMIT = 50
 const SESSION_ID = /^[A-Za-z0-9_-]{1,100}$/
 
 /** Write state-<sessionId>.json (same shape and cap as state.json) and refresh index.json, newest first. Both writes go through tmp+rename. */
-export async function writeChatState(fs: BridgeFs, dir: string, sessionId: string, cwd: string, input: BridgeInput, cap = STATE_CAP): Promise<BridgeState> {
+export async function writeChatState(fs: BridgeFs, dir: string, sessionId: string, cwd: string, input: BridgeInput & Pick<ChatIndexEntry, 'goal' | 'active'>, cap = STATE_CAP): Promise<BridgeState> {
   if (!SESSION_ID.test(sessionId)) throw new Error('bad sessionId')
   const state = await writeStateFile(fs, join(dir, `state-${sessionId}.json`), input, cap)
   const file = join(dir, 'index.json')
@@ -146,7 +146,12 @@ export async function writeChatState(fs: BridgeFs, dir: string, sessionId: strin
   } catch {
     list = []
   }
-  list = [{ sessionId, cwd, updatedAt: input.at }, ...list.filter(e => e.sessionId !== sessionId)].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, CHAT_LIMIT)
+  const entry: ChatIndexEntry = {
+    sessionId, cwd, updatedAt: input.at,
+    ...(input.goal !== undefined ? { goal: input.goal.slice(0, 60).replace(/[\uD800-\uDBFF]$/, '') } : {}),
+    ...(input.active !== undefined ? { active: input.active } : {}),
+  }
+  list = [entry, ...list.filter(e => e.sessionId !== sessionId)].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, CHAT_LIMIT)
   const tmp = `${file}.tmp`
   await fs.write(tmp, JSON.stringify(list))
   await fs.rename(tmp, file)

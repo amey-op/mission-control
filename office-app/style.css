@@ -47,6 +47,9 @@ body::after { /* faint CRT scanlines */
 .meter { width: 96px; height: 10px; border: 2px solid var(--green-lt); display: inline-block; }
 .meter i { display: block; height: 100%; width: 0; background: var(--green-lt); }
 .meter.hot i { background: var(--warn); }
+.chatpicker { display:flex; align-items:center; gap:6px; min-width:0; max-width:min(100%, 420px); margin-left:auto; font-size:13px; }
+.chatpicker[hidden] { display:none; }
+.chatpicker select { min-width:0; width:100%; padding:2px 6px; font:inherit; text-overflow:ellipsis; color:var(--paper); background:var(--green-dk); border:2px solid var(--green-lt); }
 .banner {
   padding: 10px 16px; background: var(--cream); color: var(--ink);
   border-bottom: 2px solid var(--warn); font-size: 14px;
@@ -133,6 +136,7 @@ body::after { /* faint CRT scanlines */
 .fl-side > [role=status]:empty { display:none; }
 
 /* Progress and cost */
+.of-grid > .card { min-width:0; }
 .of-phase { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; padding:0; margin:12px 0 0; list-style:none; }
 .of-phase-step { min-width:0; display:grid; gap:5px; padding:8px; border:1px solid var(--line); background:var(--paper-2); }
 .of-phase-step.on { background:var(--paper); border:2px solid var(--green-dk); padding:7px; }
@@ -147,7 +151,7 @@ body::after { /* faint CRT scanlines */
 .of-cost-chart { display:grid; list-style:none; margin:0; padding:0; }
 .of-ledger { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; }
 .of-ledger > :first-child, .of-ledger > :last-child, .of-ledger > .of-codex { grid-column:1/-1; }
-.of-ledger > .card { margin-bottom:0; }
+.of-ledger > .card { margin-bottom:0; overflow-wrap:anywhere; }
 .of-cost-row { padding:8px 0; border-bottom:1px solid var(--line); }
 .of-cost-row:last-child { border-bottom:0; }
 .of-cost-head { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; }
@@ -167,14 +171,18 @@ body::after { /* faint CRT scanlines */
 button:focus-visible, textarea:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline:3px solid var(--green-dk); outline-offset:2px; }
 .fl-panel-head :focus-visible, .bar :focus-visible { outline-color:var(--cream); outline-offset:-3px; }
 .fl-panel-head h2:focus-visible { outline-offset:3px; }
-.bar select { min-height:44px; min-width:44px; }
+.bar select { min-height:44px; }
 
 @media (max-width: 700px) {
   .bar { padding:8px 10px; gap:7px 10px; }
   .title { font-size:15px; letter-spacing:.15em; }
+  .title, .chip { max-width:100%; overflow-wrap:anywhere; }
   .runname { flex-basis:100%; }
   .runname:empty { display:none; }
-  .tab { flex:1 0 auto; padding:0 7px; font-size:11px; }
+  .chatpicker { flex:1 1 100%; }
+  .chatpicker select { flex:1 1 0; }
+  .tabs { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); }
+  .tab { min-width:0; padding:0 4px; font-size:11px; overflow-wrap:anywhere; }
   .tab .count { margin-left:3px; padding:0 3px; }
   .main { padding:10px; }
   .fl { grid-template-columns:minmax(0,1fr); gap:12px; }
