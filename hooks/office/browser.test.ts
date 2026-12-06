@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { Item } from '../../types'
+import { trackEnd } from './anim'
 import { render } from './browser'
 import { FLOOR_H, FLOOR_W } from './map'
 
@@ -33,4 +34,23 @@ test('plans a handoff walk from the previous board', () => {
     prev: { items, people, seats },
   })
   expect(next.tracks.some(track => track.id === 'worker:A' && track.start === 10)).toBe(true)
+})
+
+test('keeps a handoff walk running through another board update', () => {
+  const items = [doing, review]
+  const initial = render({ items, clock: 0 })
+  const handedOff: Item = { ...doing, status: 'review' }
+  const handoffItems = [handedOff, review]
+  const handoff = render({ items: handoffItems, clock: 10, prev: { ...initial, items } })
+  const walk = handoff.tracks.find(track => track.id === 'worker:A')
+  if (!walk) throw new Error('Expected a handoff walk for worker:A')
+
+  const next = render({
+    items: [handedOff, { ...review, status: 'done' }],
+    clock: walk.start + walk.dur / 2,
+    prev: { ...handoff, items: handoffItems },
+  })
+  const continuing = next.tracks.find(track => track.id === walk.id && track.start === walk.start)
+  if (!continuing) throw new Error('Expected the handoff walk to continue')
+  expect(trackEnd(continuing)).toBe(trackEnd(walk))
 })

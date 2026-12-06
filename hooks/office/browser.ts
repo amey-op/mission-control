@@ -1,6 +1,6 @@
 import type { Item } from '../../types'
-import { planMoves, stage } from './anim'
-import type { Plan, Seat } from './anim'
+import { planMoves, stage, trackEnd } from './anim'
+import type { Plan, Seat, Track } from './anim'
 import { STATION_BY_ID } from './map'
 import { buildPeople, CHARACTERS } from './people'
 import type { PeopleInput, Person } from './people'
@@ -10,7 +10,7 @@ import { SPRITE_H, SPRITE_W } from './sprites/index'
 
 type RenderInput = Pick<PeopleInput, 'items' | 'agents' | 'planState'> & {
   clock: number
-  prev?: { items: readonly Item[]; people: readonly Person[]; seats: readonly Seat[] }
+  prev?: { items: readonly Item[]; people: readonly Person[]; seats: readonly Seat[]; tracks?: readonly Track[] }
 }
 
 type Hit = { id: string; name: string; itemId?: string; x: number; y: number; w: number; h: number }
@@ -18,7 +18,7 @@ type Hit = { id: string; name: string; itemId?: string; x: number; y: number; w:
 export function render({ items, agents, planState, clock, prev }: RenderInput) {
   const people = buildPeople({ items, agents, planState })
   const { seats, tracks }: Plan = prev
-    ? planMoves(prev, { items, people }, clock)
+    ? planMoves(prev, { items, people }, clock, prev.tracks?.filter(track => trackEnd(track) > clock))
     : { seats: stage(people), tracks: [] }
   const names = nameMap(people)
   const say = sayMap(people)
