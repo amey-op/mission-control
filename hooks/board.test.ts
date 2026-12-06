@@ -66,6 +66,12 @@ test('validates plans', () => {
   expect(warn.warnings.length).toBe(1)
 })
 
+test('accepts a Codex item in a plan', () => {
+  const items = normalizeItems([{ id: 'A', title: 'Build it', goal: 'g', files: ['a.ts'], tier: 'codex', check: 'Run the test' }], 0)
+  expect(items[0]?.tier).toBe('codex')
+  expect(validatePlan(items)).toEqual({ errors: [], warnings: [] })
+})
+
 test('schedules runnable items', () => {
   const items = [
     mk('A'),
@@ -89,6 +95,7 @@ test('escalates tiers', () => {
   expect(escalate('haiku')).toBe('sonnet')
   expect(escalate('sonnet')).toBe('opus')
   expect(escalate('opus')).toBe('inline')
+  expect(escalate('codex')).toBe('sonnet')
 })
 
 test('parses handoffs', () => {
@@ -348,6 +355,7 @@ test('tierModel maps tiers to the aliases the Agent tool accepts', () => {
   expect(tierModel('haiku')).toBe('haiku')
   expect(tierModel('sonnet')).toBe('sonnet')
   expect(tierModel('opus')).toBe('opus')
+  expect(tierModel('codex')).toBe('haiku')
   expect(tierModel('inline')).toBeUndefined()
 })
 

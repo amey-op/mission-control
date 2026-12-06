@@ -1,3 +1,4 @@
+import { restorePersisted, savePersisted, type PersistHost } from './persist'
 import { parseDirections } from './directions'
 import { routeMemo, type Memo } from './memo'
 import { atom, read, update } from 'claude-code'
@@ -300,6 +301,9 @@ export const register: Register = on => {
     $.clock.every(1000, () => void refreshFloor(host($)))
     $.clock.every(3000, () => void pollShared(host($)))
     $.clock.every(2000, () => void officeTick(host($)))
+    // a chat that restarts (usage-limit cut-off, app restart) gets its board and /ship run back
+    await restorePersisted(persistHost($))
+    $.clock.every(2000, () => void savePersisted(persistHost($)))
     void openPane(host($))
     try {
       await ensureProjectConfig(host($))
@@ -860,4 +864,10 @@ async function memoCommand($: EngineInterface, e: unknown) {
     }
   }
   return { result: `Memo stored for ${to} (no live agent for that role yet).` }
+}
+
+/** The board and /ship run cells plus the store, for hooks/persist.ts. */
+function persistHost($: EngineInterface): PersistHost {
+  const h = host($)
+  return { session: h.session, store: h.store, board: h.st.board, ship: h.ship }
 }
