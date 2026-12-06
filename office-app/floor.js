@@ -5,10 +5,12 @@
   var picked = null;
   var scope;
   var drafts = new Map();
-  var peopleById = new Map();
-  var lastRooms = new Map();
-  var lastItems = new Map();
+  var previousScenes = new Map();
+  var currentScene;
   var updateEffects = fx.effects();
+  // Floor coordinates shared with hooks/office/map.ts.
+  var FLOOR_W = 480;
+  var FLOOR_H = 608;
   var ROLES = /^(analyst|builder|designer|head|manager|marketer|researcher|reviewer|writer)$/;
   var PERSON_ACTIONS = [['Nudge', 'steer'], ['Pause', 'pause'], ['Resume', 'resume'], ['Stop', 'stop']];
 
@@ -19,84 +21,66 @@
     if (menu && !menu.contains(e.target)) menu.hidePopover();
   }, true);
 
-  var NS = 'http://www.w3.org/2000/svg';
   function el(tag, cls, text) {
     var e = document.createElement(tag);
     if (cls) e.className = cls;
     if (text != null) e.textContent = text;
     return e;
   }
-  function use(id, w, h, cls) {
-    var s = document.createElementNS(NS, 'svg');
-    s.setAttribute('width', w); s.setAttribute('height', h);
-    s.setAttribute('viewBox', '0 0 ' + (w / (cls === 'big' ? 2 : 1)) + ' ' + (h / (cls === 'big' ? 2 : 1)));
-    s.setAttribute('aria-hidden', 'true'); s.setAttribute('focusable', 'false');
-    var u = document.createElementNS(NS, 'use');
-    u.setAttribute('href', 'sprites.svg#' + id);
-    s.appendChild(u);
-    return s;
-  }
-  // Tiled floor drawn from a sprite symbol, behind the room.
-  function floorBg(id, tw, th, key) {
-    var s = document.createElementNS(NS, 'svg');
-    s.setAttribute('class', 'fl-bg'); s.setAttribute('aria-hidden', 'true');
-    s.setAttribute('shape-rendering', 'crispEdges');
-    var d = document.createElementNS(NS, 'defs'), p = document.createElementNS(NS, 'pattern');
-    p.setAttribute('id', 'flp-' + key); p.setAttribute('width', tw * 2); p.setAttribute('height', th * 2);
-    p.setAttribute('patternUnits', 'userSpaceOnUse');
-    var g = document.createElementNS(NS, 'g'); g.setAttribute('transform', 'scale(2)');
-    var u = document.createElementNS(NS, 'use'); u.setAttribute('href', 'sprites.svg#' + id);
-    g.appendChild(u); p.appendChild(g); d.appendChild(p);
-    var r = document.createElementNS(NS, 'rect');
-    r.setAttribute('width', '100%'); r.setAttribute('height', '100%'); r.setAttribute('fill', 'url(#flp-' + key + ')');
-    s.appendChild(d); s.appendChild(r);
-    return s;
-  }
-
-  var ROOMS = [
-    { key: 'mdr', name: 'MDR desks', floor: 'floor-work', tw: 32, th: 32, none: 'Nobody at a desk.' },
-    { key: 'head', name: 'Head office', floor: 'floor-head', tw: 80, th: 16, none: 'Nobody waiting.' },
-    { key: 'well', name: 'Wellness', floor: 'floor-reviewer', tw: 32, th: 32, none: 'No one in review.' },
-    { key: 'brk', name: 'Break room', floor: 'floor-break', tw: 32, th: 32, none: 'Nobody on break.' }
-  ];
-
   function itemFor(w, items) {
-    return items.get(w.item) || Array.from(items.values()).find(function (item) { return item.owner === w.id; });
+    return items.get(w.item) || (w.id && Array.from(items.values()).find(function (item) { return item.owner === w.id; }));
   }
 
-  function roomFor(w, it) {
-    var status = it ? it.status : w.status || w.state;
-    if (status === 'doing' || status === 'typing') return 'mdr';
-    if (status === 'review') return 'well';
-    if (status === 'rework' || (status === 'todo' && it &&
-        (Number(it.rework) > 0 || (lastItems.get(w.id) === it.id &&
-        (lastRooms.get(w.id) === 'well' || lastRooms.get(w.id) === 'brk'))))) return 'brk';
-    return 'head';
+  function sceneInput(state, items) {
+    var workers = new Map((state.workers || []).map(function (w) { return [w.item, w]; }));
+    var board = Array.from(items.values(), function (it) {
+      var worker = workers.get(it.id);
+      var owner = it.owner || (worker && worker.id);
+      return Object.assign({}, it, {
+        owner: owner,
+        ownerKind: it.ownerKind || (owner && owner !== 'head' ? 'agent' : undefined),
+        role: ROLES.test(it.role) ? it.role : (worker && ROLES.test(worker.role) ? worker.role : undefined),
+        rework: Number(it.rework) || 0
+      });
+    });
+    var agents = new Map((state.agents || []).map(function (agent) { return [agent.id, agent]; }));
+    (state.workers || []).forEach(function (w) {
+      if (!w.id || agents.has(w.id) || w.id === 'head' || w.role === 'head') return;
+      if (w.status === 'running' || w.state === 'running' || (state._demo && w.role === 'reviewer')) {
+        agents.set(w.id, { id: w.id, type: w.role || 'builder', status: 'running', description: '' });
+      }
+    });
+    var phase = (state.run || {}).phase || state.phase;
+    var planState = state.planState || (phase === 'approve' || (!state._demo && state.plan) ? 'proposed' : phase);
+    return { items: board, agents: Array.from(agents.values()), planState: planState };
   }
 
-  // The bridge lists doing workers only. Keep a person on the floor after hand-off while their item is still on the board.
-  function roster(state, items) {
-    var workers = new Map((state.workers || []).map(function (w) { return [w.id, w]; }));
-    items.forEach(function (it) {
-      if (!it.owner || workers.has(it.owner)) return;
-      var prior = peopleById.get(it.owner);
-      workers.set(it.owner, Object.assign({}, prior, { id: it.owner, item: it.id, role: (prior && prior.role) || it.role }));
+  function roster(scene) {
+    var people = new Map(scene.people.map(function (p) { return [p.id, p]; }));
+    var seats = new Map(scene.seats.map(function (s) { return [s.id, s]; }));
+    return new Map(scene.hits.map(function (hit) {
+      var p = people.get(hit.id);
+      return [hit.id, {
+        key: hit.id,
+        id: p && (p.agentId || (p.role === 'head' ? 'head' : undefined)),
+        label: hit.name,
+        item: hit.itemId,
+        role: seats.get(hit.id).role
+      }];
+    }));
+  }
+
+  function sceneFrames(frames) {
+    var layer = el('div', 'fl-frames');
+    layer.setAttribute('aria-hidden', 'true');
+    frames.forEach(function (frame) {
+      // Each SVG owns its definitions and its animation timeline.
+      var img = el('img');
+      img.alt = '';
+      img.src = 'data:image/svg+xml,' + encodeURIComponent(frame);
+      layer.appendChild(img);
     });
-    peopleById.forEach(function (prior, id) {
-      var item = items.get(prior.item);
-      if (workers.has(id) || !item) return;
-      workers.set(id, Object.assign({}, prior, { status: 'idle', state: 'idle', item: item.owner ? null : item.id }));
-    });
-    if ((items.size || workers.size || (state.memos || []).length) &&
-        !Array.from(workers.values()).some(function (w) { return w.id === 'head' || w.role === 'head'; })) {
-      workers.set('head', { id: 'head', label: 'Lead', role: 'head' });
-    }
-    workers.forEach(function (worker, id) {
-      var prior = peopleById.get(id), it = itemFor(worker, items);
-      workers.set(id, Object.assign({}, worker, { role: worker.role || (it && it.role) || (prior && prior.role) }));
-    });
-    peopleById = workers;
-    return workers;
+    return layer;
   }
 
   function memoFor(w, memos, includeRecipient) {
@@ -167,7 +151,7 @@
     // A hold opens while the finger is still down. Dismiss on a new press outside the menu.
     menu.setAttribute('popover', 'manual');
     menu.setAttribute('role', 'menu');
-    menu.setAttribute('aria-label', 'Actions for ' + (w.label || w.id));
+    menu.setAttribute('aria-label', 'Actions for ' + w.label);
     var buttons = actions.map(function (action, i) {
       var button = menuButton(PERSON_ACTIONS[i][1], action.label, function () {
         menu.hidePopover();
@@ -203,7 +187,7 @@
   }
 
   async function openPersonMenu(w, send, chatKey, x, y) {
-    function anchor() { return chatKey === scope && document.getElementById(personId(w.id)); }
+    function anchor() { return chatKey === scope && document.getElementById(personId(w.key)); }
     var actions = PERSON_ACTIONS.map(function (action) {
       return { label: action[0], click: function () {
         var actor = anchor();
@@ -225,7 +209,7 @@
     if (actor) openWebMenu(actor, w, actions, x, y);
   }
 
-  function panel(state, send, w, items, close) {
+  function panel(state, send, w, items, people, close) {
     var side = el('section', 'fl-side' + (w ? ' fl-side-open' : ''));
     side.id = 'office-crt';
     side.setAttribute('aria-label', 'Selected person');
@@ -251,16 +235,19 @@
     }
     var it = itemFor(w, items);
     var handoff = Array.from(items.values()).filter(function (item) {
-      return (item === it || item.owner === w.id) && item.handoff && item.handoff.summary;
+      return (item === it || (w.id && item.owner === w.id)) && item.handoff && item.handoff.summary;
     }).sort(function (a, b) {
       return (b.handoffAt || b.doneAt || 0) - (a.handoffAt || a.doneAt || 0) || Number(b === it) - Number(a === it);
     })[0];
     var memo = memoFor(w, state.memos || [], true);
-    screen.appendChild(el('h3', '', w.label || w.id));
+    screen.appendChild(el('h3', '', w.label));
     if (handoff) screen.appendChild(el('p', '', handoff.handoff.summary));
     else screen.appendChild(el('p', 'fl-crt-muted', 'No hand-off recorded.'));
     if (memo) {
-      screen.appendChild(el('p', 'fl-crt-meta', 'Memo from ' + memo.from));
+      var author = Array.from(people.values()).find(function (p) {
+        return (p.id && p.id === memo.from) || p.role === memo.from || (p.role === 'head' && memo.from === 'lead');
+      });
+      screen.appendChild(el('p', 'fl-crt-meta', 'Memo from ' + (author ? author.label : 'a coworker')));
       screen.appendChild(el('p', '', memo.text));
     }
     side.appendChild(screen);
@@ -271,9 +258,10 @@
       dl.appendChild(el('dt', '', r[0])); dl.appendChild(el('dd', '', r[1]));
     });
     side.appendChild(dl);
+    if (!w.id) return side;
 
     var id = 'fl-steer-' + w.id;
-    var lab = el('label', 'fl-lab', 'Nudge ' + (w.label || w.id)); lab.htmlFor = id;
+    var lab = el('label', 'fl-lab', 'Nudge ' + w.label); lab.htmlFor = id;
     var ta = el('textarea', 'fl-ta'); ta.id = id; ta.rows = 3;
     ta.maxLength = 2000;
     ta.placeholder = it ? 'A note for ' + it.id : 'A note for them';
@@ -285,7 +273,7 @@
     });
     side.appendChild(lab); side.appendChild(ta);
 
-    var menu = el('div', 'fl-menu'); menu.setAttribute('role', 'group'); menu.setAttribute('aria-label', 'Actions for ' + (w.label || w.id));
+    var menu = el('div', 'fl-menu'); menu.setAttribute('role', 'group'); menu.setAttribute('aria-label', 'Actions for ' + w.label);
     PERSON_ACTIONS.forEach(function (action) {
       var button = menuButton(action[1], action[0], function () {
         if (action[1] === 'steer') sendSteer(send, w, ta, fb);
@@ -310,97 +298,62 @@
 
   S.floor = function (root, state, send, chatKey) {
     state = state || {};
-    var oldPositions = new Map();
     var focus = document.activeElement;
-    var focusId = root.contains(focus) && focus.id;
-    var activePerson = root.contains(focus) && focus.dataset.id;
+    var focusId = scope === chatKey && root.contains(focus) && focus.id;
     var selection = focusId && focus.tagName === 'TEXTAREA' ? [focus.selectionStart, focus.selectionEnd] : null;
     if (scope !== chatKey) {
       scope = chatKey;
       picked = null;
       drafts.clear();
-      peopleById.clear();
-      lastRooms.clear();
-      lastItems.clear();
       updateEffects = fx.effects();
-    } else {
-      oldPositions = fx.positions(root);
     }
 
     var items = new Map((state.board || state.items || []).map(function (it) { return [it.id, it]; }));
-    var workers = roster(state, items);
+    var input = sceneInput(state, items);
+    var signature = JSON.stringify(input);
+    if (!currentScene || currentScene.chatKey !== chatKey || currentScene.signature !== signature || !root.contains(currentScene.layer)) {
+      var scene = window.OfficeScene.render(Object.assign(input, {
+        clock: performance.now() / 1000,
+        prev: previousScenes.get(chatKey)
+      }));
+      previousScenes.set(chatKey, { items: input.items, people: scene.people, seats: scene.seats });
+      currentScene = { chatKey: chatKey, signature: signature, data: scene, layer: sceneFrames(scene.frames) };
+    }
+    var workers = roster(currentScene.data);
     var effects = updateEffects(Array.from(items.values()), state.memos || []);
     if (!workers.has(picked)) picked = null;
 
     var wrap = el('div', 'fl');
     var map = el('div', 'fl-map');
-    var rooms = el('div', 'fl-rooms');
-    rooms.setAttribute('role', 'group'); rooms.setAttribute('aria-label', 'Office floor');
+    var floor = el('div', 'fl-scene');
+    floor.style.aspectRatio = FLOOR_W + ' / ' + FLOOR_H;
+    floor.setAttribute('role', 'group'); floor.setAttribute('aria-label', 'Office floor');
+    floor.appendChild(currentScene.layer);
     var rail = el('div', 'fl-rail');
     var btns = new Map();
-    var by = new Map();
-    workers.forEach(function (w) {
+    currentScene.data.hits.forEach(function (hit) {
+      var w = workers.get(hit.id);
       var it = itemFor(w, items);
-      var key = roomFor(w, it);
-      if (!by.has(key)) by.set(key, []);
-      by.get(key).push(w);
-      lastRooms.set(w.id, key);
-      lastItems.set(w.id, it && it.id);
-    });
-    lastRooms.forEach(function (_, id) {
-      if (!workers.has(id)) { lastRooms.delete(id); lastItems.delete(id); drafts.delete(id); }
-    });
-
-    ROOMS.forEach(function (r) {
-      var room = el('section', 'fl-room fl-room-' + r.key);
-      room.setAttribute('aria-label', r.name);
-      var list = by.get(r.key) || [];
-      room.appendChild(floorBg(r.floor, r.tw, r.th, r.key));
-      var name = el('h3', 'fl-name', r.name);
-      name.appendChild(el('span', 'fl-count', String(list.length)));
-      room.appendChild(name);
-      var people = el('div', 'fl-people');
-      list.forEach(function (w) {
-        var it = itemFor(w, items);
-        var isCodex = ((it && it.tier) || w.tier) === 'codex';
-        var spot = el('div', 'fl-spot');
-        if (r.key === 'mdr') {
-          var desk = use('prop-work-desk', 48, 28);
-          desk.setAttribute('class', 'fl-desk');
-          spot.appendChild(desk);
-        }
-        var b = el('button', 'fl-p');
-        b.type = 'button'; b.dataset.id = w.id; b.dataset.room = r.key;
-        b.id = personId(w.id);
-        b.setAttribute('aria-controls', 'office-crt');
+      var b = el('button', 'fl-p');
+      b.type = 'button';
+      b.id = personId(hit.id);
+      b.style.left = (hit.x / FLOOR_W * 100) + '%';
+      b.style.top = (hit.y / FLOOR_H * 100) + '%';
+      b.style.width = (hit.w / FLOOR_W * 100) + '%';
+      b.style.height = (hit.h / FLOOR_H * 100) + '%';
+      b.setAttribute('aria-controls', 'office-crt');
+      b.setAttribute('aria-label', w.label + (it ? ', ' + it.id + ' ' + it.status : ''));
+      if (w.id) {
         b.setAttribute('aria-haspopup', 'menu');
         b.setAttribute('aria-keyshortcuts', 'Shift+F10');
-        b.setAttribute('aria-pressed', String(picked === w.id));
-        b.setAttribute('aria-label', (w.label || w.id) + (isCodex ? ', codex' : '') + ', ' + (w.role || 'worker') + ', ' + r.name + (it ? ', ' + it.id + ' ' + it.status : ', idle'));
-        var role = ROLES.test(w.role) ? w.role : 'builder';
-        b.appendChild(use('sp-' + role + '-front', 48, 64, 'big'));
-        b.appendChild(el('span', 'fl-person-name', w.label || w.id));
-        if (isCodex) b.appendChild(el('span', 'codex-badge', 'codex'));
-        var bubble = effects.bubbles.get(w.id) || effects.bubbles.get(w.role);
-        if (!bubble && w.role === 'head') bubble = effects.bubbles.get('lead');
-        if (bubble) {
-          var speech = el('span', 'fl-bubble', bubble.text);
-          speech.setAttribute('aria-hidden', 'true');
-          b.appendChild(speech);
-          fx.showBubble(speech, bubble);
-        }
-        b.addEventListener('click', function () {
-          pick(picked === w.id ? null : w.id);
-          if (picked && window.matchMedia('(max-width: 700px)').matches) rail.querySelector('.fl-side h2').focus();
-        });
         fx.contextPress(b, function (x, y) { openPersonMenu(w, send, chatKey, x, y); });
-        btns.set(w.id, b);
-        spot.appendChild(b);
-        people.appendChild(spot);
+      }
+      b.addEventListener('click', function () {
+        pick(picked === hit.id ? null : hit.id);
+        if (picked && window.matchMedia('(max-width: 700px)').matches) rail.querySelector('.fl-side h2').focus();
       });
-      if (!list.length) people.appendChild(el('p', 'fl-none', r.none));
-      room.appendChild(people);
-      rooms.appendChild(room);
+      btns.set(hit.id, b);
+      floor.appendChild(b);
     });
 
     function close() {
@@ -411,12 +364,12 @@
     function pick(id) {
       picked = id;
       btns.forEach(function (b, key) { b.setAttribute('aria-pressed', String(id === key)); });
-      var next = panel(state, send, workers.get(id), items, close);
+      var next = panel(state, send, workers.get(id), items, workers, close);
       var current = rail.querySelector('.fl-side');
       if (current) current.replaceWith(next);
       else rail.appendChild(next);
     }
-    rooms.addEventListener('keydown', function (e) {
+    floor.addEventListener('keydown', function (e) {
       var buttons = Array.from(btns.values());
       var i = buttons.indexOf(document.activeElement);
       if (i < 0) return;
@@ -440,15 +393,13 @@
       mapHead.appendChild(replay);
     }
     map.appendChild(mapHead);
-    map.appendChild(rooms);
+    map.appendChild(floor);
     rail.appendChild(whiteboard(items, effects));
     pick(picked);
     wrap.appendChild(map);
     wrap.appendChild(rail);
     root.replaceChildren(wrap);
-    btns.forEach(function (b, id) { fx.walk(b, oldPositions.get(id)); });
-
-    var target = activePerson ? btns.get(activePerson) : focusId && document.getElementById(focusId);
+    var target = focusId && document.getElementById(focusId);
     if (target) {
       target.focus({ preventScroll: true });
       if (selection) target.setSelectionRange(selection[0], selection[1]);
