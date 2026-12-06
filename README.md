@@ -56,10 +56,22 @@ When Orchestrate is on, the lead proposes a plan with `propose_plan`. Each item 
 - **haiku**: reading, searching and mechanical edits.
 - **sonnet**: normal build work. Visible builds are sonnet at least.
 - **opus**: hard debugging and hard creative or design work.
+- **codex**: raw coding done by the Codex CLI. See "The codex tier" below.
 
 Workers are started only by the plugin, through `dispatch`. They share one working tree and never run git. Up to a fixed number run in parallel. A hand-off is reviewed as soon as it arrives. Items that come back with changes go round again, up to a rework cap.
 
 A plan is approved by the plugin when its estimate is under the run's limit. Otherwise you approve it. The default limit is in `SHIP_LIMIT_USD` in `hooks/board.ts`, and a project can change it with `shipLimitUsd`.
+
+### The codex tier
+
+A codex item is coded by the Codex CLI instead of a Claude model. A small Claude worker writes the brief to a file, runs `scripts/codex.js`, and reports the result in the usual hand-off. Codex works in a workspace-write sandbox limited to the work folder, with approvals off, and never runs git.
+
+```
+node scripts/codex.js usage                  # Codex 5-hour and weekly usage, from the newest session log
+node scripts/codex.js run <dir> <briefFile>  # run one task in <dir>; prints the final message, tokens and usage as JSON
+```
+
+`CODEX_EXE` and `CODEX_MODEL` override the Codex program and model. `run` exits 0 on success. It exits 2 when either usage window is at 90% or more, or when Codex fails. The worker then reports the item as blocked with "codex unavailable", and the plugin moves the item to sonnet and restarts it by itself. The lead checks `usage` before planning and chooses sonnet when it is not ok.
 
 ## /ship
 
@@ -117,6 +129,22 @@ The plugin writes the app's files to `~/.claude/boards/office`:
 
 - `state.json` and `state-<session>.json`: the current run for each chat, with `index.json` listing the chats.
 - `inbox/*.json`: commands from the app, such as approve, reject and steer. The plugin reads and runs them.
+
+Three ways to open it:
+
+- **Browser, live data.** `node scripts/serve-office.js [port]` serves `office-app/` and the plugin's state files on `http://localhost:8769/` by default. This view is read-only; sending commands needs the desktop app.
+- **Desktop app.** `office-app/desktop-app.html` is a small loader. It asks for the `office-app` folder (default `C:/dev/severance-floor/office-app`), reads the app from disk and runs it, so updating the plugin updates the app. The folder is remembered.
+- **Static server.** Any static file server over `office-app/`, as described above.
+
+The floor is drawn by `office-app/scene.js`, a bundle built from `hooks/office/browser.ts` and the rest of `hooks/office`. Rebuild it after changing the floor code:
+
+```
+node scripts/build-scene.js
+```
+
+## What survives a restart
+
+Per chat, the plugin saves the board (plan, items and hand-offs), the `/ship` run and the Orchestrate on/off setting, through `hooks/persist.ts`. After a restart the chat gets them back, unless it has already started a new board or run. Nothing else is carried over: in-flight workers do not resume.
 
 ## Git rule
 

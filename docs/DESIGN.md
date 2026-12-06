@@ -50,6 +50,11 @@ The raised hand and the stamp come from the shared board's state, not from guess
 - Who is on the floor comes from `hooks/office/people.ts`, derived from plan items and running subagents.
 - **Play demo** replaces the live floor with a scripted 60-second run (`hooks/office/demo.ts`) without touching the real board.
 
+## Later additions
+- **Codex tier.** `codex` is a tier in `hooks/board.ts`. Its worker only runs `scripts/codex.js run`, which calls the Codex CLI in a sandboxed work folder. At 90% usage in either window, or on failure, the script exits 2 and `codexFallback` makes the lead re-dispatch the item on sonnet.
+- **Office app.** `office-app/` shows the same state in a browser. The plugin writes `state*.json` and `index.json` to `~/.claude/boards/office` and reads commands from `inbox/`. `scripts/serve-office.js` (port 8769) serves it read-only with live data. `office-app/desktop-app.html` loads the app from disk inside the desktop app. `office-app/scene.js` is built from `hooks/office/browser.ts` by `scripts/build-scene.js`, so the browser draws the same floor as the pane.
+- **Persistence.** `hooks/persist.ts` stores the board, the ship run and the Orchestrate flag per chat under `board:<id>`, `ship:<id>` and `orchestrate:<id>`, and restores them at start only into empty cells.
+
 ## Work breakdown
 The build was split into small items with dependencies, run by the orchestrator in waves of at most four workers, with human gates between art and motion steps. Status:
 

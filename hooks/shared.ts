@@ -204,6 +204,16 @@ async function readShared(h: Host, sh: SharedState, dir: string, now: number, po
   })
 }
 
+/** True when the chat folder's .mission-control.json turns Orchestrate on: then a finished board leaves it on. */
+export async function projectKeepsOrchestrate(h: Pick<Host, 'session' | 'fs'>): Promise<boolean> {
+  try {
+    const cwd = String(await h.session.cwd()).replace(/\\/g, '/').replace(/\/+$/, '')
+    return parseProjectConfig(String(await h.fs.read(`${cwd}/.mission-control.json`))).orchestrate === true
+  } catch {
+    return false
+  }
+}
+
 /** The chat folder the project config was last applied for. */
 export let configFor = ''
 

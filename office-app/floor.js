@@ -316,7 +316,7 @@
         clock: performance.now() / 1000,
         prev: previousScenes.get(chatKey)
       }));
-      previousScenes.set(chatKey, { items: input.items, people: scene.people, seats: scene.seats });
+      previousScenes.set(chatKey, { items: input.items, people: scene.people, seats: scene.seats, tracks: scene.tracks });
       currentScene = { chatKey: chatKey, signature: signature, data: scene, layer: sceneFrames(scene.frames) };
     }
     var workers = roster(currentScene.data);

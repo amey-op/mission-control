@@ -3,7 +3,7 @@ import { memoToolSpec } from './memo'
 import type { Board, Item, ShipRun, TierName } from '../types'
 import { NO_AI_CREDIT, ROLES, TIERS, approvedText, briefFor, reviewBriefFor, tierModel, estimateSavings, parallelism, validatePlan, reviewWake } from './board'
 import { emptyTokens, fmtDuration, fmtUsd } from './lib'
-import { type Cell, type Host, finishCurrentTask, homeOf } from './shared'
+import { type Cell, type Host, finishCurrentTask, homeOf, projectKeepsOrchestrate } from './shared'
 import { type Budget, type LaterItem, type Reading, budgetLine, dueItems, fits, observe, pace, park, parseBudget, remainingPoints, startBudget, tierFor, unpark } from './budget'
 import { type AgentTag, type TurnUsageIn, type UsageLog, type UsageSink, emptyUsageLog, phaseOf, recordTurn } from './usage'
 
@@ -296,7 +296,8 @@ export async function closeOutBoard(h: Host, b: Board) {
           },
         },
   )
-  await h.st.orchestrate.set(() => false)
+  // a project that asks for Orchestrate (.mission-control.json) keeps it on for its next plan
+  if (!(await projectKeepsOrchestrate(h))) await h.st.orchestrate.set(() => false)
 }
 
 export async function registerOrchestration(h: Host) {

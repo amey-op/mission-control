@@ -3,6 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import type { Board, Item } from '../types'
 import { type Budget, type LaterItem, type Reading, startBudget } from './budget'
 import { type UsageLog, emptyUsageLog, spentSince } from './usage'
+import { projectKeepsOrchestrate } from './shared'
 import { AUTO_APPROVE_MS, agentTagFor, type OrchHost, approvePlan, budgetAllowsAuto, budgetProtocolLine, dispatchWithBudget, onMeasure, recordTurnUsage, runBudgetCommand, endOrchestration, maybeWake, rejectPlan, resetWake, scheduleAutoApprove, steerAgent } from './orch'
 
 const item = (over: Partial<Item> = {}): Item =>
@@ -188,4 +189,15 @@ test('agentTagFor names role agents by subagent type', () => {
   expect(agentTagFor(null, 'zz', types)).toEqual({ kind: 'other', id: 'zz' })
   expect(agentTagFor(null, undefined, types)).toEqual({ kind: 'lead', id: '' })
   expect(agentTagFor(null, 's1')).toEqual({ kind: 'other', id: 's1' })
+})
+
+test('a finished board keeps Orchestrate on only when the project config asks for it', async () => {
+  const host = (text: string | null) => ({
+    session: { cwd: async () => 'C:\\proj\\' },
+    fs: { read: async (p: string) => { if (text === null || p !== 'C:/proj/.mission-control.json') throw new Error('ENOENT'); return text } },
+  }) as unknown as Parameters<typeof projectKeepsOrchestrate>[0]
+  expect(await projectKeepsOrchestrate(host('{"orchestrate": true}'))).toBe(true)
+  expect(await projectKeepsOrchestrate(host('{"orchestrate": false}'))).toBe(false)
+  expect(await projectKeepsOrchestrate(host('not json'))).toBe(false)
+  expect(await projectKeepsOrchestrate(host(null))).toBe(false)
 })
