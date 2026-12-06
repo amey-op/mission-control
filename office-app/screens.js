@@ -405,8 +405,8 @@
     root.appendChild(c);
   };
 
-  // ---------- Chats ----------
-  S.chats = function (root, state, send) {
+  // ---------- People ----------
+  S.people = function (root, state, send) {
     ensureCss();
     var s = state || {}, now = num(s.updatedAt || s.at) || Date.now();
     var chats = list(s.chats), seen = Object.create(null), rows = [];
@@ -428,7 +428,7 @@
       rows.push({ id: ch.with, label: workerLabel(s, ch.with), sub: 'chat', line: lastLine([ch.with]) });
     });
 
-    var c = card('Chats');
+    var c = card('People');
     if (!rows.length) add(c, empty('No one to talk to yet.'));
     rows.forEach(function (r) {
       var row = el('div', 'of-row');
@@ -493,6 +493,14 @@
     ensureCss();
     var s = state || {}, bud = s.budget || {}, usage = s.usage || {};
     var wrap = el('div', 'of-grid of-ledger');
+    var past = list(s.ledger).filter(function (r) { return r.when != null || r.endedAt != null; });
+
+    if (!s.run && !s.usage && !past.length && (!s.phase || s.phase === 'idle')) {
+      wrap.appendChild(add(card('Ledger'), empty('No run selected.')));
+      if (s.codex) wrap.appendChild(codexUsage(s.codex));
+      root.appendChild(wrap);
+      return;
+    }
 
     var bc = card('Budget');
     var cap = num(bud.capUsd), spent = num(bud.usd), pct = cap ? spent / cap * 100 : 0;
@@ -514,13 +522,21 @@
     wrap.appendChild(usageChart('Cost by agent', agents, costMax, s));
     wrap.appendChild(usageChart('Cost by phase', phases, costMax));
 
-    var past = list(s.ledger), pc = card('Past runs');
+    var pc = card('Past runs');
     if (!past.length) add(pc, empty('No finished runs yet.'));
     var pmax = Math.max.apply(null, past.map(function (r) { return num(r.usd); }).concat([0.0001]));
     past.forEach(function (r) {
       var row = el('div', 'of-row');
       var b = el('div', 'of-grow');
-      add(b, el('div', '', r.title || r.id), el('div', 'of-meta', [r.level, r.endedAt ? 'finished' : 'running'].filter(Boolean).join(' / ')), bar(num(r.usd) / pmax * 100, false));
+      var meta = el('div', 'of-meta');
+      var finished = new Date(r.when != null ? r.when : r.endedAt);
+      if (Number.isFinite(finished.getTime())) {
+        var time = el('time', '', finished.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }));
+        time.dateTime = finished.toISOString();
+        meta.appendChild(time);
+      }
+      if (r.tokens != null) meta.append(' · ' + tok(num(r.tokens)) + ' tokens');
+      add(b, el('div', '', r.goal || r.title || r.id || 'Untitled run'), meta, bar(num(r.usd) / pmax * 100, false));
       add(row, b, el('strong', '', usd(r.usd)));
       pc.appendChild(row);
     });

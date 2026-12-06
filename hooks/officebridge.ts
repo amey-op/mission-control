@@ -1,11 +1,11 @@
-import type { ShipRun } from '../types'
-import { fitState, pollInbox, writeChatState, writeHello, writeState, type BridgeFs, type BridgeState, type Command } from './bridge'
+import type { Board, ShipRun } from '../types'
+import { fitState, pollInbox, writeChatState, writeHello, writeState, type BridgeFs, type BridgeLedgerRun, type BridgeState, type Command } from './bridge'
 import { readCodexUsage } from './codexusage'
 import { castOf, CHARACTERS } from './office/people'
 import { estimateUsd, stopShip, type ShipPhase } from './ship'
-import { fileUsageSink } from './orch'
-import { approvePlan, budgetProtocolLine, rejectPlan, steerAgent, type OrchHost } from './orch'
+import { approvePlan, budgetProtocolLine, fileUsageSink, rejectPlan, runIdFor, steerAgent, type OrchHost } from './orch'
 import { homeOf, type Cell, type Host, type KeyValueStore } from './shared'
+import { runSummary, type UsageEntry } from './usage'
 
 export type OfficeBridgeHost = OrchHost & {
   ship: Pick<Cell<ShipRun | null>, 'get' | 'set'>
@@ -41,10 +41,39 @@ function officeFs(h: OfficeBridgeHost): BridgeFs {
 async function codexUsageCached(h: OfficeBridgeHost, home: string) {
   const now = await h.clock.now()
   const cached = (await h.store.get('codexUsage')) as { at: number; value: Awaited<ReturnType<typeof readCodexUsage>> } | undefined
-  if (cached && now - cached.at < 60_000) return cached.value
-  const value = await readCodexUsage(h.fs, home).catch(() => null)
+  const resets = [cached?.value?.fiveHour.resetsAt, cached?.value?.week.resetsAt]
+  if (cached && now - cached.at < 60_000 && !resets.some(reset => reset && Date.parse(reset) <= now)) return cached.value
+  const value = await readCodexUsage(h.fs, home, now).catch(() => null)
   await h.store.set('codexUsage', { at: now, value })
   return value
+}
+
+type FinishedRun = BridgeLedgerRun & { runId: string; turns: number }
+
+const usageRows = (entries: Record<string, UsageEntry>) =>
+  Object.entries(entries).map(([name, entry]) => ({ name, input: entry.tokens, output: 0, usd: entry.usd }))
+
+async function officeRun(h: OfficeBridgeHost, sessionId: string, board: Board | null, ship: ShipRun | null, at: number) {
+  const goal = ship?.goal ?? board?.goal ?? ''
+  const phase = ship?.phase ?? board?.state
+  const active = phase !== 'done' && phase !== 'stopped' && phase !== 'rejected'
+  const runId = runIdFor(board, ship)
+  const summary = runSummary(await (await fileUsageSink(h)).read(), runId)
+  const usage = { byAgent: usageRows(summary.byAgent), byPhase: usageRows(summary.byPhase) }
+  const ledgerKey = 'officeLedger:' + sessionId
+  let finished = ((await h.store.get(ledgerKey)) as FinishedRun[] | undefined) ?? []
+  if (!active) {
+    const { usd, tokens, turns } = summary
+    const saved = finished.find(run => run.runId === runId)
+    // Include turns booked after completion while keeping totals if old rows rotate out.
+    if (!saved || turns > saved.turns) {
+      const run = { runId, goal, usd, tokens, turns, when: saved?.when ?? at }
+      finished = saved ? finished.map(row => row.runId === runId ? run : row) : [run, ...finished].slice(0, 50)
+      await h.store.set(ledgerKey, finished)
+    }
+  }
+  const ledger = finished.map(({ goal, usd, tokens, when }) => ({ goal, usd, tokens, when }))
+  return { runId, goal, active, usage, ledger }
 }
 
 /** Every 2 s: write state.json when something changed, then run the app's inbox commands. Never throws. */
@@ -55,6 +84,8 @@ export async function officeTick(h: OfficeBridgeHost) {
     const fs = officeFs(h)
     const board = await h.st.board.get()
     const ship = await h.ship.get()
+    const sessionId = await h.session.id()
+    const chat = sessionId.replace(/[^A-Za-z0-9_-]/g, '')
     const items = board?.items ?? []
     const cast = castOf(items)
     const workers = items.flatMap(i => {
@@ -75,10 +106,12 @@ export async function officeTick(h: OfficeBridgeHost) {
       directions: (((await h.store.get(`directions:${await h.session.id()}`)) as { name: string; concept: string; palette: string; type: string; layout: string }[] | undefined) ?? []).slice(0, 3),
       memos: (((await h.store.get('memos')) as { from: string; to: string; text: string; at: number }[] | undefined) ?? []).slice(-20),
     }
-    const key = 'v3' + JSON.stringify(input)
+    const at = await h.clock.now()
+    const run = board !== null || ship !== null ? await officeRun(h, sessionId, board, ship, at) : null
+    const key = JSON.stringify({ input, run })
+    const officeKey = 'officeKey:' + sessionId
     // only a chat with a board or a /ship run writes, so idle chats do not blank the app
-    if ((board !== null || ship !== null) && (await h.store.get('officeKey')) !== key) {
-      const at = await h.clock.now()
+    if (run && (await h.store.get(officeKey)) !== key) {
       // Preserve Office-specific fields before the bridge renames its temp file.
       const stateFs: BridgeFs = {
         ...fs,
@@ -90,15 +123,12 @@ export async function officeTick(h: OfficeBridgeHost) {
       }
       await writeState(stateFs, dir, { at, ...input })
       try {
-        const log = await (await fileUsageSink(h)).read()
-        const rows = (m: Record<string, { tokens: number; usd: number }>) => Object.entries(m ?? {}).map(([name, e]) => ({ name, input: e.tokens, output: 0, usd: e.usd }))
-        const usage = { byAgent: rows(log.byAgent), byPhase: rows(log.byPhase as Record<string, { tokens: number; usd: number }>) }
-        await writeChatState(stateFs, dir, (await h.session.id()).replace(/[^A-Za-z0-9_-]/g, ''), await h.session.cwd(), { at, ...input, usage } as never)
+        await writeChatState(stateFs, dir, chat, await h.session.cwd(), { at, ...input, ...run })
+        await h.store.set(officeKey, key)
       } catch (err) {
         // per-chat file is extra; state.json above is the fallback. Keep the reason where it can be read.
         await fs.write(`${dir}/chat-state-error.txt`, String(err).slice(0, 500)).catch(() => undefined)
       }
-      await h.store.set('officeKey', key)
     }
     const seenList = ((await h.store.get('officeSeen')) as string[] | undefined) ?? []
     const seen = new Set(seenList)
@@ -113,7 +143,6 @@ export async function officeTick(h: OfficeBridgeHost) {
       hello = `${await h.clock.now()}-${Math.random().toString(36).slice(2, 12)}`
       await writeHello(fs, dir, hello)
     }
-    const chat = (await h.session.id()).replace(/[^A-Za-z0-9_-]/g, '')
     const { commands } = await pollInbox(fs, dir, seen, hello, chat)
     if (commands.length === 0) return
     await h.store.set('officeSeen', [...seen].slice(-500))

@@ -104,7 +104,7 @@ export type LedgerTask = {
 export type OfficeCall = { tool: string; input: Record<string, string> }
 /** A /ship run: the goal, its phase (ship.ts ShipPhase), each scout's answer by agent id (null while it runs), the
  *  auto-approve limit and the plan's estimate. */
-export type ShipRun = { goal: string; phase: string; startedAt?: number; scouts: Record<string, string | null>; limitUsd?: number; estimate?: number }
+export type ShipRun = { goal: string; phase: string; startedAt?: number; scouts: Record<string, string | null>; limitUsd?: number; estimate?: number; /** ship_start already ran for this run (a second call must not start another scout) */ toolStarted?: boolean }
 /** The circuit breaker (breaker.ts): recent worker calls, the verdict already acted on per agent, and the budgets. */
 export type BreakerState = {
   calls: { agentId: string; tool: string; inputKey: string; ok: boolean; tokens: number; at: number }[]

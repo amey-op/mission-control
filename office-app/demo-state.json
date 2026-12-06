@@ -1,5 +1,9 @@
 {
   "version": 1,
+  "sessionId": "demo",
+  "cwd": "bakery",
+  "goal": "Ship a one-page site for the bakery.",
+  "active": true,
   "updatedAt": 1796400000000,
   "run": {
     "name": "Bakery landing page",
@@ -17,7 +21,7 @@
     }
   },
   "codex": {
-    "fiveHour": { "usedPct": 42, "resetsAt": "2026-12-04T18:00:00.000Z" },
+    "fiveHour": { "usedPct": 0, "resetsAt": "2026-12-04T18:00:00.000Z" },
     "week": { "usedPct": 67, "resetsAt": "2026-12-07T09:00:00.000Z" },
     "ok": true
   },
@@ -161,19 +165,10 @@
   ],
   "ledger": [
     {
-      "id": "t1",
-      "title": "Bakery landing page",
-      "level": "medium",
-      "startedAt": 1796396000000,
-      "usd": 1.84
-    },
-    {
-      "id": "t0",
-      "title": "Bookshop catalog",
-      "level": "small",
-      "startedAt": 1796300000000,
-      "endedAt": 1796303000000,
-      "usd": 0.62
+      "goal": "Draft the bakery menu and hours.",
+      "usd": 0.62,
+      "tokens": 24000,
+      "when": 1796303000000
     }
   ],
   "directions": [

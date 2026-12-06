@@ -222,15 +222,24 @@ test('writeChatState writes state-<id>.json and a newest-first index', async () 
   const fs = memFs()
   await writeChatState(fs, D, 's1', '/p/one', input({ at: 10 }))
   await writeChatState(fs, D, 's2', '/p/two', input({ at: 20 }))
-  await writeChatState(fs, D, 's1', '/p/one', input({ at: 30 }))
+  const goal = 'x'.repeat(75)
+  await writeChatState(fs, D, 's1', '/p/one', { ...input({ at: 30 }), goal, active: true })
   expect(JSON.parse(fs.files.get(`${D}/state-s1.json`)!).seq).toBe(2)
   expect(JSON.parse(fs.files.get(`${D}/state-s2.json`)!).seq).toBe(1)
   expect(JSON.parse(fs.files.get(`${D}/index.json`)!)).toEqual([
-    { sessionId: 's1', cwd: '/p/one', updatedAt: 30 },
+    { sessionId: 's1', cwd: '/p/one', updatedAt: 30, goal: goal.slice(0, 60), active: true },
     { sessionId: 's2', cwd: '/p/two', updatedAt: 20 },
   ])
   expect(fs.files.has(`${D}/index.json.tmp`)).toBe(false)
   expect(fs.files.has(`${D}/state-s1.json.tmp`)).toBe(false)
+})
+
+test('fitState retains the newest finished runs under a tight cap', () => {
+  const newest = { goal: 'Latest', usd: 1, tokens: 10, when: 20 }
+  const older = { goal: 'x'.repeat(1000), usd: 2, tokens: 20, when: 10 }
+  const state = buildState(1, input({ ledger: [newest, older] }))
+  expect(JSON.parse(fitState(state, 400)).ledger).toEqual([newest])
+  expect(state.ledger).toEqual([newest, older])
 })
 
 test('writeChatState rejects unsafe session ids and survives a corrupt index', async () => {
