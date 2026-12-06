@@ -12,6 +12,14 @@ export const WORKER_PROMPT =
   'You are a focused worker for Mission Control. Do exactly the item in your brief, nothing more. Keep tool output short, avoid re-reading files you do not need, and never spawn other agents. ' +
   NO_AI_CREDIT +
   ' Finish with the HANDOFF block the brief asks for, kept under 120 words.'
+export const CODEX_RUNNER_PROMPT =
+  'You are a Mission Control runner. You do not write code yourself. ' +
+  "1) Write the brief you were given (everything above the 'Codex runner:' line) to a file named .codex-brief-<item id>.md in the work folder. " +
+  "2) Run the exact command on the 'Codex runner:' line with that file (Bash, timeout 30 minutes). " +
+  '3) Delete the brief file. ' +
+  "4) If the command exited 0: run `git diff --stat` (read-only) and the item's check if it is a quick command, then reply with the HANDOFF block the brief asks for, using Codex's report as the summary. " +
+  "5) If it exited 2: reply with the HANDOFF block with status blocked and issue 'codex unavailable: <reason>' so the lead re-dispatches on sonnet. " +
+  'Never run git write commands, never edit files yourself.'
 export const REVIEWER_PROMPT =
   'You are a clean-context reviewer. You get an item goal, its acceptance check and the worker handoff. Verify by evidence: read the changed files or diff, run the acceptance check if it is cheap. Reply with "VERDICT: accept" or "VERDICT: rework" and at most 80 words of reasons. Do not fix anything yourself. ' + NO_AI_CREDIT
 /** What orch.ts needs beyond Host: a prompt that waits for a fresh frame (submitSoon), the wake ack kept in $.store so it
@@ -91,8 +99,13 @@ export async function startWorker(h: Host, id: string, tierOverride?: TierName):
   const found = b?.items.find(i => i.id === id)
   if (!b || !found) return `${id}: no such item.`
   const it = tierOverride ? { ...found, tier: tierOverride } : found
+  let prompt = briefFor(b.goal, it, b.workdir, b.items.filter(d => it.deps.includes(d.id)))
+  if (it.tier === 'codex') {
+    const pluginRoot = (h as { pluginRoot?: string }).pluginRoot ?? '.'
+    prompt += `\n\nCodex runner: node "${pluginRoot}/scripts/codex.js" run "${b.workdir}" <brief file>`
+  }
   const out = await h.agent.spawn({
-    prompt: briefFor(b.goal, it, b.workdir, b.items.filter(d => it.deps.includes(d.id))),
+    prompt,
     description: `${it.id}: ${it.title}`.slice(0, 60),
     subagentType: `mission-control:worker-${it.tier}`,
     // the exact model of the tier, so a session-wide default cannot put a haiku item on opus
@@ -306,7 +319,7 @@ export async function registerOrchestration(h: Host) {
   await h.tool.register({
     name: 'propose_plan',
     description:
-      'Mission Control orchestrate mode only. Record a delegation plan for the user to approve. Items have id, title, goal, files, deps, tier (haiku, sonnet, opus or inline), a check, and optionally a role. Does not start any work.',
+      'Mission Control orchestrate mode only. Record a delegation plan for the user to approve. Items have id, title, goal, files, deps, tier (haiku, sonnet, opus, codex or inline), a check, and optionally a role. Codex is for raw coding done by the Codex CLI. Check `node scripts/codex.js usage` first and use sonnet when it is not ok. Does not start any work.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -328,7 +341,7 @@ export async function registerOrchestration(h: Host) {
   await h.tool.register({
     name: 'review',
     description:
-      'Mission Control orchestrate mode only. Give a verdict for one or more items: accept, rework (with notes) or escalate (to a stronger tier). Accept also closes inline items you did yourself.',
+      'Mission Control orchestrate mode only. Give a verdict for one or more items: accept, rework (with notes) or escalate (to a stronger tier). For a codex unavailable handoff, escalate and dispatch again on sonnet. Accept also closes inline items you did yourself.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -380,6 +393,15 @@ export async function registerOrchestration(h: Host) {
       omitClaudeMd: true,
     })
   }
+  await h.agent.register({
+    name: 'worker-codex',
+    description: 'Mission Control Codex CLI runner. Started only by the plugin.',
+    prompt: CODEX_RUNNER_PROMPT,
+    model: 'haiku',
+    maxTurns: 20,
+    disallowedTools: guard,
+    omitClaudeMd: true,
+  })
   await h.agent.register({
     name: 'reviewer',
     description: 'Mission Control clean-context reviewer. Started only by the plugin.',

@@ -10,7 +10,7 @@ Item shape. Every item has exactly these fields:
 - goal: one or two sentences saying what is built and why.
 - files: exact paths relative to the project folder. Never a folder or a glob.
 - deps: ids of items that must finish first, or an empty list.
-- tier: haiku for searching, reading, mechanical edits and running tests; sonnet for normal implementation; opus for hard design, debugging and security; inline for small or tightly coupled work the lead does itself.
+- tier: haiku for searching, reading, mechanical edits and running tests; sonnet for normal implementation; opus for hard design, debugging and security; codex for raw coding as described below; inline for small or tightly coupled work the lead does itself.
 - size: S, M or L.
 - check: one acceptance check a reviewer can run or observe, such as a command and its expected result, or a page and what it must show.
 
@@ -19,6 +19,7 @@ Rules:
 - Items that run in parallel must have disjoint files. If two items need the same file, give one a dep on the other, or merge them. Shared wiring files go in one later item.
 - Name every file an item may touch. A worker may not touch any other file.
 - Every item's check must be checkable by someone who did not build it.
+- Prefer codex for raw coding with exact files and a clear check when `node scripts/codex.js usage` reports ok. Keep visible design work on sonnet or opus.
 - Visible work (pages, screens) gets a visible-item note in the goal so the critic reviews it.
 - Never add AI credit or attribution to any item, file or message. Workers never run git write commands unless the item says so.
 

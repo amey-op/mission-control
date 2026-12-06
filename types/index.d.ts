@@ -14,7 +14,7 @@ export type Tokens = { input: number; output: number; cacheRead: number; cacheWr
 export type Advice = { kind: 'draft' | 'heavy'; score: number; level: Level; parts: number; reasons: string[] }
 
 export type Status = 'todo' | 'doing' | 'review' | 'done'
-export type TierName = 'haiku' | 'sonnet' | 'opus' | 'inline'
+export type TierName = 'haiku' | 'sonnet' | 'opus' | 'codex' | 'inline'
 export type Role = 'head' | 'manager' | 'researcher' | 'marketer' | 'designer' | 'builder' | 'analyst' | 'writer' | 'reviewer'
 export type Handoff ={ summary: string; files: string; checks: string; issues: string }
 export type Item = {

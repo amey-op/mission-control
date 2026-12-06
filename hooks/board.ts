@@ -3,7 +3,7 @@ import { fmtDuration, fmtUsd } from './lib'
 
 export type { BoardEvent, GitMode, Handoff, Item, Presence, Role, Rules, Status, TierName, Tokens }
 
-export const TIERS = ['haiku', 'sonnet', 'opus', 'inline'] as const
+export const TIERS = ['haiku', 'sonnet', 'opus', 'codex', 'inline'] as const
 export const ROLES = ['head', 'manager', 'researcher', 'marketer', 'designer', 'builder', 'analyst', 'writer', 'reviewer'] as const
 
 const PERSONA: Record<Role, string> = {
@@ -152,13 +152,13 @@ export function canStart(items: readonly Item[], id: string, cap = MAX_PARALLEL_
 }
 
 export const escalate = (tier: TierName): TierName =>
-  tier === 'haiku' ? 'sonnet' : tier === 'sonnet' ? 'opus' : 'inline'
+  tier === 'haiku' || tier === 'codex' ? 'sonnet' : tier === 'sonnet' ? 'opus' : 'inline'
 
 // ---------- worker briefs and handoffs ----------
 
 /** Models for the worker spawn, kept in one place. The Agent tool takes only the aliases (sonnet, opus, haiku, fable)
  *  and refuses an exact id, so the spawn fails before the worker starts. */
-export const TIER_MODELS = { haiku: 'haiku', sonnet: 'sonnet', opus: 'opus' } as const
+export const TIER_MODELS = { haiku: 'haiku', sonnet: 'sonnet', opus: 'opus', codex: 'haiku' } as const
 /** The model id to spawn for a tier; inline work stays on the main chat, so it has none. */
 export const tierModel = (tier: TierName): string | undefined => (tier === 'inline' ? undefined : TIER_MODELS[tier])
 
@@ -168,16 +168,22 @@ const cap = (s: string): string => (s.length > HANDOFF_CAP ? `${s.slice(0, HANDO
 /** The brief carries the item only; deps' hand-off summaries are the only outside context, each capped. */
 export function briefFor(goal: string, it: Item, workdir?: string, deps: readonly Item[] = []): string {
   const depLines = deps.filter(d => d.handoff?.summary).map(d => `Hand-off from ${d.id}: ${cap(d.handoff!.summary)}`)
+  const codex = it.tier === 'codex'
+  const folderCheck = codex
+    ? 'If the current folder is different, stop'
+    : 'First run pwd and git rev-parse --show-toplevel; if neither is that folder, stop'
   const lines = [
     it.role ? `Role: you are the ${PERSONA[it.role]}.` : '',
     `You are a worker on item ${it.id} of a larger job: ${goal.slice(0, 200)}`,
     `Your item: ${it.title}`,
     it.goal ? `Goal: ${it.goal}` : '',
     workdir
-      ? `Project folder: ${workdir}. Work ONLY inside it; every path below is relative to it. First run pwd and git rev-parse --show-toplevel; if neither is that folder, stop and report instead of editing anything.`
+      ? `Project folder: ${workdir}. Work ONLY inside it; every path below is relative to it. ${folderCheck} and report instead of editing anything.`
       : '',
     it.files.length > 0 ? `Files you may touch: ${it.files.join(', ')}. Do not touch other files.` : 'Touch only what this item needs.',
-    'Never run git write commands (add, commit, checkout, switch, branch, reset, stash, push, merge, rebase). Leave other uncommitted changes alone; the harness handles git.',
+    codex
+      ? 'Do not run git. Leave other uncommitted changes alone.'
+      : 'Never run git write commands (add, commit, checkout, switch, branch, reset, stash, push, merge, rebase). Leave other uncommitted changes alone; the harness handles git.',
     NO_AI_CREDIT,
     it.check ? `Acceptance check: ${it.check}` : '',
     ...depLines,
@@ -186,7 +192,7 @@ export function briefFor(goal: string, it: Item, workdir?: string, deps: readonl
     'Do not spawn other agents. Keep tool output short. When finished, end with exactly this block (under 120 words in total):',
     'HANDOFF',
     'summary: <what you did>',
-    'files: <files changed, from git status or git diff --stat>',
+    codex ? 'files: <files changed>' : 'files: <files changed, from git status or git diff --stat>',
     'checks: <what you ran and the result>',
     'issues: <anything unfinished or risky, or none>',
   ]
