@@ -6,9 +6,9 @@ export type Reading = RateLimit[]
 
 export type BudgetWindow = {
   cap: number // points of the plan window this project may use
-  baseline: number // percentUsed when the budget was set (or at the last restart)
+  baseline: number // percentUsed when the budget was set, or 0 after a restart
   resetsAt?: number // epoch ms the window restarts, when known
-  carried: number // points spent in windows that already restarted
+  carried: number // legacy stored points, cleared on restart
   last: number // last percentUsed seen
   pending?: boolean // set with no reading yet: the first reading becomes the baseline
 }
@@ -81,19 +81,20 @@ export function observe(b: Budget, reading: Reading, now = Date.now()): Budget {
       continue
     }
     if (restarted(w, now)) {
-      next[k] = { cap: w.cap, baseline: 0, resetsAt: ms(r.resetsAt), carried: w.carried + Math.max(0, w.last - w.baseline), last: r.percentUsed }
+      next[k] = { cap: w.cap, baseline: 0, resetsAt: ms(r.resetsAt), carried: 0, last: r.percentUsed }
     } else next[k] = { ...w, last: r.percentUsed, resetsAt: w.resetsAt ?? ms(r.resetsAt) }
   }
   return next
 }
 
 const spentIn = (w: BudgetWindow, r: RateLimit | undefined, now: number) => {
-  if (w.pending) return w.carried
-  if (!restarted(w, now)) return w.carried + (r ? Math.max(0, r.percentUsed - w.baseline) : Math.max(0, w.last - w.baseline))
-  return w.carried + Math.max(0, w.last - w.baseline) + (r?.percentUsed ?? 0)
+  if (w.pending) return 0
+  // carried is legacy (old windows' use): a cap counts only the current window, so it is ignored
+  if (!restarted(w, now)) return r ? Math.max(0, r.percentUsed - w.baseline) : Math.max(0, w.last - w.baseline)
+  return r?.percentUsed ?? 0
 }
 
-// Points used since the budget was set, per capped window.
+// Points used in each current capped window since the budget was set or the window restarted.
 export function spent(b: Budget, reading: Reading, now = Date.now()): { fiveHour?: number; week?: number } {
   const out: { fiveHour?: number; week?: number } = {}
   for (const k of KEYS) {

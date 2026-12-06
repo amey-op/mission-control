@@ -29,15 +29,29 @@ test('spent counts points since the baseline', () => {
   expect(spent(startBudget({ week: 10 }, rd(20, 5), T0), rd(32, 8), T0 + H)).toEqual({ week: 3 })
 })
 
-test('reset rollover carries earlier spend', () => {
-  let b = startBudget({ fiveHour: 30 }, rd(20, 5), T0)
-  b = observe(b, rd(30, 5), T0 + 2 * H) // 10 spent so far
-  const after = rd(4, 5, T0 + 8 * H)
-  expect(spent(b, after, T0 + 4 * H)).toEqual({ fiveHour: 14 }) // stale budget still right
+test('a reset clears spend for the restarted window only', () => {
+  let b = startBudget({ fiveHour: 30, week: 10 }, rd(20, 5), T0)
+  b = observe(b, rd(30, 7), T0 + 2 * H)
+  b.fiveHour!.carried = 3 // A budget saved before carry-over was removed: the old points are ignored.
+  const after = rd(4, 7, T0 + 8 * H)
+  expect(spent(b, rd(30, 7), T0 + 2 * H)).toEqual({ fiveHour: 10, week: 2 })
+  expect(spent(b, [], T0 + 4 * H)).toEqual({ fiveHour: 0, week: 2 })
+  expect(spent(b, after, T0 + 4 * H)).toEqual({ fiveHour: 4, week: 2 })
   b = observe(b, after, T0 + 4 * H)
-  expect(b.fiveHour?.carried).toBe(10)
-  expect(spent(b, after, T0 + 4 * H)).toEqual({ fiveHour: 14 })
-  expect(spent(b, rd(6, 5, T0 + 8 * H), T0 + 5 * H)).toEqual({ fiveHour: 16 })
+  expect(b.fiveHour).toEqual({ cap: 30, baseline: 0, carried: 0, resetsAt: T0 + 8 * H, last: 4 })
+  expect(spent(b, after, T0 + 4 * H)).toEqual({ fiveHour: 4, week: 2 })
+  expect(spent(b, rd(6, 8, T0 + 8 * H), T0 + 5 * H)).toEqual({ fiveHour: 6, week: 3 })
+})
+
+test('27 points after a reset stays at normal pace under a 75-point cap', () => {
+  const b = observe(startBudget({ fiveHour: 75 }, rd(30, 0), T0), rd(100, 0), T0 + 2 * H)
+  const now = T0 + 3 * H
+  const after = rd(27, 0, now + 5 * H)
+  expect(spent(b, after, now)).toEqual({ fiveHour: 27 })
+  expect(pace(b, after, now)).toBe('ok')
+  const rolled = observe(b, after, now)
+  expect(spent(rolled, after, now)).toEqual({ fiveHour: 27 })
+  expect(pace(rolled, after, now)).toBe('ok')
 })
 
 test('slow at 70 percent of a cap, stop at 100', () => {
