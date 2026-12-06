@@ -121,7 +121,9 @@
       var tick = el('span', 'fl-tick', status === 'done' ? '✓' : status === 'review' ? '◇' : status === 'doing' ? '▸' : '○');
       tick.setAttribute('aria-hidden', 'true');
       row.appendChild(tick);
-      row.appendChild(el('span', 'fl-board-title', it.title || it.id));
+      var title = el('span', 'fl-board-title', it.title || it.id);
+      if (it.tier === 'codex') title.append(' ', el('span', 'codex-badge', 'codex'));
+      row.appendChild(title);
       var mark = el('span', status === 'done' ? 'fl-stamp' : 'fl-board-status', status);
       if (effects.stamps.has(it.id)) {
         mark.classList.add('fl-stamping');
@@ -360,6 +362,7 @@
       var people = el('div', 'fl-people');
       list.forEach(function (w) {
         var it = itemFor(w, items);
+        var isCodex = ((it && it.tier) || w.tier) === 'codex';
         var spot = el('div', 'fl-spot');
         if (r.key === 'mdr') {
           var desk = use('prop-work-desk', 48, 28);
@@ -373,10 +376,11 @@
         b.setAttribute('aria-haspopup', 'menu');
         b.setAttribute('aria-keyshortcuts', 'Shift+F10');
         b.setAttribute('aria-pressed', String(picked === w.id));
-        b.setAttribute('aria-label', (w.label || w.id) + ', ' + (w.role || 'worker') + ', ' + r.name + (it ? ', ' + it.id + ' ' + it.status : ', idle'));
+        b.setAttribute('aria-label', (w.label || w.id) + (isCodex ? ', codex' : '') + ', ' + (w.role || 'worker') + ', ' + r.name + (it ? ', ' + it.id + ' ' + it.status : ', idle'));
         var role = ROLES.test(w.role) ? w.role : 'builder';
         b.appendChild(use('sp-' + role + '-front', 48, 64, 'big'));
         b.appendChild(el('span', 'fl-person-name', w.label || w.id));
+        if (isCodex) b.appendChild(el('span', 'codex-badge', 'codex'));
         var bubble = effects.bubbles.get(w.id) || effects.bubbles.get(w.role);
         if (!bubble && w.role === 'head') bubble = effects.bubbles.get('lead');
         if (bubble) {

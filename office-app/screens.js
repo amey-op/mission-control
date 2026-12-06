@@ -285,7 +285,10 @@
         steps.forEach(function (t) {
           var label = typeof t === 'string' ? t : (t.title || t.text || '');
           var meta = typeof t === 'string' ? '' : [t.tier, t.size].filter(Boolean).join(' / ');
-          ol.appendChild(el('li', '', (t.id ? t.id + ' ' : '') + label + (meta ? ' (' + meta + ')' : '')));
+          var step = el('li', '', (t.id ? t.id + ' ' : '') + label);
+          if (t.tier === 'codex') step.append(' ', el('span', 'codex-badge', 'codex'), t.size ? ' (' + t.size + ')' : '');
+          else if (meta) step.append(' (' + meta + ')');
+          ol.appendChild(step);
         });
         pc.appendChild(ol);
       }
@@ -317,7 +320,10 @@
         r.appendChild(td);
         var st = String(it.status || 'todo');
         add(r, add(el('td'), el('span', 'of-pill ' + st, st)));
-        add(r, el('td', '', it.tier || '-'));
+        var tier = el('td');
+        if (it.tier === 'codex') tier.appendChild(el('span', 'codex-badge', 'codex'));
+        else tier.textContent = it.tier || '-';
+        r.appendChild(tier);
         add(r, el('td', '', it.owner || '-'));
         // plan approval per item
         if (it.status === 'plan' || it.status === 'awaiting-approval') {
@@ -424,6 +430,30 @@
   };
 
   // ---------- Ledger ----------
+  function codexUsage(codex) {
+    var c = card('Codex usage');
+    c.classList.add('of-codex');
+    var rows = el('ul', 'of-cost-chart');
+    [['5-hour', codex.fiveHour], ['Weekly', codex.week]].forEach(function (entry) {
+      var row = el('li', 'of-cost-row');
+      var heading = el('div', 'of-cost-head');
+      var usage = entry[1] || {};
+      var pct = usage.usedPct;
+      add(heading, el('span', '', entry[0]), el('strong', '', Number.isFinite(pct) ? pct + '%' : 'Unavailable'));
+      row.appendChild(heading);
+      if (Number.isFinite(pct)) row.appendChild(bar(pct, pct >= 90));
+      var reset = new Date(usage.resetsAt || NaN);
+      if (Number.isFinite(reset.getTime())) {
+        var time = el('time', '', reset.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }));
+        time.dateTime = reset.toISOString();
+        var note = el('small', 'muted', 'Resets ');
+        row.appendChild(add(note, time));
+      }
+      rows.appendChild(row);
+    });
+    return add(c, rows);
+  }
+
   function usageChart(title, rows, max) {
     var c = card(title);
     if (!rows.length) { add(c, empty('No usage recorded.')); return c; }
@@ -462,6 +492,7 @@
       add(bc, line, bar(num(tk[k[0]]) / tmax * 100, false));
     });
     wrap.appendChild(bc);
+    if (s.codex) wrap.appendChild(codexUsage(s.codex));
 
     var agents = norm(usage.byAgent || usage.agents), phases = norm(usage.byPhase || usage.phases);
     var costMax = agents.concat(phases).reduce(function (max, row) { return Math.max(max, num(row.usd)); }, 0);

@@ -2,6 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import {
   canStart,
+  codexFallback,
   escalate,
   estimateSavings,
   nextRunnable,
@@ -41,6 +42,16 @@ const mk = (id: string, extra: Partial<Item> = {}): Item => ({
   rework: 0,
   notes: '',
   ...extra,
+})
+
+test('Codex fallback uses the handoff status or an unavailable issue', () => {
+  const handoff = parseHandoff('HANDOFF\nstatus: blocked\nsummary: could not start\nissues: none')
+  const codex = mk('A', { tier: 'codex', handoff })
+  expect(codexFallback(codex)).toBe(true)
+  expect(codexFallback({ ...codex, tier: 'sonnet' })).toBe(false)
+  expect(codexFallback({ ...codex, handoff: { ...handoff, status: 'done', issues: 'Codex unavailable: usage limit' } })).toBe(true)
+  expect(codexFallback({ ...codex, handoff: { ...handoff, status: 'done' } })).toBe(false)
+  expect(codexFallback(mk('B', { tier: 'codex' }))).toBe(false)
 })
 
 test('normalizes junk plan input', () => {

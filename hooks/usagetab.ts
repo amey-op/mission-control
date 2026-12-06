@@ -1,7 +1,9 @@
 import { KIND, pace, resumable, spent, unpark } from './budget'
+import type { readCodexUsage } from './codexusage'
 import { fileUsageSink } from './orch'
 import { homeOf, type Host } from './shared'
 import { saveBudget, type BudgetStoreHost, type ShipCommandHost } from './shipcmd'
+import { C } from './theme'
 import type { Kit, UsagePeriod } from './ui/contract'
 import { drawUsage, type BudgetView } from './ui/usage'
 import { byChat, byDay, byProject, lastDays, scanFiles, spentSince, sumTotal, type UsageRow } from './usage'
@@ -87,7 +89,14 @@ export async function renderUsageTab(h: UsageTabHost, kit: Kit, width: number) {
   const period = usagePeriod
   const rows = await periodRows(h)
   const budget = await budgetView(h)
-  return drawUsage(
+  // read by the office tick at most once a minute; drawing never touches the disk
+  let codex = null as Awaited<ReturnType<typeof readCodexUsage>>
+  try {
+    codex = (((await h.store.get('codexUsage')) as { value?: typeof codex } | undefined)?.value) ?? null
+  } catch {
+    codex = null
+  }
+  const usage = drawUsage(
     kit,
     {
       width,
@@ -120,6 +129,14 @@ export async function renderUsageTab(h: UsageTabHost, kit: Kit, width: number) {
       refresh: async () => void (await loadUsage(h).catch(() => null)),
     },
   )
+  const line = codex
+    ? `Codex  ${codex.fiveHour.usedPct}% used (5h)  ${codex.week.usedPct}% used (week)`
+    : 'Codex  Usage unavailable'
+  return kit.Box({
+    flexDirection: 'column',
+    gap: 1,
+    children: [kit.Text({ dimColor: !codex, color: codex?.ok === false ? C.red : undefined, wrap: 'truncate', children: line }), usage],
+  })
 }
 
 export async function ledgerUsage(h: UsageTabHost) {

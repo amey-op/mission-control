@@ -218,7 +218,14 @@ export function reviewBriefFor(it: Item, workdir?: string): string {
   return lines.filter(Boolean).join('\n')
 }
 
-export function parseHandoff(answer: string): Handoff {
+type WorkerHandoff = Handoff & { status?: string }
+
+export function codexFallback(item: { tier: TierName; handoff?: WorkerHandoff }): boolean {
+  return item.tier === 'codex' &&
+    (item.handoff?.status === 'blocked' || /codex unavailable/i.test(item.handoff?.issues ?? ''))
+}
+
+export function parseHandoff(answer: string): WorkerHandoff {
   const idx = answer.lastIndexOf('HANDOFF')
   const block = idx >= 0 ? answer.slice(idx + 7) : ''
   const pick = (k: string): string => {
@@ -226,10 +233,15 @@ export function parseHandoff(answer: string): Handoff {
     return (m?.[1] ?? '').trim().slice(0, 300)
   }
   const summary = pick('summary')
+  const status = pick('status').toLowerCase()
   if (!summary) {
-    return { summary: answer.replace(/\s+/g, ' ').trim().slice(0, 400) || '(no output)', files: '', checks: '', issues: 'worker gave no HANDOFF block' }
+    return {
+      summary: answer.replace(/\s+/g, ' ').trim().slice(0, 400) || '(no output)',
+      files: '', checks: '', issues: pick('issues') || 'worker gave no HANDOFF block',
+      ...(status ? { status } : {}),
+    }
   }
-  return { summary, files: pick('files'), checks: pick('checks'), issues: pick('issues') || 'none' }
+  return { summary, files: pick('files'), checks: pick('checks'), issues: pick('issues') || 'none', ...(status ? { status } : {}) }
 }
 
 export function planTable(items: readonly Item[]): string {

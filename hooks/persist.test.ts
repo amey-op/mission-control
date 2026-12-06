@@ -47,6 +47,28 @@ test('saving twice without changes writes each key once', async () => {
   expect(writes).toEqual([boardKey('chat-1'), shipKey('chat-1')])
 })
 
+test('Orchestrate restores both on and off for the same session', async () => {
+  const { store, values } = memoryStore()
+  const h = { ...host(store), orchestrate: cell(true) }
+  const restarted = { ...host(store), orchestrate: cell(false) }
+
+  expect(await savePersisted(h)).toBe(true)
+  expect(values.get('orchestrate:chat-1')).toBe(true)
+  expect(await savePersisted(h)).toBe(false)
+  await restorePersisted(restarted)
+  expect(await restarted.orchestrate.get()).toBe(true)
+
+  await h.orchestrate.set(() => false)
+  expect(await savePersisted(h)).toBe(true)
+  expect(values.get('orchestrate:chat-1')).toBe(false)
+  await restorePersisted(restarted)
+  expect(await restarted.orchestrate.get()).toBe(false)
+
+  const otherSession = { ...host(store, 'chat-2'), orchestrate: cell(true) }
+  await restorePersisted(otherSession)
+  expect(await otherSession.orchestrate.get()).toBe(true)
+})
+
 test('a cleared board stays cleared after restore', async () => {
   const { store, values } = memoryStore()
   const h = host(store, 'chat-1', board, ship)

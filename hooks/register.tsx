@@ -11,7 +11,7 @@ import { ensureRoles, refreshAgents, registerRoles, type AgentRefreshHost, type 
 import { dispatchCommand, loadBudget, proposePlanCommand, reviewCommand, saveBudget, shipBudgetPrompt, shipChecksCommand, shipStartCommand, type ShipCommandHost } from './shipcmd'
 import { ledgerUsage, renderUsageTab, type UsageTabHost } from './usagetab'
 import type { Advice, AgentRow, Rules, Board, BoardView, BrowserEvent, LedgerTask, Now, OfficeCall, ShipRun, BreakerState, OfficeFloor, OfficeSel, Shared, SkillRow, Tab, Todo } from '../types'
-import { orchText, applyAgentDone, planTable, replayEvents } from './board'
+import { orchText, applyAgentDone, codexFallback, planTable, replayEvents } from './board'
 import { drawBand } from './ui/band'
 import { drawLine } from './ui/parts'
 import { drawBoard } from './ui/board'
@@ -23,7 +23,7 @@ import { STEER_TEXT, report as breakerReport } from './breaker'
 import { isStaleWake, withoutPastes } from './paste'
 import { C } from './theme'
 import { BIG_AT, BROWSE_TEXT, FIND_SKILLS_TEXT, HEAVY_TEXT, PLAN_FIRST_PREFIX, PLAN_TEXT, RESEARCH_TEXT, addUsage, detectIntent, findOneText, fmtTokens, fmtUsd, isBrowserTool, labelFor, ledgerMarkdown, migrateHistory, newTask, recommend, scoreBigness, summarizeBrowserCall } from './lib'
-import { approvePlan, askReviewer, budgetProtocolLine, onMeasure, recordTurnUsage, closeOutBoard, endOrchestration, maybeWake, registerOrchestration, rejectPlan, removeItem, setItem, steerAgent } from './orch'
+import { approvePlan, askReviewer, budgetProtocolLine, onMeasure, recordTurnUsage, closeOutBoard, endOrchestration, maybeWake, registerOrchestration, rejectPlan, removeItem, setItem, startWorker, steerAgent } from './orch'
 import { SAID_FIELDS, officeData, officeEnabled, refreshFloor } from './pane'
 import { PANE, boardCommand, ensureProjectConfig, finishCurrentTask, handoffShared, joinBoard, leaveBoard, openPane, pollShared, postEvent, publishPlan, refreshProjectSkills, scanSkills, setGit, setOrchestrate, sharedStatus, startShared, type SkillScanHost } from './shared'
 
@@ -489,7 +489,14 @@ export const register: Register = on => {
         kind = done.kind
         return done.kind === 'none' ? b : { ...b, items: done.items }
       })
-      if (kind === 'worker') $.clock.after(1500, () => void maybeWake(host($)))
+      // a codex item whose Codex run was over the limit or failed goes straight to sonnet, without waiting for the lead
+      const back = kind === 'worker' ? (await read($, boardAtom))?.items.find(i => i.owner === agentId && codexFallback(i)) : undefined
+      if (back !== undefined) {
+        await setItem(host($), back.id, x => ({ ...x, tier: 'sonnet', status: 'todo', owner: undefined }))
+        const started = await startWorker(host($), back.id)
+        $.ui.toast(`Codex was unavailable for ${back.id}; restarted it on sonnet.`)
+        submitSoon($, `Mission Control: Codex was unavailable for ${back.id} (${back.handoff?.issues ?? 'blocked'}), so it was moved to sonnet and restarted (${started}). Wait for its hand-off.`)
+      } else if (kind === 'worker') $.clock.after(1500, () => void maybeWake(host($)))
     }
 
     if (isMain) {
@@ -869,5 +876,5 @@ async function memoCommand($: EngineInterface, e: unknown) {
 /** The board and /ship run cells plus the store, for hooks/persist.ts. */
 function persistHost($: EngineInterface): PersistHost {
   const h = host($)
-  return { session: h.session, store: h.store, board: h.st.board, ship: h.ship }
+  return { session: h.session, store: h.store, board: h.st.board, ship: h.ship, orchestrate: h.st.orchestrate }
 }

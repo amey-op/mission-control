@@ -1,5 +1,6 @@
 import type { ShipRun } from '../types'
-import { pollInbox, writeChatState, writeHello, writeState, type BridgeFs, type Command } from './bridge'
+import { fitState, pollInbox, writeChatState, writeHello, writeState, type BridgeFs, type BridgeState, type Command } from './bridge'
+import { readCodexUsage } from './codexusage'
 import { estimateUsd, stopShip, type ShipPhase } from './ship'
 import { fileUsageSink } from './orch'
 import { approvePlan, budgetProtocolLine, rejectPlan, steerAgent, type OrchHost } from './orch'
@@ -35,10 +36,21 @@ function officeFs(h: OfficeBridgeHost): BridgeFs {
   }
 }
 
+/** Codex usage, read from its session log at most once a minute and kept in $.store 'codexUsage' (the Usage tab reads it there). */
+async function codexUsageCached(h: OfficeBridgeHost, home: string) {
+  const now = await h.clock.now()
+  const cached = (await h.store.get('codexUsage')) as { at: number; value: Awaited<ReturnType<typeof readCodexUsage>> } | undefined
+  if (cached && now - cached.at < 60_000) return cached.value
+  const value = await readCodexUsage(h.fs, home).catch(() => null)
+  await h.store.set('codexUsage', { at: now, value })
+  return value
+}
+
 /** Every 2 s: write state.json when something changed, then run the app's inbox commands. Never throws. */
 export async function officeTick(h: OfficeBridgeHost) {
   try {
-    const dir = `${await homeOf(h)}/.claude/boards/office`
+    const home = await homeOf(h)
+    const dir = `${home}/.claude/boards/office`
     const fs = officeFs(h)
     const board = await h.st.board.get()
     const ship = await h.ship.get()
@@ -47,6 +59,7 @@ export async function officeTick(h: OfficeBridgeHost) {
       board: items.map(i => ({ id: i.id, title: i.title, status: i.status, tier: i.tier, ...(i.role ? { role: i.role } : {}), ...(i.owner ? { owner: i.owner } : {}) })),
       phase: ship?.phase ?? board?.state ?? 'idle',
       budget: (await budgetProtocolLine(h)) ?? '',
+      codex: await codexUsageCached(h, home),
       workers: items.filter(i => i.status === 'doing' && i.owner).map(i => ({ id: i.owner as string, label: i.role ?? `${i.tier} worker`, item: i.id, status: i.status })),
       ...(board !== null && board.state === 'proposed'
         ? { plan: { goal: board.goal, items: items.map(i => ({ id: i.id, title: i.title, tier: i.tier, size: i.size ?? 'M' })), estimateUsd: estimateUsd(items) } }
@@ -58,12 +71,21 @@ export async function officeTick(h: OfficeBridgeHost) {
     // only a chat with a board or a /ship run writes, so idle chats do not blank the app
     if ((board !== null || ship !== null) && (await h.store.get('officeKey')) !== key) {
       const at = await h.clock.now()
-      await writeState(fs, dir, { at, ...input })
+      // Add the field to the serialized state before the bridge renames its temp file.
+      const stateFs: BridgeFs = {
+        ...fs,
+        write: (path, data) => {
+          if (!/\/state(?:-[\w-]+)?\.json\.tmp$/.test(path)) return fs.write(path, data)
+          const state = { ...(JSON.parse(data) as BridgeState), codex: input.codex }
+          return fs.write(path, fitState(state))
+        },
+      }
+      await writeState(stateFs, dir, { at, ...input })
       try {
         const log = await (await fileUsageSink(h)).read()
         const rows = (m: Record<string, { tokens: number; usd: number }>) => Object.entries(m ?? {}).map(([name, e]) => ({ name, input: e.tokens, output: 0, usd: e.usd }))
         const usage = { byAgent: rows(log.byAgent), byPhase: rows(log.byPhase as Record<string, { tokens: number; usd: number }>) }
-        await writeChatState(fs, dir, (await h.session.id()).replace(/[^A-Za-z0-9_-]/g, ''), await h.session.cwd(), { at, ...input, usage } as never)
+        await writeChatState(stateFs, dir, (await h.session.id()).replace(/[^A-Za-z0-9_-]/g, ''), await h.session.cwd(), { at, ...input, usage } as never)
       } catch (err) {
         // per-chat file is extra; state.json above is the fallback. Keep the reason where it can be read.
         await fs.write(`${dir}/chat-state-error.txt`, String(err).slice(0, 500)).catch(() => undefined)
