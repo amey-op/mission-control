@@ -1,6 +1,7 @@
 import type { ShipRun } from '../types'
 import { fitState, pollInbox, writeChatState, writeHello, writeState, type BridgeFs, type BridgeState, type Command } from './bridge'
 import { readCodexUsage } from './codexusage'
+import { castOf, CHARACTERS } from './office/people'
 import { estimateUsd, stopShip, type ShipPhase } from './ship'
 import { fileUsageSink } from './orch'
 import { approvePlan, budgetProtocolLine, rejectPlan, steerAgent, type OrchHost } from './orch'
@@ -55,12 +56,19 @@ export async function officeTick(h: OfficeBridgeHost) {
     const board = await h.st.board.get()
     const ship = await h.ship.get()
     const items = board?.items ?? []
+    const cast = castOf(items)
+    const workers = items.flatMap(i => {
+      if (!i.owner || (i.status !== 'doing' && i.status !== 'review' && i.status !== 'done')) return []
+      const role = i.role ?? 'builder'
+      const name = CHARACTERS[cast.get(i.id) ?? role]
+      return [{ id: i.owner, label: `${name} (${role})`, item: i.id, status: i.status }]
+    })
     const input = {
       board: items.map(i => ({ id: i.id, title: i.title, status: i.status, tier: i.tier, ...(i.role ? { role: i.role } : {}), ...(i.owner ? { owner: i.owner } : {}) })),
       phase: ship?.phase ?? board?.state ?? 'idle',
       budget: (await budgetProtocolLine(h)) ?? '',
       codex: await codexUsageCached(h, home),
-      workers: items.filter(i => i.status === 'doing' && i.owner).map(i => ({ id: i.owner as string, label: i.role ?? `${i.tier} worker`, item: i.id, status: i.status })),
+      workers,
       ...(board !== null && board.state === 'proposed'
         ? { plan: { goal: board.goal, items: items.map(i => ({ id: i.id, title: i.title, tier: i.tier, size: i.size ?? 'M' })), estimateUsd: estimateUsd(items) } }
         : {}),
@@ -71,12 +79,12 @@ export async function officeTick(h: OfficeBridgeHost) {
     // only a chat with a board or a /ship run writes, so idle chats do not blank the app
     if ((board !== null || ship !== null) && (await h.store.get('officeKey')) !== key) {
       const at = await h.clock.now()
-      // Add the field to the serialized state before the bridge renames its temp file.
+      // Preserve Office-specific fields before the bridge renames its temp file.
       const stateFs: BridgeFs = {
         ...fs,
         write: (path, data) => {
           if (!/\/state(?:-[\w-]+)?\.json\.tmp$/.test(path)) return fs.write(path, data)
-          const state = { ...(JSON.parse(data) as BridgeState), codex: input.codex }
+          const state = { ...(JSON.parse(data) as BridgeState), codex: input.codex, workers }
           return fs.write(path, fitState(state))
         },
       }
