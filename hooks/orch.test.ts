@@ -4,7 +4,7 @@ import type { Board, Item } from '../types'
 import { type Budget, type LaterItem, type Reading, startBudget } from './budget'
 import { type UsageLog, emptyUsageLog, spentSince } from './usage'
 import { projectKeepsOrchestrate } from './shared'
-import { AUTO_APPROVE_MS, agentTagFor, type OrchHost, approvePlan, budgetAllowsAuto, budgetProtocolLine, dispatchWithBudget, onMeasure, recordTurnUsage, runBudgetCommand, endOrchestration, maybeWake, rejectPlan, resetWake, scheduleAutoApprove, steerAgent } from './orch'
+import { AUTO_APPROVE_MS, agentTagFor, type OrchHost, approvePlan, budgetAllowsAuto, budgetProtocolLine, dispatchWithBudget, onMeasure, recordTurnUsage, runBudgetCommand, endOrchestration, maybeWake, rejectPlan, resetWake, scheduleAutoApprove, startWorker, steerAgent } from './orch'
 
 const item = (over: Partial<Item> = {}): Item =>
   ({ id: 'a', title: 't', goal: 'g', files: ['x.ts'], deps: [], tier: 'sonnet', size: 'S', check: 'c', status: 'review', rework: 0, notes: '', ...over }) as Item
@@ -98,7 +98,7 @@ const rd = (five: number, reset = T0 + 3 * H): Reading => [{ kind: 'five_hour', 
 
 function budgeted(board: Board, reading: Reading, now = T0) {
   const base = fake(board)
-  const spawns: { subagentType?: string; model?: string }[] = []
+  const spawns: { prompt: string; subagentType?: string; model?: string }[] = []
   const cell = <T>(v: T) => {
     const c = { v, get: async () => c.v, set: async (f: (x: T) => T) => (c.v = f(c.v)) }
     return c
@@ -107,12 +107,23 @@ function budgeted(board: Board, reading: Reading, now = T0) {
   const h = base.h as unknown as Record<string, any>
   h.bud = bud
   h.clock.now = async () => now
-  h.agent = { spawn: async (a: { subagentType?: string; model?: string }) => (spawns.push(a), { agentId: 'ag', model: a.model }) }
+  h.agent = { spawn: async (a: (typeof spawns)[number]) => (spawns.push(a), { agentId: 'ag', model: a.model }) }
   h.ui.toast = (m: string) => void base.log.soon.push(`toast:${m}`)
   return { ...base, h: base.h, bud, spawns }
 }
 const todo = (over: Partial<Item> = {}): Board => ({ goal: 'g', state: 'approved', createdAt: 5, workdir: 'C:/w', items: [item({ status: 'todo', ...over })] })
 const ok = () => null
+
+test('Sonnet and Codex worker briefs require browser evidence for visible work', async () => {
+  for (const tier of ['sonnet', 'codex'] as const) {
+    const { h, spawns } = budgeted(todo({ tier, files: ['index.html'] }), rd(2))
+    await startWorker(h, 'a')
+    const brief = spawns[0]?.prompt.split('\n\nCodex runner:')[0]
+    expect(brief).toContain('For visible work, open the page in a browser at viewport widths of 390 px and 1280 px.')
+    expect(brief).toContain('In HANDOFF checks, report the measured scrollWidth vs innerWidth and what you saw at each width.')
+    expect(brief).toContain('A visual check claim without this evidence counts as unchecked.')
+  }
+})
 
 test('budget stop denies dispatch and parks the asked items as todo with a later note', async () => {
   const { h, bud, state } = budgeted(todo(), rd(10))

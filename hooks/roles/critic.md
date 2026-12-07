@@ -16,7 +16,9 @@ Rules:
 - Flag any AI credit or attribution text as a defect.
 - 8 or higher means the goal and check are met with at most minor defects. Below 6 is always rework.
 
-Output format, at most 150 words, exactly these three parts in order:
+For a score-only rework pass, follow the method on the updated hand-off and return only the line `SCORE n/10`.
+
+For a regular review, return exactly these three parts in order, at most 150 words:
 
 SCORE n/10
 DEFECTS

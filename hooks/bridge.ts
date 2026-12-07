@@ -26,6 +26,7 @@ export type BridgeInput = {
   board: BridgeItem[]
   phase?: string
   budget?: string
+  runSpentUsd?: number
   workers?: BridgeWorker[]
   memos?: BridgeMemo[]
   notes?: string[]
@@ -35,9 +36,9 @@ export type BridgeInput = {
   usage?: BridgeUsage
   ledger?: BridgeLedgerRun[]
 }
-export type BridgeState = Required<Omit<BridgeInput, 'directions' | 'plan' | 'usage' | 'ledger'>> & {
+export type BridgeState = Required<Omit<BridgeInput, 'directions' | 'plan' | 'usage' | 'ledger' | 'runSpentUsd'>> & {
   seq: number
-} & Pick<BridgeInput, 'directions' | 'plan' | 'usage' | 'ledger'>
+} & Pick<BridgeInput, 'directions' | 'plan' | 'usage' | 'ledger' | 'runSpentUsd'>
 
 const join = (dir: string, name: string) => `${dir.replace(/[\\/]+$/, '')}/${name}`
 const bytes = (s: string) => new TextEncoder().encode(s).length
@@ -70,13 +71,14 @@ export function buildState(seq: number, input: BridgeInput): BridgeState {
     }
   }
   if (input.usage) extra.usage = trimUsage(input.usage)
+  if (input.runSpentUsd !== undefined) extra.runSpentUsd = num(input.runSpentUsd)
   if (input.ledger) extra.ledger = [...input.ledger]
   return {
     ...extra,
     seq,
     at: input.at,
     board: input.board.map(item),
-    phase: input.phase ?? '',
+    phase: input.phase === 'scout' && extra.directions?.length ? 'pick' : input.phase ?? '',
     budget: input.budget ?? '',
     workers: (input.workers ?? []).map(w => ({ id: w.id, item: w.item, status: w.status })),
     memos: (input.memos ?? []).slice(-MEMO_LIMIT),
@@ -190,7 +192,7 @@ export function checkCommand(raw: unknown, expectedNonce?: string): Command | st
     if (!commandId(o.to)) return 'bad to'
     c.to = o.to
   }
-  if (o.item !== undefined) {
+  if (o.item !== undefined && !(type === 'open-chat' && o.item === null)) {
     if (!commandId(o.item)) return 'bad item'
     c.item = o.item
   }

@@ -17,7 +17,7 @@ export const CODEX_RUNNER_PROMPT =
   "1) Write the brief you were given (everything above the 'Codex runner:' line) to a file named .codex-brief-<item id>.md in the work folder. " +
   "2) Run the exact command on the 'Codex runner:' line with that file (Bash, timeout 30 minutes). " +
   '3) Delete the brief file. ' +
-  "4) If the command exited 0: run `git diff --stat` (read-only) and the item's check if it is a quick command, then reply with the HANDOFF block the brief asks for, using Codex's report as the summary. " +
+  "4) If the command exited 0: run `git diff --stat` (read-only) and the item's check if it is a quick command, then reply with the HANDOFF block the brief asks for, using Codex's report as the summary and preserving any browser evidence in checks. " +
   "5) If it exited 2: reply with the HANDOFF block with status blocked and issue 'codex unavailable: <reason>' so the lead re-dispatches on sonnet. " +
   'Never run git write commands, never edit files yourself.'
 export const REVIEWER_PROMPT =
@@ -100,6 +100,7 @@ export async function startWorker(h: Host, id: string, tierOverride?: TierName):
   if (!b || !found) return `${id}: no such item.`
   const it = tierOverride ? { ...found, tier: tierOverride } : found
   let prompt = briefFor(b.goal, it, b.workdir, b.items.filter(d => it.deps.includes(d.id)))
+  prompt += '\n\nFor visible work, open the page in a browser at viewport widths of 390 px and 1280 px. In HANDOFF checks, report the measured scrollWidth vs innerWidth and what you saw at each width. A visual check claim without this evidence counts as unchecked.'
   if (it.tier === 'codex') {
     const pluginRoot = (h as { pluginRoot?: string }).pluginRoot ?? '.'
     prompt += `\n\nCodex runner: node "${pluginRoot}/scripts/codex.js" run "${b.workdir}" <brief file>`
