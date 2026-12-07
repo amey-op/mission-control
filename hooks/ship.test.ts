@@ -56,7 +56,10 @@ test('stop denies dispatch and messages every running worker', async () => {
 
 test('estimate and auto-approve both ways and with no limit', () => {
   expect(estimateUsd([])).toBe(0)
-  expect(Math.round(estimateUsd([{ tier: 'haiku', size: 'S' }, { tier: 'sonnet', size: 'M' }, { tier: 'inline', size: 'L' }]) * 100)).toBe(170)
+  expect(Math.round(estimateUsd([{ tier: 'haiku', size: 'S' }, { tier: 'sonnet', size: 'M' }, { tier: 'inline', size: 'L' }], { lead: false }) * 100)).toBe(170)
+  // the habits run: codex M build + sonnet S polish cost $9.51 in all; the estimate lands within 30%
+  const habits = estimateUsd([{ tier: 'codex', size: 'M' }, { tier: 'sonnet', size: 'S' }])
+  expect(Math.abs(habits - 9.51) / 9.51 < 0.3).toBe(true)
   expect(autoApprove(1, 0.42)).toBe(true)
   expect(autoApprove(1, 1)).toBe(false)
   expect(autoApprove(0.1, 0.42)).toBe(false)

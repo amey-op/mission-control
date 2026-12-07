@@ -7,13 +7,50 @@ const d = (n: number, name: string, palette: string, layout: string) =>
 
 const THREE = d(1, 'Paper', 'cream and ink', 'single column') + d(2, 'Neon', 'black and lime', 'grid') + d(3, 'Dusk', 'plum and peach', 'split')
 
+const STAMPED_LAYOUT = 'One narrow index card with ruled rows.'
+const SCOUT_BLOCK = `DIRECTION 1
+name: Stamped Ledger
+concept: A paper punch-card habit log.
+palette: #F2E8D0 background, #1F1B16 ink
+type: Special Elite display, IBM Plex Mono body
+layout: ${STAMPED_LAYOUT}
+avoid: centred hero; gradients`
+const SCOUT_THREE = [
+  SCOUT_BLOCK,
+  SCOUT_BLOCK.replace('DIRECTION 1', 'DIRECTION 2').replace('Stamped Ledger', 'Pocket Almanac').replace(STAMPED_LAYOUT, 'Two facing pages.'),
+  SCOUT_BLOCK.replace('DIRECTION 1', 'DIRECTION 3').replace('Stamped Ledger', 'Punch Clock').replace(STAMPED_LAYOUT, 'A wall of time cards.'),
+].join('\n\n')
+
 test('parses exactly three', () => {
-  const r = parseDirections(THREE)
+  const r = parseDirections(THREE.replace('DIRECTION 1: Paper', '1: Paper\nname: Other'))
   expect(r.ok).toBe(true)
   if (r.ok) {
     expect(r.directions.map(x => x.name)).toEqual(['Paper', 'Neon', 'Dusk'])
     expect(r.directions[1]).toEqual({ name: 'Neon', concept: 'concept 2', palette: 'black and lime', type: 'serif 2', layout: 'grid' })
   }
+})
+
+test('parses scout fields and ignores extra fields and their continuation lines', () => {
+  const text = SCOUT_THREE.replace('\nlayout: A wall', '\nnotes: optional\n  more notes\nlayout: A wall')
+  const r = parseDirections(`${text}\n  shadows`)
+  expect(r.ok).toBe(true)
+  if (r.ok) {
+    expect(r.directions.map(x => x.name)).toEqual(['Stamped Ledger', 'Pocket Almanac', 'Punch Clock'])
+    expect(r.directions.map(x => x.layout)).toEqual([STAMPED_LAYOUT, 'Two facing pages.', 'A wall of time cards.'])
+    expect(r.directions[2]?.type).toBe('Special Elite display, IBM Plex Mono body')
+    expect(r.directions[0]).toEqual({
+      name: 'Stamped Ledger',
+      concept: 'A paper punch-card habit log.',
+      palette: '#F2E8D0 background, #1F1B16 ink',
+      type: 'Special Elite display, IBM Plex Mono body',
+      layout: STAMPED_LAYOUT,
+    })
+  }
+})
+
+test('parses Markdown scout headings', () => {
+  expect(parseDirections(SCOUT_THREE.replace('DIRECTION 1', '## Direction 1').replace('DIRECTION 2', '**DIRECTION 2**')))
+    .toEqual(parseDirections(SCOUT_THREE))
 })
 
 test('rejects wrong count and missing fields', () => {

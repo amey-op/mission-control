@@ -8,9 +8,7 @@ If the arguments are only the word "stop", reply in one line that the /ship run 
 
 Otherwise, first load mcp__mission-control__ship_start with ToolSearch and call it with args set to the arguments exactly as given (it records the run and turns Orchestrate on if that has not happened yet). Then the goal is the arguments without a leading "$<number>" (that number is the auto-approve limit, which Mission Control already recorded). Keep messages short and do not re-read files you already read.
 
-Step 1, scout. In ONE message start two agents in parallel with the Agent tool and wait for both:
-1. subagent_type "mission-control:scout", description "scout": give it the goal. It answers with exactly three DIRECTION blocks (name, concept, palette, type, layout) and an avoid-list. If the goal is not visual it gives three approaches.
-2. subagent_type "Explore", model "haiku", description "scout-files": "Answer in 150 words or fewer. Read only, change nothing. List the files and folders likely to be touched, one line each on why, and the main risks."
+Step 1, scout. Start ONE agent with the Agent tool and wait for it: subagent_type "mission-control:scout", description "scout": give it the goal and the target folder. It answers with exactly three DIRECTION blocks (name, concept, palette, type, layout, avoid) and a FILES block (files likely to be touched, and the main risks). If the goal is not visual it gives three approaches. Start no other agent for this step.
 If ship_start said the run already started, do not start the scout again: carry on from where the run is.
 Then show the user the three directions in a short numbered list and say they can pick one in the Office app (Run tab) or reply with its number. End your turn there and wait. Do not pick for them, do not default to direction 1 and do not use AskUserQuestion. Go on to step 2 only when a message says which direction was picked (from the user or from the Office app).
 
