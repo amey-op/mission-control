@@ -1,7 +1,7 @@
 import { memoToolSpec } from './memo'
 
 import type { Board, Item, ShipRun, TierName } from '../types'
-import { NO_AI_CREDIT, ROLES, TIERS, approvedText, briefFor, reviewBriefFor, tierModel, estimateSavings, parallelism, validatePlan, reviewWake } from './board'
+import { HANDOFF_CAP, NO_AI_CREDIT, ROLES, TIERS, approvedText, briefFor, reviewBriefFor, tierModel, estimateSavings, parallelism, validatePlan, reviewWake } from './board'
 import { emptyTokens, fmtDuration, fmtUsd } from './lib'
 import { type Cell, type Host, finishCurrentTask, homeOf, projectKeepsOrchestrate } from './shared'
 import { type Budget, type LaterItem, type Reading, budgetLine, dueItems, fits, observe, pace, park, parseBudget, remainingPoints, startBudget, tierFor, unpark } from './budget'
@@ -15,10 +15,9 @@ export const WORKER_PROMPT =
 export const CODEX_RUNNER_PROMPT =
   'You are a Mission Control runner. You do not write code yourself. ' +
   "1) Write the brief you were given (everything above the 'Codex runner:' line) to a file named .codex-brief-<item id>.md in the work folder. " +
-  "2) Run the exact command on the 'Codex runner:' line with that file (Bash, timeout 30 minutes). " +
-  '3) Delete the brief file. ' +
-  "4) If the command exited 0: run `git diff --stat` (read-only) and the item's check if it is a quick command, then reply with the HANDOFF block the brief asks for, using Codex's report as the summary and preserving any browser evidence in checks. " +
-  "5) If it exited 2: reply with the HANDOFF block with status blocked and issue 'codex unavailable: <reason>' so the lead re-dispatches on sonnet. " +
+  "2) Follow the detached launch and wait instructions below the 'Codex runner:' line. " +
+  '3) Delete the brief file after the run reaches done or failed. ' +
+  "4) On done, run `git diff --stat` (read-only) and the item's check if it is a quick command. Preserve any browser evidence in checks. " +
   'Never run git write commands, never edit files yourself.'
 export const REVIEWER_PROMPT =
   'You are a clean-context reviewer. You get an item goal, its acceptance check and the worker handoff. Verify by evidence: read the changed files or diff, run the acceptance check if it is cheap. Reply with "VERDICT: accept" or "VERDICT: rework" and at most 80 words of reasons. Do not fix anything yourself. ' + NO_AI_CREDIT
@@ -99,11 +98,18 @@ export async function startWorker(h: Host, id: string, tierOverride?: TierName):
   const found = b?.items.find(i => i.id === id)
   if (!b || !found) return `${id}: no such item.`
   const it = tierOverride ? { ...found, tier: tierOverride } : found
-  let prompt = briefFor(b.goal, it, b.workdir, b.items.filter(d => it.deps.includes(d.id)))
+  const longNotes = it.notes.length > HANDOFF_CAP
+  let prompt = briefFor(b.goal, longNotes ? { ...it, notes: '' } : it, b.workdir, b.items.filter(d => it.deps.includes(d.id)))
+  if (longNotes) prompt += `\n\nEarlier review notes to address: ${it.notes}`
   prompt += '\n\nFor visible work, open the page in a browser at viewport widths of 390 px and 1280 px. In HANDOFF checks, report the measured scrollWidth vs innerWidth and what you saw at each width. A visual check claim without this evidence counts as unchecked.'
   if (it.tier === 'codex') {
     const pluginRoot = (h as { pluginRoot?: string }).pluginRoot ?? '.'
-    prompt += `\n\nCodex runner: node "${pluginRoot}/scripts/codex.js" run "${b.workdir}" <brief file>`
+    const script = `"${pluginRoot}/scripts/codex.js"`
+    prompt += `\n\nCodex runner: node ${script} run "${b.workdir}" ".codex-brief-${it.id}.md" --detach\n` +
+      `Then call node ${script} wait "<statusFile>" 540 using the statusFile path returned by the launch. Set the Bash timeout to 600000 ms. ` +
+      'Call wait repeatedly until the status is done or failed. Never hand off while the status is running. ' +
+      "Then give the HANDOFF with Codex's lastReport and exitCode. On failed, include 'codex unavailable' with the error in issues so the lead can redispatch on Sonnet. " +
+      "If the launch fails before returning a statusFile, give the HANDOFF with 'codex unavailable' and the launch error."
   }
   const out = await h.agent.spawn({
     prompt,
@@ -146,7 +152,7 @@ export async function dispatchWithBudget(h: OrchHost, ids: string[], canStartFn:
     let queue = await bud.later.get()
     for (const id of asked) queue = park(queue, id, 'budget', b, now)
     await bud.later.set(() => queue)
-    for (const id of asked) await setItem(h, id, x => ({ ...x, notes: LATER_NOTE }))
+    for (const id of asked) await setItem(h, id, x => x.notes ? x : { ...x, notes: LATER_NOTE })
     return { deny: `Budget reached (${budgetLine(b, reading, undefined, undefined, now)}), so nothing is started now.${asked.length > 0 ? ` Parked for later: ${asked.join(', ')}; they stay todo and run when the windows reset.` : ''} Stop and wait.` }
   }
   const lines: string[] = []
@@ -244,11 +250,11 @@ export function runIdFor(b: Board | null, ship: (Pick<ShipRun, 'goal'> & { start
 }
 
 
-export async function maybeWake(h: OrchHost) {
+export async function maybeWake(h: OrchHost, include: (item: Item) => boolean = () => true) {
   const b = await h.st.board.get()
   if (b === null || b.state !== 'approved') return
   // each hand-off is reviewed as soon as it lands, while the other workers keep going
-  const wake = reviewWake(b.items, await h.wakeAck.get())
+  const wake = reviewWake(b.items.filter(i => i.status !== 'review' || include(i)), await h.wakeAck.get())
   if (wake === null) return
   await h.wakeAck.set(wake.sig)
   h.submitSoon(wake.text)

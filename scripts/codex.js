@@ -1,14 +1,17 @@
 // Run one coding task on Codex (the lead's grunt-work worker) and report the result and the Codex plan usage.
 // Usage:
 //   node scripts/codex.js usage                       -> Codex 5h and weekly usage from the newest session log
-//   node scripts/codex.js run <dir> <briefFile>       -> runs `codex exec` in <dir> with the brief, prints the
-//                                                        final message, tokens and usage as JSON
+//   node scripts/codex.js run <dir> <briefFile> [--detach]
+//   node scripts/codex.js wait <statusFile> [seconds] -> prints the status, waiting up to 540 seconds
+// A detached run writes .codex-status-<item>.json in <dir>, using .codex-brief-<item>.md as the brief name.
 // The brief must say: exact files, what done looks like, no git. Codex runs in its workspace-write sandbox
 // (writes only inside <dir>) with approvals off. Exit code 2 = Codex is over its limit or failed: do the work in Claude.
-const { spawnSync } = require('child_process')
+const { spawn } = require('child_process')
 const fs = require('fs')
 const path = require('path')
 const os = require('os')
+const { createInterface } = require('readline')
+const { setTimeout: delay } = require('timers/promises')
 
 const EXE = process.env.CODEX_EXE ||
   'C:/Program Files/WindowsApps/OpenAI.Codex_26.1201.5006.0_x64__2p2nqsd0c76g0/app/resources/codex.exe'
@@ -49,32 +52,109 @@ function usage() {
   }
 }
 
-const [cmd, dir, briefFile] = process.argv.slice(2)
-if (cmd === 'usage') {
-  console.log(JSON.stringify(usage()))
-  process.exit(0)
+function writeStatus(file, status) {
+  // Replace the status atomically so wait never reads a partially written report.
+  const tmp = `${file}.${process.pid}.tmp`
+  fs.writeFileSync(tmp, JSON.stringify(status))
+  fs.renameSync(tmp, file)
 }
-if (cmd !== 'run' || !dir || !briefFile) {
-  console.error('usage: node scripts/codex.js usage | run <dir> <briefFile>')
-  process.exit(1)
+
+async function waitForStatus(file, seconds) {
+  const deadline = performance.now() + seconds * 1000
+  for (;;) {
+    const status = JSON.parse(fs.readFileSync(file, 'utf8'))
+    const remaining = deadline - performance.now()
+    if (status.status !== 'running' || remaining <= 0) return status
+    await delay(Math.min(500, remaining))
+  }
 }
-const before = usage()
-if (before && !before.ok) {
-  console.log(JSON.stringify({ ok: false, reason: 'codex over limit', usage: before }))
-  process.exit(2)
-}
-const brief = fs.readFileSync(briefFile, 'utf8') + '\n\nRules: do not run git. Edit only the files named. End with a short report: files changed, checks run.'
-const res = spawnSync(EXE, ['exec', '--json', '-m', MODEL, '-s', 'workspace-write', '-c', 'approval_policy="never"',
-  '--skip-git-repo-check', '-C', dir, '-'], { input: brief, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 30 * 60_000 })
-let message = '', tokens = null, error = null
-for (const line of String(res.stdout || '').split('\n')) {
+
+async function runCodex(dir, briefFile, onReport) {
+  const before = usage()
+  if (before && !before.ok) {
+    return { exitCode: null, report: { ok: false, reason: 'codex over limit', usage: before } }
+  }
+  const brief = fs.readFileSync(briefFile, 'utf8') + '\n\nRules: do not run git. Edit only the files named. End with a short report: files changed, checks run.'
+  const child = spawn(EXE, ['exec', '--json', '-m', MODEL, '-s', 'workspace-write', '-c', 'approval_policy="never"',
+    '--skip-git-repo-check', '-C', dir, '-'], { timeout: 30 * 60_000, windowsHide: true })
+  let message = '', tokens = null, error = null, stderr = ''
+  child.on('error', err => { error = err.message })
+  child.stdin.on('error', err => { if (err.code !== 'EPIPE') error = err.message })
+  child.stderr.setEncoding('utf8').on('data', chunk => { stderr = (stderr + chunk).slice(-500) })
+  const closed = new Promise(resolve => child.once('close', (code, signal) => resolve({ code, signal })))
+  child.stdin.end(brief)
+
   try {
-    const d = JSON.parse(line)
-    if (d.type === 'item.completed' && d.item?.type === 'agent_message') message = d.item.text
-    if (d.type === 'turn.completed') tokens = d.usage
-    if (d.type === 'error' || d.type === 'turn.failed') error = JSON.stringify(d).slice(0, 500)
-  } catch {}
+    for await (const line of createInterface({ input: child.stdout, crlfDelay: Infinity })) {
+      let d
+      try { d = JSON.parse(line) } catch { continue }
+      if (d?.type === 'item.completed' && d.item?.type === 'agent_message') {
+        message = d.item.text
+        onReport?.(message)
+      }
+      if (d?.type === 'turn.completed') tokens = d.usage
+      if (d?.type === 'error' || d?.type === 'turn.failed') error = JSON.stringify(d).slice(0, 500)
+    }
+  } catch (err) {
+    error = err.message
+    child.stdout.resume()
+  }
+  const { code, signal } = await closed
+  const ok = code === 0 && !error
+  return { exitCode: code, report: { ok, message, tokens, error: error || (ok ? null : stderr || `Codex exited with ${signal || code}`) } }
 }
-const ok = res.status === 0 && !error
-console.log(JSON.stringify({ ok, message, tokens, error: error || (res.status !== 0 ? String(res.stderr || '').slice(-500) : null), usage: usage() }))
-process.exit(ok ? 0 : 2)
+
+async function main([cmd, arg, briefFile, mode, file]) {
+  if (cmd === 'usage') return console.log(JSON.stringify(usage()))
+  if (cmd === 'wait' && arg && !mode) {
+    const seconds = briefFile === undefined ? 540 : Number(briefFile)
+    if (!Number.isFinite(seconds) || seconds < 0 || seconds > 540) throw new Error('wait seconds must be between 0 and 540')
+    return console.log(JSON.stringify(await waitForStatus(arg, seconds)))
+  }
+  if (cmd !== 'run' || !arg || !briefFile || (mode && mode !== '--detach' && !(mode === '--detached-worker' && file))) {
+    throw new Error('usage: node scripts/codex.js usage | run <dir> <briefFile> [--detach] | wait <statusFile> [seconds<=540]')
+  }
+
+  const dir = path.resolve(arg)
+  const running = { status: 'running', exitCode: null, lastReport: '' }
+  if (mode === '--detach') {
+    const item = path.parse(briefFile).name.replace(/^\.codex-brief-/, '')
+    const statusFile = path.join(dir, `.codex-status-${item}.json`)
+    writeStatus(statusFile, running)
+    const worker = spawn(process.execPath, [__filename, 'run', dir, path.resolve(briefFile), '--detached-worker', statusFile], {
+      detached: true, stdio: 'ignore', windowsHide: true,
+    })
+    try {
+      await new Promise((resolve, reject) => {
+        worker.once('spawn', resolve)
+        worker.once('error', reject)
+      })
+      worker.unref()
+    } catch (err) {
+      writeStatus(statusFile, { ...running, status: 'failed', error: err.message })
+    }
+    return console.log(JSON.stringify({ statusFile }))
+  }
+
+  if (mode === '--detached-worker') {
+    try {
+      const { exitCode, report } = await runCodex(dir, briefFile, lastReport => {
+        running.lastReport = lastReport
+        writeStatus(file, running)
+      })
+      writeStatus(file, { ...running, status: report.ok ? 'done' : 'failed', exitCode, error: report.reason || report.error })
+    } catch (err) {
+      writeStatus(file, { ...running, status: 'failed', error: err.message })
+    }
+    return
+  }
+
+  const { report } = await runCodex(dir, briefFile)
+  console.log(JSON.stringify({ ...report, usage: report.usage ?? usage() }))
+  process.exitCode = report.ok ? 0 : 2
+}
+
+main(process.argv.slice(2)).catch(err => {
+  console.error(err.message)
+  process.exitCode = 1
+})
