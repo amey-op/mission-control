@@ -98,8 +98,18 @@ const USD_PER_ITEM: Record<TierName, Record<'S' | 'M' | 'L', number>> = {
   inline: { S: 0, M: 0, L: 0 },
 }
 
-export const estimateUsd = (items: readonly Pick<Item, 'tier' | 'size'>[]): number =>
-  items.reduce((sum, i) => sum + (USD_PER_ITEM[i.tier]?.[i.size] ?? USD_PER_ITEM.sonnet.M), 0)
+/** The lead chat's own share of a run: planning, waking for each hand-off, reviews, scout and critic.
+ *  Measured 2026-12-07 on /mc-ship habits (2 items, codex build + sonnet polish, both reworked once):
+ *  $9.51 total, of which the lead $7.81 and scout/critic/explore $0.25; the workers alone were $1.45. */
+export const LEAD_BASE_USD = 4
+export const LEAD_PER_ITEM_USD = 1.75
+
+/** A run's estimate: the workers by tier and size, plus the lead's share unless `lead` is false. */
+export const estimateUsd = (items: readonly Pick<Item, 'tier' | 'size'>[], opts: { lead?: boolean } = {}): number => {
+  const workers = items.reduce((sum, i) => sum + (USD_PER_ITEM[i.tier]?.[i.size] ?? USD_PER_ITEM.sonnet.M), 0)
+  if (opts.lead === false || items.length === 0) return workers
+  return workers + LEAD_BASE_USD + LEAD_PER_ITEM_USD * items.length
+}
 
 /** True only when the user set a limit and the estimate is under it. */
 export const autoApprove = (limitUsd: number | undefined, estimate: number): boolean =>

@@ -6,7 +6,7 @@ export type ParseResult = { ok: true; directions: Direction[] } | { ok: false; e
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9#]+/g, ' ').trim()
 
-/** Parse blocks headed 'DIRECTION n: name' (or 'n. name') with Concept/Palette/Type/Layout lines.
+/** Parse blocks headed 'DIRECTION n' with a Name field, or headings with an inline name.
  *  Needs exactly 3 complete, distinct directions. */
 export function parseDirections(text: string): ParseResult {
   const src = typeof text === 'string' ? text : ''
@@ -16,13 +16,16 @@ export function parseDirections(text: string): ParseResult {
   for (const raw of src.split(/\r?\n/)) {
     const line = raw.trim()
     const h = /^(?:#+\s*)?(?:direction\s*)?(\d+)\s*[:.)\-]\s*(.+)$/i.exec(line)
-    const f = /^(?:[-*]\s*)?\**(concept|palette|type|typography|layout)\**\s*[:\-]\s*(.*)$/i.exec(line)
+    const standalone = /^(?:#+\s*)?(?:\*\*direction\s+\d+\*\*|direction\s+\d+)$/i.test(line)
+    const f = /^(?:[-*]\s*)?\**(name|concept|palette|type|typography|layout)\**\s*[:\-]\s*(.*)$/i.exec(line)
     if (f && cur) {
       key = f[1]!.toLowerCase().replace('typography', 'type')
       cur.fields[key] = f[2]!.trim()
-    } else if (h) {
-      cur = { name: h[2]!.replace(/[*#]/g, '').trim(), fields: {} }
+    } else if (h || standalone) {
+      cur = { name: h?.[2]?.replace(/[*#]/g, '').trim() ?? '', fields: {} }
       blocks.push(cur)
+      key = ''
+    } else if (/^(?:[-*]\s*)?\**[a-z][\w -]*\**\s*:/i.test(line)) {
       key = ''
     } else if (cur && key && line) {
       cur.fields[key] += ' ' + line
@@ -30,11 +33,12 @@ export function parseDirections(text: string): ParseResult {
   }
   const out: Direction[] = []
   for (const b of blocks) {
-    const { concept, palette, type, layout } = b.fields
-    if (!b.name || !concept || !palette || !type || !layout) {
-      return { ok: false, error: `direction "${b.name || '?'}" is missing a field` }
+    const { name: fieldName, concept, palette, type, layout } = b.fields
+    const name = b.name || fieldName
+    if (!name || !concept || !palette || !type || !layout) {
+      return { ok: false, error: `direction "${name || '?'}" is missing a field` }
     }
-    out.push({ name: b.name, concept, palette, type, layout })
+    out.push({ name, concept, palette, type, layout })
   }
   if (out.length !== 3) return { ok: false, error: `expected 3 directions, got ${out.length}` }
   const dup = findDuplicate(out)
