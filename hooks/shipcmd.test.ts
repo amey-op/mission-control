@@ -1,7 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 
-import type { ShipRun } from '../types'
-import { shipStartCommand } from './shipcmd'
+import type { Board, ShipRun } from '../types'
+import { applyAgentDone, normalizeItems } from './board'
+import { finishShipCritic, shipStartCommand, shipWorkerReview, type ShipCommandHost, type ShipPlanRun } from './shipcmd'
 
 test('a second ship_start for a live run says not to start another scout', async () => {
   let run: ShipRun | null = { goal: 'timer', phase: 'scout', scouts: {} }
@@ -11,4 +12,97 @@ test('a second ship_start for a live run says not to start another scout', async
   expect(run?.toolStarted).toBe(true)
   const second = await shipStartCommand(h, { args: 'timer' })
   expect(second.result).toContain('Do NOT start the scout again')
+})
+
+function reviewHarness(ship: ShipPlanRun | null, file = 'index.html') {
+  let board: Board | null = {
+    goal: 'timer', state: 'approved', createdAt: 10, workdir: '/timer',
+    items: normalizeItems([{ id: 'build', title: 'Timer', goal: 'Open http://localhost:3000. Use a blue palette.', files: [file], check: 'npm test' }], 10),
+  }
+  let wakeAck = ''
+  const wakes: string[] = []
+  const spawns: { subagentType: string; prompt: string }[] = []
+  const h = {
+    ship: { get: async () => ship, set: async (f: (r: ShipRun | null) => ShipRun | null) => { ship = f(ship) } },
+    st: { board: { get: async () => board, set: async (f: (b: Board | null) => Board | null) => { board = f(board) } } },
+    agent: { spawn: async (args: typeof spawns[number]) => { spawns.push(args); return { agentId: `agent-${spawns.length}`, model: 'sonnet' } } },
+    clock: { now: async () => 20 },
+    wakeAck: { get: async () => wakeAck, set: async (sig: string) => { wakeAck = sig } },
+    submitSoon: (message: string) => wakes.push(message),
+  } as unknown as ShipCommandHost
+  const handoff = (owner: string, summary: string) => {
+    const b = board!
+    const items = b.items.map(i => ({ ...i, owner, status: 'doing' as const }))
+    board = { ...b, items: applyAgentDone(items, owner, `HANDOFF\nsummary: ${summary}\nchecks: npm test passed`, undefined, 20).items }
+  }
+  return { h, handoff, spawns, wakes, item: () => board!.items[0]!, phase: () => ship?.phase }
+}
+
+const building: ShipPlanRun = { goal: 'timer', phase: 'build', startedAt: 8, boardCreatedAt: 10, scouts: {} }
+
+test('visible ship hand-off waits for the critic and an 8 auto-accepts with one combined wake', async () => {
+  const { h, handoff, spawns, wakes, item, phase } = reviewHarness(building)
+  handoff('worker', 'Built the timer')
+  await Promise.all([shipWorkerReview(h, 'worker'), shipWorkerReview(h, 'worker')])
+  expect(spawns.length).toBe(1)
+  expect(spawns[0]?.subagentType).toBe('mission-control:critic')
+  expect(spawns[0]?.prompt).toContain('http://localhost:3000')
+  expect(wakes.length).toBe(0)
+
+  await finishShipCritic(h, 'agent-1', 'SCORE 8/10\nDEFECTS\nnone\nVERDICT accept')
+  await finishShipCritic(h, 'agent-1', 'SCORE 8/10\nDEFECTS\nnone\nVERDICT accept')
+  expect(item().status).toBe('done')
+  expect(phase()).toBe('integrate')
+  expect(wakes.length).toBe(1)
+  expect(wakes[0]).toContain('Critic scored 8/10. Automatically accepted.')
+  expect(wakes[0]).toContain('Built the timer')
+  expect(wakes[0]).toContain('call ship_checks')
+})
+
+test('a low score dispatches the defects once and wakes only for the fresh final score', async () => {
+  const { h, handoff, spawns, wakes, item } = reviewHarness(building)
+  handoff('worker', 'First build')
+  await shipWorkerReview(h, 'worker')
+  const review = 'SCORE 7.5/10\nDEFECTS\n1. Timer overflows on mobile\n2. Reset button clips\nVERDICT rework'
+  await Promise.all([finishShipCritic(h, 'agent-1', review), finishShipCritic(h, 'agent-1', review)])
+  expect(item().rework).toBe(1)
+  expect(item().status).toBe('doing')
+  expect(spawns[1]?.prompt).toContain('Timer overflows on mobile')
+  expect(spawns[1]?.prompt).toContain('Reset button clips')
+  expect(wakes.length).toBe(0)
+
+  handoff('agent-2', 'Updated timer')
+  await shipWorkerReview(h, 'agent-2')
+  expect(spawns[2]?.prompt).toContain('score-only')
+  await finishShipCritic(h, 'agent-3', 'SCORE 7/10')
+  expect(item().status).toBe('review')
+  expect(item().rework).toBe(1)
+  expect(spawns.length).toBe(3)
+  expect(wakes.length).toBe(1)
+  expect(wakes[0]).toContain('Critic scored 7/10. Rework used.')
+  expect(wakes[0]).toContain('Updated timer')
+})
+
+test('normal orchestration and non-visual ship hand-offs still wake the lead for manual review', async () => {
+  for (const [run, file] of [[null, 'index.html'], [{ ...building, boardCreatedAt: 9 }, 'index.html'], [building, 'logic.js']] as const) {
+    const { h, handoff, spawns, wakes, item } = reviewHarness(run, file)
+    handoff('worker', 'Ready')
+    await shipWorkerReview(h, 'worker')
+    expect(spawns.length).toBe(0)
+    expect(wakes.length).toBe(1)
+    expect(wakes[0]).toContain('new handoffs to review')
+    expect(item().status).toBe('review')
+  }
+})
+
+test('an invalid critic score leaves the hand-off for manual review', async () => {
+  const { h, handoff, spawns, wakes, item } = reviewHarness(building)
+  handoff('worker', 'Built the timer')
+  await shipWorkerReview(h, 'worker')
+  await finishShipCritic(h, 'agent-1', 'SCORE 80/10\nVERDICT accept')
+  expect(item().status).toBe('review')
+  expect(item().rework).toBe(0)
+  expect(spawns.length).toBe(1)
+  expect(wakes.length).toBe(1)
+  expect(wakes[0]).toContain('no valid score')
 })

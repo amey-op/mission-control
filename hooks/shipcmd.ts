@@ -1,7 +1,8 @@
-import type { BoardView, ShipRun, TierName } from '../types'
+import type { Board, BoardView, Item, ShipRun, TierName } from '../types'
 import { MAX_PARALLEL_WORKERS, REWORK_CAP, canStart, escalate, nextRunnable, normalizeItems, parseProjectConfig, validatePlan } from './board'
 import type { Budget, LaterItem } from './budget'
-import { budgetAllowsAuto, dispatchWithBudget, fileUsageSink, runIdFor, resetWake, runBudgetCommand, scheduleAutoApprove, setItem, type BudgetCells, type OrchHost } from './orch'
+import { parseCritic, reworkNotes, routeReview } from './critic'
+import { budgetAllowsAuto, dispatchWithBudget, fileUsageSink, maybeWake, runIdFor, resetWake, runBudgetCommand, scheduleAutoApprove, setItem, type BudgetCells, type OrchHost } from './orch'
 import { openPane, setOrchestrate, type Cell, type Host, type KeyValueStore } from './shared'
 import { autoApprove, dispatchDenied, estimateUsd, nextPhase, shipReport, shipSkillText, stopShip, typedShip, type ShipPhase } from './ship'
 import { checksResult, finishEvent } from './shipfinish'
@@ -11,8 +12,10 @@ export type BudgetStoreHost = Pick<Host, 'session'> & {
   store: KeyValueStore
 }
 
+export type ShipPlanRun = ShipRun & { boardCreatedAt?: number }
+
 export type ShipCommandHost = OrchHost & BudgetStoreHost & {
-  ship: Cell<ShipRun | null>
+  ship: Cell<ShipPlanRun | null>
   bud: BudgetCells
   budgetState: Pick<BudgetCells, 'budget' | 'later'>
   budgetFor: Cell<string>
@@ -150,7 +153,7 @@ export async function proposePlanCommand(h: ShipCommandHost, e: unknown) {
     const underUsd = autoApprove(ship.limitUsd, estimate)
     const budgetOk = await budgetAllowsAuto(h, estimate, ship.limitUsd)
     const go = !isElsewhere && underUsd && budgetOk
-    await h.ship.set(r => (r === null ? r : { ...r, phase: go ? 'build' : 'approve', estimate }))
+    await h.ship.set(r => (r === null ? r : { ...r, phase: go ? 'build' : 'approve', estimate, boardCreatedAt: at }))
     if (go) scheduleAutoApprove(h)
     shipNote = go
       ? ` /ship: estimated $${estimate.toFixed(2)}, under the $${ship.limitUsd} limit, so it is approved automatically; wait for the go message.`
@@ -182,9 +185,120 @@ export async function dispatchCommand(h: ShipCommandHost, e: unknown) {
   return { result: `${lines.join('\n')}\nNow stop and wait: the plugin will message you when workers finish.` }
 }
 
+const CRITIC_PENDING = 'Ship critic reviewing…'
+const isVisible = (item: Item) => routeReview(item) === 'critic'
+
+function isShipBuild(run: ShipPlanRun | null, board: Board | null): boolean {
+  return run?.phase === 'build' && board?.state === 'approved' && board.createdAt === run.boardCreatedAt
+}
+
+function shipReviewText(item: Item, result: string): string {
+  const handoff = item.handoff
+  return [
+    `Mission Control /ship: ${item.id} — ${result}`,
+    `Hand-off: ${handoff?.summary ?? ''} | files: ${handoff?.files ?? ''} | checks: ${handoff?.checks ?? ''} | issues: ${handoff?.issues ?? ''}`,
+  ].join('\n')
+}
+
+export async function shipWorkerReview(h: ShipCommandHost, workerId: string) {
+  const run = await h.ship.get()
+  const board = await h.st.board.get()
+  if (board === null || !isShipBuild(run, board)) return maybeWake(h)
+
+  const item = board.items.find(i => i.owner === workerId && i.status === 'review' && isVisible(i))
+  if (!item) return maybeWake(h, i => !isVisible(i))
+  let claimed = false
+  await h.st.board.set(b => b?.createdAt !== board.createdAt || b.state !== 'approved' ? b : {
+    ...b, items: b.items.map(i => {
+      if (i.id !== item.id || i.owner !== workerId || i.status !== 'review' || i.reviewNotes) return i
+      claimed = true
+      return { ...i, reviewerAgent: undefined, reviewNotes: CRITIC_PENDING }
+    }),
+  })
+  if (claimed) {
+    let agentId: string | undefined
+    let failure: string | undefined
+    try {
+      const out = await h.agent.spawn({
+        prompt: [
+          `Review only ${item.id}: ${item.title}. Project folder: ${board.workdir ?? '.'}.`,
+          `Goal, chosen direction, and how to open: ${item.goal}`,
+          `Files: ${item.files.join(', ')}. Acceptance check: ${item.check}`,
+          shipReviewText(item, 'Worker evidence'),
+          'Check the result in a browser at 390 px and 1280 px. Score below 8 if you cannot verify it in the browser or find console errors.',
+          item.rework > 0 ? 'This is the updated result after rework. Follow the score-only review format.' : '',
+        ].filter(Boolean).join('\n'),
+        description: `critic ${item.id}`,
+        subagentType: 'mission-control:critic',
+        cwd: board.workdir,
+      })
+      agentId = out.agentId
+      failure = out.deny
+    } catch (err) {
+      failure = String(err)
+    }
+    const result = `Critic could not start (${(failure ?? 'no agent ID').slice(0, 200)}).`
+    let recorded = false
+    await setItem(h, item.id, i => {
+      if (i.owner !== workerId || i.status !== 'review' || i.reviewNotes !== CRITIC_PENDING) return i
+      recorded = true
+      return agentId ? { ...i, reviewerAgent: agentId } : { ...i, reviewNotes: result }
+    })
+    if (recorded && !agentId) h.submitSoon(shipReviewText(item, `${result} Run the critic and review this item manually.`))
+  }
+}
+
+export async function finishShipCritic(h: ShipCommandHost, agentId: string, answer: string): Promise<boolean> {
+  const run = await h.ship.get()
+  const board = await h.st.board.get()
+  const item = board?.items.find(i => i.reviewerAgent === agentId && i.reviewNotes === CRITIC_PENDING)
+  if (!item) return false
+  if (!isShipBuild(run, board) || item.status !== 'review') return true
+
+  const scoreLine = /^\s*SCORE\s*[:=]?\s*(\d+(?:\.\d+)?)\s*\/\s*10[ \t]*\r?$/im.exec(answer)
+  const score = scoreLine ? Number(scoreLine[1]) : NaN
+  const valid = Number.isFinite(score) && score <= 10
+  const result = valid ? `Critic scored ${score}/10.` : 'Critic returned no valid score.'
+  const critic = parseCritic(answer)
+  const accepted = valid && score >= 8
+  const rework = valid && !accepted && item.rework < REWORK_CAP
+  const at = await h.clock.now()
+  let settled = false
+  await setItem(h, item.id, i => {
+    if (i.status !== 'review' || i.reviewerAgent !== agentId || i.reviewNotes !== CRITIC_PENDING) return i
+    settled = true
+    if (accepted) return { ...i, status: 'done', endedAt: at, reviewerAgent: undefined, reviewNotes: result }
+    if (rework) return {
+      ...i, status: 'todo', rework: i.rework + 1, owner: undefined, reviewAt: undefined, endedAt: undefined,
+      reviewerAgent: undefined, reviewNotes: undefined, notes: reworkNotes({ ...critic, score, verdict: 'rework' }),
+    }
+    return { ...i, reviewerAgent: undefined, reviewNotes: result }
+  })
+  if (!settled) return true
+  if (rework) {
+    let failure: string
+    try {
+      const out = await dispatchWithBudget(h, [item.id], canStart)
+      if (!('deny' in out) && (await h.st.board.get())?.items.some(i => i.id === item.id && i.status !== 'todo')) return true
+      failure = 'deny' in out ? out.deny : out.lines.join(' ')
+    } catch (err) {
+      failure = String(err)
+    }
+    h.submitSoon(shipReviewText(item, `${result} Rework is queued. ${failure}`))
+  } else if (accepted) {
+    const defects = critic.defects.length ? ` Defects: ${critic.defects.join(' | ')}` : ''
+    h.submitSoon(`${shipReviewText(item, `${result} Automatically accepted.${defects}`)}\n${await reviewProgress(h)}`)
+  } else {
+    const next = valid ? 'Rework used. Review this final result and decide whether to accept or fix it inline.' : 'Run the critic again and review this item manually.'
+    h.submitSoon(shipReviewText(item, `${result} ${next}`))
+  }
+  return true
+}
+
 export async function reviewCommand(h: ShipCommandHost, e: unknown) {
   const board = await h.st.board.get()
   if (board === null || board.state !== 'approved') return { deny: 'No approved plan to review against.' }
+  const shipBuild = isShipBuild(await h.ship.get(), board)
   const input = e as unknown as { reviews?: unknown }
   const reviews = (Array.isArray(input.reviews) ? input.reviews : []) as {
     id?: unknown
@@ -199,6 +313,10 @@ export async function reviewCommand(h: ShipCommandHost, e: unknown) {
     const cur = (await h.st.board.get())?.items.find(i => i.id === id)
     if (!cur) {
       lines.push(`${id}: no such item.`)
+      continue
+    }
+    if (shipBuild && cur.status === 'review' && cur.reviewNotes === CRITIC_PENDING) {
+      lines.push(`${id}: wait for the automatic critic result.`)
       continue
     }
     if (r.verdict === 'accept') {
@@ -219,17 +337,31 @@ export async function reviewCommand(h: ShipCommandHost, e: unknown) {
         continue
       }
       const tier: TierName = r.verdict === 'escalate' ? escalate(cur.tier) : cur.tier
-      await setItem(h, id, x => ({ ...x, status: 'todo', tier, rework: x.rework + 1, notes, reviewAt: undefined, endedAt: undefined }))
+      await setItem(h, id, x => ({
+        ...x, status: 'todo', tier, rework: x.rework + 1, notes, reviewAt: undefined, endedAt: undefined,
+        ...(shipBuild && isVisible(x) ? { reviewerAgent: undefined, reviewNotes: undefined } : {}),
+      }))
       lines.push(`${id}: back to todo${r.verdict === 'escalate' ? ` on ${tier}` : ''}.`)
     } else {
       lines.push(`${id}: unknown verdict.`)
     }
   }
-  const after = (await h.st.board.get())?.items ?? []
-  if (after.length > 0 && after.every(i => i.status === 'done')) {
-    await h.st.board.set(b => (b === null ? b : { ...b, state: 'done' as const }))
+  lines.push(await reviewProgress(h))
+  await resetWake(h)
+  return { result: lines.join('\n') }
+}
+
+async function reviewProgress(h: ShipCommandHost): Promise<string> {
+  let finished: Board | undefined
+  await h.st.board.set(b => {
+    if (b?.state !== 'approved' || b.items.length === 0 || !b.items.every(i => i.status === 'done')) return b
+    finished = b
+    return { ...b, state: 'done' }
+  })
+  if (finished) {
     const ship = await h.ship.get()
-    if (ship !== null && ship.phase !== 'done' && ship.phase !== 'stopped' && ship.phase !== 'integrate') {
+    if (ship !== null && ship.phase !== 'done' && ship.phase !== 'stopped' && ship.phase !== 'integrate' &&
+        (ship.boardCreatedAt === undefined || ship.boardCreatedAt === finished.createdAt)) {
       await h.ship.set(r => (r === null ? r : { ...r, phase: 'integrate' }))
       let actual
       try {
@@ -238,14 +370,12 @@ export async function reviewCommand(h: ShipCommandHost, e: unknown) {
         actual = undefined
       }
       const opts = { ...(ship.estimate !== undefined ? { estimate: ship.estimate } : {}), ...(actual && actual.turns > 0 ? { actual } : {}) }
-      lines.push(`This was a /ship run. Run the project's checks once on the merged result, then give the user this report with what the checks said:\n${shipReport(ship.goal, after, opts)}`)
-    } else lines.push('All items are done. Give the user a short final report.')
-  } else {
-    const next = nextRunnable(after)
-    lines.push(next.length > 0 ? `Runnable now: ${next.join(', ')}. Dispatch them in one call.` : 'Nothing runnable right now.')
+      return `This was a /ship run. Run the project's checks once on the merged result, call ship_checks, then give the user this report with what the checks said:\n${shipReport(ship.goal, finished.items, opts)}`
+    }
+    return 'All items are done. Give the user a short final report.'
   }
-  await resetWake(h)
-  return { result: lines.join('\n') }
+  const next = nextRunnable((await h.st.board.get())?.items ?? [])
+  return next.length > 0 ? `Runnable now: ${next.join(', ')}. Dispatch them in one call.` : 'Nothing runnable right now.'
 }
 
 export async function shipChecksCommand(h: ShipCommandHost, e: unknown) {
