@@ -82,6 +82,102 @@
     setTimeout(function () { node.remove(); }, 4000 - elapsed);
   }
 
+  var LIFE_SLOT = 22;
+  var COFFEE_LINES = ['mug audit?', 'bean forecast?', 'spoon missing', 'tiny refill?'];
+  var VISIT_LINES = ['pen on loan?', 'nice margins', 'stapler free?', 'need a spare?'];
+
+  function hash(value) {
+    var h = 2166136261;
+    for (var i = 0; i < value.length; i++) h = Math.imul(h ^ value.charCodeAt(i), 16777619);
+    return h >>> 0;
+  }
+
+  function deskLane(desk) {
+    return [{ x: desk.x - 28, y: desk.y }, { x: desk.x - 28, y: desk.y + 7 }];
+  }
+
+  // These routes stay in the aisles of the floor map. A visit stops beside the chair.
+  function visitRoute(from, to) {
+    var exit = deskLane(from), entry = to && deskLane(to);
+    var y = exit[1].y;
+    if (!to) return exit.concat([{ x: 276, y: y }, { x: 276, y: 239 }, { x: 416, y: 239 }, { x: 416, y: 196 }]);
+    if (from.y !== to.y) exit.push({ x: 276, y: y }, { x: 276, y: entry[1].y });
+    return exit.concat(entry.reverse());
+  }
+
+  function lifeTrack(actor, start, route, poses, text) {
+    var spans = [], dur = 0, at = actor.at;
+    function add(to, seconds, look) {
+      spans.push({ t0: dur, t1: dur + seconds, a: at, b: to, look: look });
+      dur += seconds;
+      at = to;
+    }
+    function walkTo(to) {
+      var dx = to.x - at.x, dy = to.y - at.y;
+      var distance = Math.abs(dx) + Math.abs(dy);
+      if (distance) add(to, distance / 96, dx ? (dx > 0 ? 'R' : 'L') : (dy > 0 ? 'D' : 'U'));
+    }
+    if (route.length) add(at, 0.4, 'p:front');
+    route.forEach(walkTo);
+    var sayFrom = dur;
+    poses.forEach(function (pose) { add(at, pose[1], 'p:' + pose[0]); });
+    var sayUntil = dur;
+    if (route.length) [actor.at].concat(route.slice(0, -1)).reverse().forEach(walkTo);
+    return {
+      id: actor.id, role: actor.role, start: start, dur: dur, spans: spans,
+      from: actor.station, to: actor.station, end: actor.frame,
+      text: text, sayFrom: start + sayFrom, sayUntil: start + sayUntil
+    };
+  }
+
+  function lifeSlot(clock) { return Math.floor(clock / LIFE_SLOT); }
+
+  function idleLife(actors, planned, slot) {
+    if (reduced.matches) return [];
+    var start = slot * LIFE_SLOT + 2;
+    var busy = planned.filter(function (track) { return track.start < (slot + 1) * LIFE_SLOT && track.start + track.dur > start; });
+    if (busy.length >= 3) return [];
+    var desks = actors.filter(function (actor) {
+      return actor.station.startsWith('desk.') && !busy.some(function (track) { return track.id === actor.id; });
+    });
+    var idle = desks.filter(function (actor) { return actor.id.startsWith('idle:'); });
+    idle.sort(function (a, b) { return hash(slot + ':' + a.id) - hash(slot + ':' + b.id); });
+    if (!idle.length) return [];
+    var choice = hash('floor:' + slot) % 8;
+    var hosts = desks.filter(function (actor) { return actor.activity; });
+    var host = hosts.length && hosts[hash('host:' + slot) % hosts.length];
+    var coffeeBusy = busy.some(function (track) {
+      return track.spans.some(function (span) { return span.a.x >= 416 && span.a.y === 196; });
+    });
+    if ((choice < 5 || (choice === 5 && !host)) && !coffeeBusy) {
+      return idle.slice(0, 2).map(function (actor, i) {
+        var route = visitRoute(actor.at);
+        if (i) route.push({ x: 436, y: 196 });
+        var line = COFFEE_LINES[hash(slot + actor.id) % COFFEE_LINES.length];
+        return lifeTrack(actor, start + i * 0.8, route, [[i ? 'front' : 'side', 6]], i ? '' : line);
+      });
+    }
+    if (choice === 5 && host) {
+      var line = VISIT_LINES[hash(slot + idle[0].id) % VISIT_LINES.length];
+      var visit = lifeTrack(idle[0], start, visitRoute(idle[0].at, host.at), [['side', 5]], line);
+      visit.bubbleLift = 21;
+      return [visit];
+    }
+    var wave = choice !== 7;
+    var poses = wave ? [['alert', 0.45], ['point', 0.35], ['alert', 0.45], ['point', 0.35], ['alert', 0.45]]
+      : [['point', 0.65], ['alert', 2.4], ['front', 0.65]];
+    return [lifeTrack(idle[0], start, [], poses, wave ? 'over here!' : 'shoulder break')];
+  }
+
+  function trackPosition(track, clock) {
+    var elapsed = clock - track.start;
+    var span = track.spans.find(function (s) { return elapsed < s.t1; });
+    if (!span || elapsed < 0) return null;
+    var f = (elapsed - span.t0) / (span.t1 - span.t0);
+    return { x: span.a.x + (span.b.x - span.a.x) * f, y: span.a.y + (span.b.y - span.a.y) * f,
+      carry: span.look.startsWith('c') || span.look === 'p:carryF1' };
+  }
+
   function replay(state, publish) {
     if (!state._demo || replaying) return;
     demoStart = demoStart || state;
@@ -151,5 +247,6 @@
     });
   }
 
-  window.OfficeFX = { effects: effects, positions: positions, walk: walk, showBubble: showBubble, replay: replay, contextPress: contextPress };
+  window.OfficeFX = { effects: effects, positions: positions, walk: walk, showBubble: showBubble, replay: replay, contextPress: contextPress,
+    reduced: reduced, lifeSlot: lifeSlot, idleLife: idleLife, trackPosition: trackPosition };
 })();

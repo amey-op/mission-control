@@ -36,8 +36,8 @@ export function idleErrands(seats: readonly Seat[], planned: readonly Track[], c
   const k0 = Math.floor(clock / IDLE_SLOT)
   for (let k = k0 - 1; k <= k0 + 1; k++) {
     const h = hash(`slot${k}`)
-    // a quarter of the slots are quiet; the rest send one person, or two to chat
-    const count = h % 4 === 0 ? 0 : h % 4 === 1 ? 1 : 2
+    // Most slots send a pair, with occasional solo and quiet breaks.
+    const count = h % 8 === 0 ? 0 : h % 8 === 1 ? 1 : 2
     if (count === 0) continue
     const s0 = k * IDLE_SLOT + (h % 7)
     const s1 = (k + 1) * IDLE_SLOT
@@ -54,18 +54,10 @@ export function idleErrands(seats: readonly Seat[], planned: readonly Track[], c
       // a pair faces each other: the one on the left turns side-on toward the other
       const look = pick.length === 2 && i === 0 ? 'p:side' : 'p:front'
       const t = buildTrack(s.id, s.role, s0 + i * 0.8, s.station, [{ station: spot, pause: stay, look }, { station: s.station }], s.frame)
-      if (trackEnd(t) > clock && t.start < clock + IDLE_SLOT) out.push(t)
+      if (trackEnd(t) <= s1 && trackEnd(t) > clock && t.start < clock + IDLE_SLOT) out.push(t)
     })
   }
-  // one errand per person at a time (slots do not overlap, but a long walk could run into the next one)
-  const ends = new Map<string, number>()
   return out
-    .sort((a, b) => a.start - b.start)
-    .filter(t => {
-      const ok = (ends.get(t.id) ?? -Infinity) <= t.start
-      if (ok) ends.set(t.id, trackEnd(t))
-      return ok
-    })
 }
 
 /** Who says what at the corner: one line per slot, from the first to arrive (a pair shares one bubble, not two

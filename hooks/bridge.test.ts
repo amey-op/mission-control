@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { fitState, buildState, pollInbox, writeChatState, writeHello, writeState, type BridgeFs, type BridgeInput } from './bridge'
+import { readOfficeHandoffs } from './officebridge'
 
 function memFs(): BridgeFs & { files: Map<string, string> } {
   const files = new Map<string, string>()
@@ -30,6 +31,58 @@ const input = (over: Partial<BridgeInput> = {}): BridgeInput => ({
   ...over,
 })
 const put = (fs: ReturnType<typeof memFs>, name: string, o: unknown) => fs.files.set(`${D}/inbox/${name}`, typeof o === 'string' ? o : JSON.stringify(o))
+
+test('hand-offs follow scene keys and use the latest summary from each owner', async () => {
+  const fs = memFs()
+  await writeState(fs, D, input({
+    board: [
+      { id: 'a', title: 'A', status: 'done', handoff: { summary: 'Latest build' }, handoffAt: 8 },
+      { id: 'b', title: 'B', status: 'done', role: 'builder', seatRole: 'designer', owner: 'burt', handoff: { summary: 'Polish' }, handoffAt: 7 },
+      { id: 'old', title: 'Old', status: 'done', owner: 'w1', handoff: { summary: 'Earlier build' }, handoffAt: 2 },
+    ],
+    roleHandoffs: {
+      directions: [{ name: 'Warm', concept: 'Chai poster', palette: 'p', type: 't', layout: 'l' }],
+      critic: { score: 4, defects: ['Title clipped'] },
+      lead: 'Run report',
+    },
+  }))
+  const { handoffs } = JSON.parse(fs.files.get(`${D}/state.json`)!)
+  expect(handoffs['worker:a']).toBe('Latest build')
+  expect(handoffs['worker:old']).toBe('Latest build')
+  expect(handoffs['agent:w1']).toBe('Latest build')
+  expect(handoffs['idle:builder']).toBe('Latest build')
+  expect(handoffs['idle:designer']).toBe('Polish')
+  expect(handoffs['idle:researcher']).toBe('Warm — Chai poster')
+  expect(handoffs['idle:reviewer']).toBe('Score 4/10. Defects: Title clipped')
+  expect(handoffs.reviewer).toBe(handoffs['idle:reviewer'])
+  expect(handoffs.head).toBe('Run report')
+  expect(handoffs['idle:writer']).toBe(undefined)
+})
+
+test('recovers missing hand-offs from completed chat and subagent answers', async () => {
+  const fs = memFs()
+  const path = '/projects/C--chai/chat'
+  const agents = `${path}/subagents`
+  const answer = (text: string, at: number) => JSON.stringify({
+    type: 'assistant', timestamp: new Date(at).toISOString(), message: { stop_reason: 'end_turn', content: [{ type: 'text', text }] },
+  })
+  fs.files.set(`${path}.jsonl`, answer('Lead report', 40))
+  fs.files.set(`${agents}/agent-w1.jsonl`, answer('HANDOFF\nsummary: Fixed the title', 10))
+  fs.files.set(`${agents}/agent-scout.meta.json`, JSON.stringify({ agentType: 'mission-control:scout' }))
+  const directions = ['Poster', 'Index card', 'Newspaper'].map((name, i) =>
+    `DIRECTION ${i + 1}\nname: ${name}\nconcept: Chai recipe\npalette: Palette ${i}\ntype: Sans\nlayout: Layout ${i}`)
+  fs.files.set(`${agents}/agent-scout.jsonl`, answer(directions.join('\n\n'), 5))
+  for (const [id, score, at] of [['a', 4, 30], ['z', 6, 20]] as const) {
+    fs.files.set(`${agents}/agent-${id}.meta.json`, JSON.stringify({ agentType: 'mission-control:critic' }))
+    fs.files.set(`${agents}/agent-${id}.jsonl`, answer(`SCORE ${score}/10\nDEFECTS\n- Clipped title\nVERDICT rework`, at))
+  }
+  const result = await readOfficeHandoffs(fs, '/projects', 'C:/chai', 'chat', [{ id: 'a', title: 'A', status: 'done', owner: 'w1' }])
+  expect(result.workers.a).toEqual({ owner: 'w1', summary: 'Fixed the title', at: 10 })
+  expect(result.directions?.map(d => d.name)).toEqual(['Poster', 'Index card', 'Newspaper'])
+  expect(result.critic?.score).toBe(4)
+  expect(result.critic?.defects).toEqual(['Clipped title'])
+  expect(result.lead).toBe('Lead report')
+})
 
 test('writeState writes state.json via tmp and seq rises', async () => {
   const fs = memFs()

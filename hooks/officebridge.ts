@@ -1,7 +1,11 @@
 import type { Board, ShipRun } from '../types'
-import { fitState, pollInbox, writeChatState, writeHello, writeState, type BridgeFs, type BridgeLedgerRun, type BridgeState, type Command } from './bridge'
+import { fitState, pollInbox, writeChatState, writeHello, writeState, type BridgeDirection, type BridgeFs, type BridgeItem, type BridgeLedgerRun, type BridgeRoleHandoffs, type BridgeState, type Command } from './bridge'
+import { parseHandoff } from './board'
+import { parseCritic } from './critic'
+import { parseDirections } from './directions'
 import { readCodexUsage } from './codexusage'
 import { castOf, CHARACTERS } from './office/people'
+import { projectFolder } from './office/transcript'
 import { estimateUsd, stopShip, type ShipPhase } from './ship'
 import { approvePlan, budgetProtocolLine, fileUsageSink, rejectPlan, runIdFor, steerAgent, type OrchHost } from './orch'
 import { homeOf, type Cell, type Host, type KeyValueStore } from './shared'
@@ -50,6 +54,66 @@ async function codexUsageCached(h: OfficeBridgeHost, home: string) {
 
 type FinishedRun = BridgeLedgerRun & { runId: string; turns: number }
 
+type TranscriptHandoffs = BridgeRoleHandoffs & { workers: Record<string, { owner: string; summary: string; at: number }> }
+const safeId = /^[\w-]+$/
+
+function lastAnswer(raw: string | null, since: number, marker?: RegExp) {
+  const lines = (raw ?? '').trimEnd().split('\n')
+  for (let i = lines.length - 1; i >= 0; i--) {
+    try {
+      const row = JSON.parse(lines[i]!)
+      if (row?.type !== 'assistant' || row.message?.stop_reason !== 'end_turn') continue
+      const at = Date.parse(row.timestamp)
+      if (!(at >= since)) continue
+      const text = row.message.content.filter((b: { type: string }) => b.type === 'text')
+        .map((b: { text: string }) => b.text).join('\n').trim()
+      if (text && (!marker || marker.test(text))) return { text, at }
+    } catch {
+      // The transcript may have a partial last line while the engine writes it.
+    }
+  }
+}
+
+/** Recover summaries that the board and direction picker no longer retain. */
+export async function readOfficeHandoffs(fs: BridgeFs, root: string, cwd: string, chat: string, board: readonly BridgeItem[], since = 0): Promise<TranscriptHandoffs> {
+  const result: TranscriptHandoffs = { workers: Object.create(null) }
+  if (!safeId.test(chat)) return result
+  const first = projectFolder(cwd.replace(/\\/g, '/'))
+  const folders = await fs.list(root).catch(() => [])
+  for (const folder of new Set([first, ...folders])) {
+    const path = `${root}/${folder}/${chat}`
+    const main = await fs.read(`${path}.jsonl`)
+    if (!main) continue
+    result.lead = lastAnswer(main, since)?.text
+    const agents = `${path}/subagents`
+    const readAgent = (id: string) => fs.read(`${agents}/agent-${id}.jsonl`)
+    for (const i of board) {
+      if (i.handoff?.summary || (i.status !== 'review' && i.status !== 'done') || !i.owner || !safeId.test(i.owner)) continue
+      const answer = lastAnswer(await readAgent(i.owner), since, /(?:^|\n)\s*HANDOFF\b/)
+      if (answer) result.workers[i.id] = { owner: i.owner, summary: parseHandoff(answer.text).summary, at: answer.at }
+    }
+    let scoutAt = 0
+    let criticAt = 0
+    for (const name of await fs.list(agents).catch(() => [])) {
+      const id = /^agent-([\w-]+)\.meta\.json$/.exec(name)?.[1]
+      if (!id) continue
+      let meta: { agentType?: string }
+      try { meta = JSON.parse((await fs.read(`${agents}/${name}`)) ?? '{}') ?? {} } catch { continue }
+      if (meta.agentType === 'mission-control:scout') {
+        const answer = lastAnswer(await readAgent(id), Math.max(since, scoutAt), /^\s*DIRECTION\s+\d/im)
+        if (!answer) continue
+        const parsed = parseDirections(answer.text)
+        if (parsed.ok) { result.directions = parsed.directions; scoutAt = answer.at }
+      } else if (meta.agentType === 'mission-control:critic') {
+        const answer = lastAnswer(await readAgent(id), Math.max(since, criticAt), /^\s*SCORE\s*[:=]?\s*\d/im)
+        if (answer) { result.critic = parseCritic(answer.text); criticAt = answer.at }
+      }
+    }
+    break
+  }
+  return result
+}
+
 const usageRows = (entries: Record<string, UsageEntry>) =>
   Object.entries(entries).map(([name, entry]) => ({ name, input: entry.tokens, output: 0, usd: entry.usd }))
 
@@ -89,6 +153,22 @@ export async function officeTick(h: OfficeBridgeHost) {
     const chat = sessionId.replace(/[^A-Za-z0-9_-]/g, '')
     const items = board?.items ?? []
     const cast = castOf(items)
+    const at = await h.clock.now()
+    const cwd = await h.session.cwd()
+    const publishedItems: BridgeItem[] = items.map(i => ({
+      id: i.id, title: i.title, status: i.status, tier: i.tier, role: i.role, owner: i.owner,
+      seatRole: cast.get(i.id), handoff: i.handoff, handoffAt: i.reviewAt ?? i.endedAt,
+    }))
+    const directions = ((await h.store.get(`directions:${sessionId}`)) as BridgeDirection[] | undefined)?.slice(0, 3) ?? []
+    const since = ship?.startedAt ?? board?.createdAt ?? 0
+    const handoffKey = `officeHandoffs:${sessionId}`
+    let saved = (await h.store.get(handoffKey)) as { at: number; since: number; value: TranscriptHandoffs } | undefined
+    if ((board || ship) && (!saved || saved.since !== since || at - saved.at >= 15_000)) {
+      const value = await readOfficeHandoffs(fs, `${home}/.claude/projects`, cwd, chat, publishedItems, since)
+      saved = { at, since, value }
+      await h.store.set(handoffKey, saved)
+    }
+    const recent = saved?.value
     const workers = items.flatMap(i => {
       if (!i.owner || (i.status !== 'doing' && i.status !== 'review' && i.status !== 'done')) return []
       const role = i.role ?? 'builder'
@@ -96,7 +176,11 @@ export async function officeTick(h: OfficeBridgeHost) {
       return [{ id: i.owner, label: `${name} (${role})`, item: i.id, status: i.status }]
     })
     const input = {
-      board: items.map(i => ({ id: i.id, title: i.title, status: i.status, tier: i.tier, ...(i.role ? { role: i.role } : {}), ...(i.owner ? { owner: i.owner } : {}) })),
+      board: publishedItems.map(i => {
+        const recovered = recent?.workers[i.id]
+        return i.handoff?.summary || !recovered || recovered.owner !== i.owner ? i : { ...i, handoff: recovered, handoffAt: recovered.at }
+      }),
+      roleHandoffs: { directions: directions.length ? directions : recent?.directions, critic: recent?.critic, lead: recent?.lead || board?.report },
       phase: ship?.phase ?? board?.state ?? 'idle',
       budget: (await budgetProtocolLine(h)) ?? '',
       codex: await codexUsageCached(h, home),
@@ -104,10 +188,9 @@ export async function officeTick(h: OfficeBridgeHost) {
       ...(board !== null && board.state === 'proposed'
         ? { plan: { goal: board.goal, items: items.map(i => ({ id: i.id, title: i.title, tier: i.tier, size: i.size ?? 'M' })), estimateUsd: estimateUsd(items) } }
         : {}),
-      directions: (((await h.store.get(`directions:${await h.session.id()}`)) as { name: string; concept: string; palette: string; type: string; layout: string }[] | undefined) ?? []).slice(0, 3),
+      directions,
       memos: (((await h.store.get('memos')) as { from: string; to: string; text: string; at: number }[] | undefined) ?? []).slice(-20),
     }
-    const at = await h.clock.now()
     const run = board !== null || ship !== null ? await officeRun(h, sessionId, board, ship, at) : null
     const key = JSON.stringify({ input, run })
     const officeKey = 'officeKey:' + sessionId
@@ -124,7 +207,7 @@ export async function officeTick(h: OfficeBridgeHost) {
       }
       await writeState(stateFs, dir, { at, ...input, ...run })
       try {
-        await writeChatState(stateFs, dir, chat, await h.session.cwd(), { at, ...input, ...run })
+        await writeChatState(stateFs, dir, chat, cwd, { at, ...input, ...run })
         await h.store.set(officeKey, key)
       } catch (err) {
         // per-chat file is extra; state.json above is the fallback. Keep the reason where it can be read.
