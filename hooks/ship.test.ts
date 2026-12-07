@@ -1,9 +1,20 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { Item } from './board'
+import { buildState } from './bridge'
 import { autoApprove, dispatchDenied, estimateUsd, nextPhase, shipReport, shipSkillText, stopShip, typedShip, type ShipPhase } from './ship'
 
 const at = (phase: ShipPhase) => ({ goal: 'g', phase })
+
+test('bridge phase is pick once scout directions arrive', () => {
+  const directions = [{ name: 'Chai', concept: '', palette: '', type: '', layout: '' }]
+  const input = { at: 0, board: [], phase: 'scout' }
+  expect(buildState(1, { ...input, directions: [] }).phase).toBe('scout')
+  const waiting = buildState(1, { ...input, directions })
+  expect(waiting.phase).toBe('pick')
+  expect(buildState(1, { ...input, phase: 'plan', directions }).phase).toBe('plan')
+
+})
 
 test('every phase transition', () => {
   const events = ['scouted', 'picked', 'planned', 'approved', 'built', 'accepted', 'integrated', 'reported'] as const

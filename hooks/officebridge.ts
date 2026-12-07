@@ -73,7 +73,8 @@ async function officeRun(h: OfficeBridgeHost, sessionId: string, board: Board | 
     }
   }
   const ledger = finished.map(({ goal, usd, tokens, when }) => ({ goal, usd, tokens, when }))
-  return { runId, goal, active, usage, ledger }
+  const runSpentUsd = active ? summary.usd : finished.find(run => run.runId === runId)?.usd ?? summary.usd
+  return { runId, goal, active, usage, ledger, runSpentUsd }
 }
 
 /** Every 2 s: write state.json when something changed, then run the app's inbox commands. Never throws. */
@@ -121,7 +122,7 @@ export async function officeTick(h: OfficeBridgeHost) {
           return fs.write(path, fitState(state))
         },
       }
-      await writeState(stateFs, dir, { at, ...input })
+      await writeState(stateFs, dir, { at, ...input, ...run })
       try {
         await writeChatState(stateFs, dir, chat, await h.session.cwd(), { at, ...input, ...run })
         await h.store.set(officeKey, key)
@@ -195,8 +196,18 @@ async function officeCommand(h: OfficeBridgeHost, c: Command) {
       return lead(`the user picked direction ${String(c.choice ?? 1)} in the Office app; continue /ship with it.`)
     case 'branch':
       return lead(`put item ${c.item ?? '?'} on its own branch and pull request${c.text ? ` (${c.text})` : ''}.`)
-    case 'open-chat':
-      return lead(`the user wants to talk to ${c.to ?? c.item ?? 'a role'}${c.text ? `: ${c.text}` : ''}.`)
+    case 'open-chat': {
+      const items = (await h.st.board.get())?.items ?? []
+      const target = c.to ?? c.item
+      const item = items.find(i => i.id === c.item) ??
+        items.find(i => target && (i.owner === target || i.reviewerAgent === target))
+      const role = target && Object.hasOwn(CHARACTERS, target) ? target as keyof typeof CHARACTERS : undefined
+      const name = item && c.to && item.reviewerAgent === c.to ? CHARACTERS.reviewer
+        : item ? CHARACTERS[castOf(items).get(item.id) ?? item.role ?? 'builder']
+        : role ? CHARACTERS[role] : 'a team member'
+      const subject = item ? `${name} (item ${item.id})` : name
+      return lead(`Note from the user about ${subject}: ${c.text?.trim() || 'they opened this person’s chat.'} Briefly acknowledge this note and continue the run without pausing for a reply.`)
+    }
     case 'send':
       return lead(c.text ?? '')
   }

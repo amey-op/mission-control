@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  var S = (window.OfficeScreens = window.OfficeScreens || {});
+  var S = window.OfficeScreens = window.OfficeScreens || {};
 
   var css = [
     '.of-grid{display:grid;gap:12px}',
@@ -110,7 +110,7 @@
       var pct = phase === 'done' || i < current ? 100 : 0;
       var value = pct === 100 ? 'Complete' : 'Pending';
       if (on) {
-        value = phase === 'integrate-failed' ? 'Failed' : 'In progress';
+        value = key === 'pick' ? 'Waiting for your pick' : phase === 'integrate-failed' ? 'Failed' : 'In progress';
         if (items.length && (key === 'build' || key === 'review')) {
           var count = items.filter(function (item) {
             return item.status === 'done' || (key === 'build' && item.status === 'review');
@@ -253,7 +253,10 @@
     var wrap = el('div', 'of-grid');
 
     var head = card('Ship phase');
+    var dirs = directionsOf(s);
     var phase = String(run.phase || s.phase || 'idle');
+    // Older snapshots may still report scout after directions arrive.
+    if (phase === 'scout' && dirs.length) phase = 'pick';
     add(head, el('p', '', [run.name, run.goal].filter(Boolean).join(' · ') || (s.plan && s.plan.goal) || ('Status: ' + phase)));
     add(head, phaseProgress(phase, items));
     if (PHASES.some(function (row) { return row[0] === phase; }) || ['integrate', 'integrate-failed'].includes(phase)) {
@@ -261,8 +264,7 @@
     }
     wrap.appendChild(head);
 
-    var dirs = directionsOf(s);
-    if (dirs.length) {
+    if (dirs.length && (phase === 'pick' || s._demo)) {
       var dc = card('Pick a direction');
       dc.classList.add('of-attn');
       var g = el('div', 'of-dirs');
@@ -420,7 +422,7 @@
     }
     list(s.workers).forEach(function (w) {
       seen[w.id] = seen[w.role] = true;
-      rows.push({ id: w.id, label: workerLabel(s, w.id, null, w), sub: [w.role, w.state || w.status].filter(Boolean).join(' / '), line: lastLine([w.id, w.role]) });
+      rows.push({ id: w.id, item: w.item, label: workerLabel(s, w.id, null, w), sub: [w.role, w.state || w.status].filter(Boolean).join(' / '), line: lastLine([w.id, w.role]) });
     });
     chats.forEach(function (ch) {
       if (seen[ch.with]) return;
@@ -437,7 +439,7 @@
       if (r.line) body.appendChild(el('div', 'of-line', (r.line.from ? workerLabel(s, r.line.from) + ': ' : '') + r.line.text + (r.line.t ? '  (' + ago(r.line.t, now) + ')' : '')));
       else body.appendChild(el('div', 'of-meta', 'No messages yet.'));
       row.appendChild(body);
-      row.appendChild(btn('Open chat', 'alt', function () { send({ type: 'open-chat', item: String(r.id) }); }, 'Open chat with ' + r.label));
+      row.appendChild(btn('Open chat', 'alt', function () { send({ type: 'open-chat', to: r.id, item: r.item }); }, 'Open chat with ' + r.label));
       c.appendChild(row);
     });
     root.appendChild(c);
@@ -489,40 +491,87 @@
     return c;
   }
 
-  S.ledger = function (root, state) {
+  function finishedRuns(state) {
+    return list(state && state.ledger).filter(function (r) { return r && (r.when != null || r.endedAt != null); });
+  }
+
+  async function loadPastRuns(load, state, chatId) {
+    var index = await load('index.json').catch(function () { return []; });
+    var ids = new Set(list(index).map(function (chat) { return chat && chat.sessionId; }).filter(function (id) {
+      return typeof id === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(id);
+    }));
+    var past = await Promise.all(Array.from(ids, function (id) {
+      if (id === chatId && state) return finishedRuns(state);
+      return load('state-' + id + '.json').then(finishedRuns, function () { return []; });
+    }));
+    if (!ids.has(chatId)) past.push(finishedRuns(state));
+    return past.flat().sort(function (a, b) {
+      return (b.when ?? b.endedAt) - (a.when ?? a.endedAt);
+    });
+  }
+
+  function fetchJson(path) {
+    return fetch(path, { cache: 'no-store' }).then(function (response) {
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      return response.json();
+    });
+  }
+
+  function spentUsd(s, bud, usage) {
+    if (s.runSpentUsd != null) return num(s.runSpentUsd);
+    var phase = (s.run && s.run.phase) || s.phase;
+    var finished = finishedRuns(s)[0];
+    if (['done', 'stopped', 'rejected'].includes(phase) && finished && finished.usd != null) return num(finished.usd);
+    if (bud.usd != null) return num(bud.usd);
+    var phases = norm(usage.byPhase || usage.phases), agents = norm(usage.byAgent || usage.agents);
+    var total = function (rows) { return rows.reduce(function (sum, r) { return sum + num(r.usd); }, 0); };
+    return Math.max(total(phases), total(agents));
+  }
+
+  S.ledger = function (root, state, send, chatId) {
     ensureCss();
     var s = state || {}, bud = s.budget || {}, usage = s.usage || {};
     var wrap = el('div', 'of-grid of-ledger');
-    var past = list(s.ledger).filter(function (r) { return r.when != null || r.endedAt != null; });
+    var past = finishedRuns(s);
 
     if (!s.run && !s.usage && !past.length && (!s.phase || s.phase === 'idle')) {
       wrap.appendChild(add(card('Ledger'), empty('No run selected.')));
       if (s.codex) wrap.appendChild(codexUsage(s.codex));
-      root.appendChild(wrap);
-      return;
+    } else {
+      var bc = card('Budget');
+      var cap = num(bud.capUsd), spent = spentUsd(s, bud, usage), pct = cap ? spent / cap * 100 : 0;
+      add(bc, el('p', '', usd(spent) + (cap ? ' of ' + usd(cap) + ' (' + Math.round(pct) + '%)' : ' spent, no cap set')));
+      if (cap) bc.appendChild(bar(pct, pct >= 80));
+      var tk = bud.tokens || {};
+      var kinds = [['input', 'Input'], ['output', 'Output'], ['cacheRead', 'Cache read'], ['cacheWrite', 'Cache write']];
+      var tmax = Math.max.apply(null, kinds.map(function (k) { return num(tk[k[0]]); }).concat([1]));
+      kinds.forEach(function (k) {
+        if (tk[k[0]] == null) return;
+        var line = el('div', 'of-line', k[1] + ': ' + tok(tk[k[0]]) + ' tokens');
+        add(bc, line, bar(num(tk[k[0]]) / tmax * 100, false));
+      });
+      wrap.appendChild(bc);
+      if (s.codex) wrap.appendChild(codexUsage(s.codex));
+
+      var agents = norm(usage.byAgent || usage.agents), phases = norm(usage.byPhase || usage.phases);
+      var costMax = agents.concat(phases).reduce(function (max, row) { return Math.max(max, num(row.usd)); }, 0);
+      wrap.appendChild(usageChart('Cost by agent', agents, costMax, s));
+      wrap.appendChild(usageChart('Cost by phase', phases, costMax));
     }
 
-    var bc = card('Budget');
-    var cap = num(bud.capUsd), spent = num(bud.usd), pct = cap ? spent / cap * 100 : 0;
-    add(bc, el('p', '', usd(spent) + (cap ? ' of ' + usd(cap) + ' (' + Math.round(pct) + '%)' : ' spent, no cap set')));
-    if (cap) bc.appendChild(bar(pct, pct >= 80));
-    var tk = bud.tokens || {};
-    var kinds = [['input', 'Input'], ['output', 'Output'], ['cacheRead', 'Cache read'], ['cacheWrite', 'Cache write']];
-    var tmax = Math.max.apply(null, kinds.map(function (k) { return num(tk[k[0]]); }).concat([1]));
-    kinds.forEach(function (k) {
-      if (tk[k[0]] == null) return;
-      var line = el('div', 'of-line', k[1] + ': ' + tok(tk[k[0]]) + ' tokens');
-      add(bc, line, bar(num(tk[k[0]]) / tmax * 100, false));
-    });
-    wrap.appendChild(bc);
-    if (s.codex) wrap.appendChild(codexUsage(s.codex));
-
-    var agents = norm(usage.byAgent || usage.agents), phases = norm(usage.byPhase || usage.phases);
-    var costMax = agents.concat(phases).reduce(function (max, row) { return Math.max(max, num(row.usd)); }, 0);
-    wrap.appendChild(usageChart('Cost by agent', agents, costMax, s));
-    wrap.appendChild(usageChart('Cost by phase', phases, costMax));
-
     var pc = card('Past runs');
+    renderPastRuns(pc, past);
+    wrap.appendChild(pc);
+    root.appendChild(wrap);
+    if (!s._demo) {
+      return loadPastRuns(fetchJson, state, chatId).then(function (runs) {
+        if (pc.isConnected) renderPastRuns(pc, runs);
+      });
+    }
+  };
+
+  function renderPastRuns(pc, past) {
+    pc.replaceChildren(pc.firstChild);
     if (!past.length) add(pc, empty('No finished runs yet.'));
     var pmax = Math.max.apply(null, past.map(function (r) { return num(r.usd); }).concat([0.0001]));
     past.forEach(function (r) {
@@ -540,7 +589,6 @@
       add(row, b, el('strong', '', usd(r.usd)));
       pc.appendChild(row);
     });
-    wrap.appendChild(pc);
-    root.appendChild(wrap);
-  };
+  }
+
 })();
