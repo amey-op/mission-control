@@ -29,13 +29,14 @@ test('idle stand-ins go for coffee now and then, alone or two to chat, the same 
     if (starts.size === 2) pairs++
     if (now.length === 0) quiet++
   }
-  expect(pairs).toBeGreaterThan(0)
+  expect(pairs).toBeGreaterThan(20)
   expect(quiet).toBeLessThan(40)
 })
 
 test('two people never stand on one coffee spot, and nobody is sent who is already walking', () => {
   for (let c = 0; c < IDLE_SLOT * 20; c += 1) {
     const now = idleErrands(IDLE_SEATS, [], c)
+    expect(now.filter(t => t.start <= c && c < trackEnd(t)).length).toBeLessThanOrEqual(2)
     for (const spot of ['coffee.0', 'coffee.1']) expect(now.filter(t => atSpot(t, c, spot)).length).toBeLessThanOrEqual(1)
   }
   const busy = buildTrack('idle:builder', 'builder', 0, 'desk.0', [{ station: 'whiteboard' }, { station: 'desk.0' }], 'back')

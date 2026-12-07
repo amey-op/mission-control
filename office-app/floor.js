@@ -7,6 +7,7 @@
   var drafts = new Map();
   var previousScenes = new Map();
   var currentScene;
+  var floorTimer;
   var updateEffects = fx.effects();
   // Floor coordinates shared with hooks/office/map.ts.
   var FLOOR_W = 480;
@@ -29,6 +30,38 @@
   }
   function itemFor(w, items) {
     return items.get(w.item) || (w.id && Array.from(items.values()).find(function (item) { return item.owner === w.id; }));
+  }
+
+  function activityFor(person, items, workers, agents, calls) {
+    if (!person || person.waiting) return '';
+    var id = person.agentId || person.id;
+    var worker = workers.get(id);
+    var agent = agents.get(id);
+    var item = items.get(person.itemId) || items.get(worker && worker.item);
+    if (person.id === 'reviewer') {
+      item = item || Array.from(items.values()).find(function (it) { return it.status === 'review'; });
+      if (item) return 'reviewing ' + (item.title || item.id);
+    }
+    if (person.id === 'head' && !item) {
+      item = Array.from(items.values()).find(function (it) { return it.owner === 'head' && it.status === 'doing'; });
+    }
+    var call = calls.get(person.agentId) || (worker && (worker.currentTool || worker.tool)) || (agent && agent.currentTool);
+    var tool = typeof call === 'string' ? call : call && call.tool;
+    var input = call && call.input || {};
+    var path = input.file_path || input.path;
+    var file = typeof path === 'string' ? ' ' + path.split(/[\\/]/).pop() : '';
+    if (typeof tool === 'string') {
+      if (/^(edit|write|multiedit|notebookedit|apply_patch)$/i.test(tool)) return 'editing' + file;
+      if (/^read$/i.test(tool)) return 'reading' + file;
+      if (/^(grep|glob|toolsearch)$/i.test(tool)) return 'searching';
+      if (/^(bash|powershell|exec_command)$/i.test(tool)) return 'running commands';
+      if (/web|browser|chrome/i.test(tool)) return 'browsing';
+      return tool;
+    }
+    if (item && item.status === 'doing') return item.title || item.id;
+    if (agent && agent.status === 'running' && agent.description) return agent.description;
+    if ((agent && agent.status === 'running') || (worker && /^(running|busy|typing)$/.test(worker.status || worker.state))) return 'working';
+    return '';
   }
 
   function sceneInput(state, items) {
@@ -234,15 +267,12 @@
       return side;
     }
     var it = itemFor(w, items);
-    var handoff = Array.from(items.values()).filter(function (item) {
-      return (item === it || (w.id && item.owner === w.id)) && item.handoff && item.handoff.summary;
-    }).sort(function (a, b) {
-      return (b.handoffAt || b.doneAt || 0) - (a.handoffAt || a.doneAt || 0) || Number(b === it) - Number(a === it);
-    })[0];
+    var handoff = (state.handoffs || {})[w.key];
+    if (!handoff && state._demo && w.key.indexOf('worker:') === 0 && it && it.handoff) handoff = it.handoff.summary;
     var memo = memoFor(w, state.memos || [], true);
     screen.appendChild(el('h3', '', w.label));
-    if (handoff) screen.appendChild(el('p', '', handoff.handoff.summary));
-    else screen.appendChild(el('p', 'fl-crt-muted', 'No hand-off recorded.'));
+    if (handoff) screen.appendChild(el('p', '', handoff));
+    else if (!memo) screen.appendChild(el('p', 'fl-crt-muted', 'Nothing handed off yet.'));
     if (memo) {
       var author = Array.from(people.values()).find(function (p) {
         return (p.id && p.id === memo.from) || p.role === memo.from || (p.role === 'head' && memo.from === 'lead');
@@ -311,13 +341,13 @@
     var items = new Map((state.board || state.items || []).map(function (it) { return [it.id, it]; }));
     var input = sceneInput(state, items);
     var signature = JSON.stringify(input);
-    if (!currentScene || currentScene.chatKey !== chatKey || currentScene.signature !== signature || !root.contains(currentScene.layer)) {
+    if (!currentScene || currentScene.chatKey !== chatKey || currentScene.signature !== signature || !root.contains(currentScene.floor)) {
       var scene = window.OfficeScene.render(Object.assign(input, {
         clock: performance.now() / 1000,
         prev: previousScenes.get(chatKey)
       }));
       previousScenes.set(chatKey, { items: input.items, people: scene.people, seats: scene.seats, tracks: scene.tracks });
-      currentScene = { chatKey: chatKey, signature: signature, data: scene, layer: sceneFrames(scene.frames) };
+      currentScene = { chatKey: chatKey, signature: signature, data: scene };
     }
     var workers = roster(currentScene.data);
     var effects = updateEffects(Array.from(items.values()), state.memos || []);
@@ -328,21 +358,28 @@
     var floor = el('div', 'fl-scene');
     floor.style.aspectRatio = FLOOR_W + ' / ' + FLOOR_H;
     floor.setAttribute('role', 'group'); floor.setAttribute('aria-label', 'Office floor');
-    floor.appendChild(currentScene.layer);
     var rail = el('div', 'fl-rail');
     var btns = new Map();
+    var scene = currentScene.data;
+    var seated = new Map(scene.seats.map(function (seat) { return [seat.id, seat]; }));
+    var people = new Map(scene.people.map(function (person) { return [person.id, person]; }));
+    var liveWorkers = new Map((state.workers || []).map(function (worker) { return [worker.id, worker]; }));
+    var agents = new Map(input.agents.map(function (agent) { return [agent.id, agent]; }));
+    var toolCalls = state.calls || state.toolCalls;
+    var calls = new Map((Array.isArray(toolCalls) ? toolCalls : []).filter(Boolean).map(function (call) { return [call.agentId, call]; }));
+    var actors = [];
     currentScene.data.hits.forEach(function (hit) {
       var w = workers.get(hit.id);
       var it = itemFor(w, items);
+      var person = people.get(hit.id);
+      var activity = activityFor(person, items, liveWorkers, agents, calls).trim().replace(/\s+/g, ' ');
       var b = el('button', 'fl-p');
       b.type = 'button';
       b.id = personId(hit.id);
-      b.style.left = (hit.x / FLOOR_W * 100) + '%';
-      b.style.top = (hit.y / FLOOR_H * 100) + '%';
       b.style.width = (hit.w / FLOOR_W * 100) + '%';
       b.style.height = (hit.h / FLOOR_H * 100) + '%';
       b.setAttribute('aria-controls', 'office-crt');
-      b.setAttribute('aria-label', w.label + (it ? ', ' + it.id + ' ' + it.status : ''));
+      b.setAttribute('aria-label', w.label + (it ? ', ' + it.id + ' ' + it.status : '') + (activity ? ', ' + activity : ''));
       if (w.id) {
         b.setAttribute('aria-haspopup', 'menu');
         b.setAttribute('aria-keyshortcuts', 'Shift+F10');
@@ -354,7 +391,52 @@
       });
       btns.set(hit.id, b);
       floor.appendChild(b);
+      var bubble = el('div', 'fl-speech');
+      bubble.appendChild(el('span'));
+      bubble.setAttribute('aria-hidden', 'true');
+      bubble.hidden = true;
+      floor.appendChild(bubble);
+      actors.push(Object.assign({}, seated.get(hit.id), {
+        hit: hit, button: b, bubble: bubble, activity: activity,
+        at: { x: hit.x + hit.w / 2, y: hit.y + hit.h },
+        lift: person && (person.signal || (person.id === 'reviewer' && person.itemId)) ? 14 : 0
+      }));
     });
+
+    var slot, reduced, layer, life = [];
+    function animateFloor() {
+      var clock = performance.now() / 1000;
+      var nextSlot = fx.lifeSlot(clock);
+      if (slot !== nextSlot || reduced !== fx.reduced.matches) {
+        slot = nextSlot;
+        reduced = fx.reduced.matches;
+        life = fx.idleLife(actors, scene.tracks, slot);
+        var drawn = window.OfficeScene.render(Object.assign({}, input, {
+          clock: clock,
+          prev: { items: input.items, people: scene.people, seats: scene.seats, tracks: scene.tracks.concat(life) }
+        }));
+        var nextLayer = sceneFrames(drawn.frames);
+        if (layer) layer.replaceWith(nextLayer);
+        else floor.prepend(nextLayer);
+        layer = nextLayer;
+      }
+      var tracks = scene.tracks.concat(life);
+      actors.forEach(function (actor) {
+        var track = tracks.find(function (t) { return t.id === actor.id && t.start <= clock && clock < t.start + t.dur; });
+        var at = (track && fx.trackPosition(track, clock)) || actor.at;
+        actor.button.style.left = (at.x - actor.hit.w / 2) / FLOOR_W * 100 + '%';
+        actor.button.style.top = (at.y - actor.hit.h) / FLOOR_H * 100 + '%';
+        var quip = track && clock >= track.sayFrom && clock < track.sayUntil && track.text;
+        var line = actor.activity || quip;
+        actor.bubble.hidden = !line;
+        if (!line) return;
+        if (actor.bubble.firstChild.textContent !== line) actor.bubble.firstChild.textContent = line;
+        actor.bubble.classList.toggle('fl-quip', !!quip);
+        actor.bubble.style.left = Math.min(89, Math.max(11, at.x / FLOOR_W * 100)) + '%';
+        var lift = actor.lift + (at.carry ? 14 : 0) + (quip ? track.bubbleLift || 0 : 0);
+        actor.bubble.style.top = (at.y - actor.hit.h - lift) / FLOOR_H * 100 + '%';
+      });
+    }
 
     function close() {
       var trigger = btns.get(picked);
@@ -399,6 +481,13 @@
     wrap.appendChild(map);
     wrap.appendChild(rail);
     root.replaceChildren(wrap);
+    currentScene.floor = floor;
+    clearInterval(floorTimer);
+    animateFloor();
+    var timer = floorTimer = setInterval(function () {
+      if (floor.isConnected) animateFloor();
+      else clearInterval(timer);
+    }, 100);
     var target = focusId && document.getElementById(focusId);
     if (target) {
       target.focus({ preventScroll: true });

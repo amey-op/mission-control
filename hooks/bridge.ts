@@ -11,7 +11,10 @@ export type BridgeFs = {
 export const STATE_CAP = 64 * 1024
 export const MEMO_LIMIT = 20
 
-export type BridgeItem = { id: string; title: string; status: string; tier?: string; role?: string; owner?: string }
+export type BridgeItem = {
+  id: string; title: string; status: string; tier?: string; role?: string; owner?: string
+  seatRole?: string; handoff?: { summary: string }; handoffAt?: number
+}
 export type BridgeWorker = { id: string; item: string; status: string }
 export type BridgeMemo = { from: string; to: string; text: string; at: number }
 export type BridgeDirection = { name: string; concept: string; palette: string; type: string; layout: string }
@@ -20,6 +23,11 @@ export type BridgePlan = { goal: string; items: BridgePlanItem[]; estimateUsd: n
 export type BridgeUsageRow = { name: string; input?: number; output?: number; usd: number }
 export type BridgeUsage = { byAgent: BridgeUsageRow[]; byPhase: BridgeUsageRow[] }
 export type BridgeLedgerRun = { goal: string; usd: number; tokens: number; when: number }
+export type BridgeRoleHandoffs = {
+  directions?: BridgeDirection[]
+  critic?: { score: number; defects: string[] }
+  lead?: string
+}
 export const USAGE_AGENTS = 12
 export type BridgeInput = {
   at: number
@@ -35,13 +43,49 @@ export type BridgeInput = {
   plan?: BridgePlan
   usage?: BridgeUsage
   ledger?: BridgeLedgerRun[]
+  roleHandoffs?: BridgeRoleHandoffs
 }
-export type BridgeState = Required<Omit<BridgeInput, 'directions' | 'plan' | 'usage' | 'ledger' | 'runSpentUsd'>> & {
+export type BridgeState = Required<Omit<BridgeInput, 'directions' | 'plan' | 'usage' | 'ledger' | 'runSpentUsd' | 'roleHandoffs'>> & {
   seq: number
+  handoffs?: Record<string, string>
 } & Pick<BridgeInput, 'directions' | 'plan' | 'usage' | 'ledger' | 'runSpentUsd'>
 
 const join = (dir: string, name: string) => `${dir.replace(/[\\/]+$/, '')}/${name}`
 const bytes = (s: string) => new TextEncoder().encode(s).length
+const summary = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, 2400).replace(/[\uD800-\uDBFF]$/, '')
+
+/** Match hand-offs to stable floor keys, including seats that stand in after a person leaves. */
+export function personHandoffs(input: BridgeInput): Record<string, string> {
+  const result = new Map<string, string>()
+  const put = (key: string, value: string) => {
+    const text = summary(value)
+    if (text && !result.has(key)) result.set(key, text)
+  }
+  const workers = new Map(input.workers?.map(w => [w.item, w.id]))
+  const latest = [...input.board].reverse().sort((a, b) => (b.handoffAt ?? 0) - (a.handoffAt ?? 0))
+  for (const i of latest) {
+    const owner = i.owner || workers.get(i.id)
+    if (!i.handoff || !owner) continue
+    put(`agent:${owner}`, i.handoff.summary)
+    put(`idle:${i.seatRole ?? i.role ?? 'builder'}`, i.handoff.summary)
+  }
+  for (const i of latest) {
+    const owner = i.owner || workers.get(i.id)
+    const handoff = owner && result.get(`agent:${owner}`)
+    if (handoff) put(`worker:${i.id}`, handoff)
+  }
+  const roles = input.roleHandoffs
+  const directions = roles?.directions?.length ? roles.directions : input.directions
+  if (directions?.length) put('idle:researcher', directions.map(d => `${d.name} — ${d.concept}`).join(' · '))
+  if (roles?.critic) {
+    const { score, defects } = roles.critic
+    const review = `Score ${score}/10. ${defects.length ? `Defects: ${defects.join(' · ')}` : 'No defects reported.'}`
+    put('reviewer', review)
+    put('idle:reviewer', review)
+  }
+  if (roles?.lead) put('head', roles.lead)
+  return Object.fromEntries(result)
+}
 
 const item = (i: BridgeItem): BridgeItem => ({
   id: i.id,
@@ -62,6 +106,8 @@ const trimUsage = (u: BridgeUsage): BridgeUsage => ({
 /** Build the state object (memos trimmed to the last 20). */
 export function buildState(seq: number, input: BridgeInput): BridgeState {
   const extra: Partial<BridgeState> = {}
+  const handoffs = personHandoffs(input)
+  if (Object.keys(handoffs).length) extra.handoffs = handoffs
   if (input.directions) extra.directions = input.directions.map(d => ({ name: d.name, concept: d.concept, palette: d.palette, type: d.type, layout: d.layout }))
   if (input.plan) {
     extra.plan = {
@@ -90,6 +136,8 @@ export function buildState(seq: number, input: BridgeInput): BridgeState {
 /** Serialize under the cap by trimming logs, notes, memos, usage agents, past runs, then board items. */
 export function fitState(state: BridgeState, cap = STATE_CAP): string {
   const s: BridgeState = { ...state, notes: [...state.notes], log: [...state.log], memos: [...state.memos], board: [...state.board] }
+  const handoffs = Object.entries(s.handoffs ?? {}).reverse()
+  if (s.handoffs) s.handoffs = { ...s.handoffs }
   if (s.usage) s.usage = { byAgent: [...s.usage.byAgent], byPhase: [...s.usage.byPhase] }
   if (s.ledger) s.ledger = [...s.ledger]
   let out = JSON.stringify(s)
@@ -99,6 +147,7 @@ export function fitState(state: BridgeState, cap = STATE_CAP): string {
     else if (s.memos.length) s.memos.shift()
     else if (s.usage && s.usage.byAgent.length) s.usage = { ...s.usage, byAgent: s.usage.byAgent.slice(0, -1) }
     else if (s.ledger?.length) s.ledger.pop()
+    else if (handoffs.length) delete s.handoffs![handoffs.shift()![0]]
     else if (s.board.length) s.board.pop()
     else break
     out = JSON.stringify(s)

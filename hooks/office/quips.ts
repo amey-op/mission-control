@@ -1,17 +1,17 @@
-// Break room one-liners, Severance-flavoured. Picked deterministically so a person keeps their line.
+// Break room one-liners. Picked deterministically so a person keeps their line.
 export const QUIPS: string[] = [
-  'waffle party when?',
-  'the work is mysterious and important',
-  'praise Kier',
-  'my outie owes me',
-  'a finger trap for the soul',
-  'is it a melon bar day?',
-  'refine, refine, refine',
-  'the numbers feel scary',
-  'just a little more coffee',
-  'I was told to smile',
-  'what is in the other room?',
-  'Kier would approve',
+  'my mug needs a mug',
+  'the stapler has seniority',
+  'put it on the sideways list',
+  'this chair has opinions',
+  'the kettle outranks us',
+  'no news from the fern',
+  'I filed the filing tray',
+  'somebody alphabetized the tea',
+  'the good pen is on leave',
+  'the clock is taking its time',
+  'the desk lamp looks busy',
+  'this drawer opens on Tuesdays',
 ]
 
 function hash(s: string): number {
@@ -27,16 +27,16 @@ export function quipFor(personId: string, n = 0): string {
 
 /** Short lines for the coffee corner, short enough for a bubble by the right wall. */
 export const CHAT_LINES: string[] = [
-  'more coffee?',
-  'praise Kier',
-  'melon bar day?',
-  'waffle party!',
-  'how is MDR?',
-  'nice tie',
-  'the numbers...',
-  'seen Milchick?',
-  'just one cup',
-  'Kier be with us',
+  'mug audit?',
+  'the good mug?',
+  'bean forecast?',
+  'kettle quorum',
+  'spoon missing',
+  'cup of quiet?',
+  'decaf alibi',
+  'tiny refill?',
+  'mug on loan',
+  'first sip wins',
 ]
 
 /** The coffee-corner line for this person; `n` steps on to the next ones. */

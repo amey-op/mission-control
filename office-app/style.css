@@ -97,6 +97,14 @@ body::after { /* faint CRT scanlines */
 .fl-replay.btn:hover { background:var(--green-lt); color:var(--ink); }
 .fl-scene { position:relative; background:#0a0f0d; }
 .fl-frames img { display:block; width:100%; height:auto; image-rendering:pixelated; }
+.fl-speech {
+  position:absolute; z-index:1; pointer-events:none; transform:translate(-50%, calc(-100% - 4px));
+  width:max-content; max-width:min(16.5%, 106px); padding:2px 3px; border:1px solid var(--ink);
+  background:var(--ink); color:var(--cream); text-align:center; font: bold clamp(9px, 2vw, 12px)/1.1 var(--mono);
+}
+.fl-speech > span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere; }
+.fl-speech::after { content:""; position:absolute; top:100%; left:calc(50% - 3px); border:3px solid transparent; border-top-color:var(--ink); }
+.fl-speech.fl-quip { max-width:min(21%, 125px); background:var(--cream); color:var(--ink); }
 .fl-p { position:absolute; padding:0; border:0; background:transparent; cursor:pointer; touch-action:manipulation; -webkit-touch-callout:none; user-select:none; }
 .fl-p:hover, .fl-p[aria-pressed=true], .fl-p:focus-visible { outline:2px solid var(--cream); outline-offset:-2px; }
 .codex-badge { display:inline-block; padding:0 4px; border:1px solid var(--screen-lit); background:var(--screen-lit); color:var(--cream); font-size:11px; font-weight:bold; }
