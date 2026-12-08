@@ -41,7 +41,7 @@ const item = (id: string, extra: Partial<Item> = {}): Item => ({
   notes: '',
   ...extra,
 })
-const head: Person = { id: 'head', name: 'Harmony Cobel', role: 'head', activity: 'idle' }
+const head: Person = { id: 'head', name: 'Head', role: 'head', activity: 'idle' }
 const worker = (agent: string, itemId: string, role: Person['role'] = 'builder'): Person => ({
   id: `agent:${agent}`,
   name: '',
@@ -201,14 +201,14 @@ test('dispatch, hand-off and rework move people without teleporting, even when t
 })
 
 test('one worker hands the folder in, waits in the reviewer room, reads the notes in the break room, and goes back', () => {
-  const casey: Person = { id: 'reviewer', name: '', role: 'reviewer', activity: 'read', itemId: 'A', agentId: 'r' }
+  const reviewer: Person = { id: 'reviewer', name: '', role: 'reviewer', activity: 'read', itemId: 'A', agentId: 'r' }
   const me = (waiting: boolean): Person => ({ ...worker('a', 'A', 'writer'), id: 'worker:A', ...(waiting ? { waiting: true, activity: 'idle' as const } : {}) })
   const doing = item('A', { role: 'writer', owner: 'a', ownerKind: 'agent' })
   const b1: Board = { items: [doing], people: [head, me(false)] }
   const s1 = stage(b1.people)
   expect(s1.find(s => s.id === 'worker:A')?.station).toBe('desk.4')
   // hand-off: carry the folder to the inbox and wait there, keeping the desk
-  const b2: Board = { items: [{ ...doing, status: 'review', reviewerAgent: 'r' }], people: [head, me(true), casey] }
+  const b2: Board = { items: [{ ...doing, status: 'review', reviewerAgent: 'r' }], people: [head, me(true), reviewer] }
   const p2 = planMoves({ ...b1, seats: s1 }, b2, 0)
   const seat2 = p2.seats.find(s => s.id === 'worker:A')
   expect(seat2?.station).toBe('inbox')
@@ -280,7 +280,7 @@ test('one agent under a new person id walks on, never out of the work-room door 
   expect(p.tracks.some(t => t.id === 'agent:ag7')).toBe(false)
 })
 
-test("rooms have jobs: Milchick presents a waiting plan in the head's office, and an escalated worker is called in there", () => {
+test("rooms have jobs: the Manager presents a waiting plan in the head's office, and an escalated worker is called in there", () => {
   const presenting = stage([{ ...head, signal: 'hand', presenting: true }])
   expect(presenting.find(s => s.role === 'manager')?.station).toBe('head.present')
   expect(stage([head]).find(s => s.role === 'manager')?.station).toBe('whiteboard')
@@ -294,7 +294,7 @@ test("rooms have jobs: Milchick presents a waiting plan in the head's office, an
   expect(t.spans.some(sp => sp.a.x === st('head.present').x && sp.a.y === st('head.present').y && sp.a.x === sp.b.x && sp.a.y === sp.b.y)).toBe(true)
 })
 
-test('an accepted worker has a coffee on the work floor; a sent-back one reads the notes with Milchick standing by', () => {
+test('an accepted worker has a coffee on the work floor; a sent-back one reads the notes with the Manager standing by', () => {
   const me = (waiting: boolean): Person => ({ ...worker('a', 'A'), id: 'worker:A', ...(waiting ? { waiting: true, activity: 'idle' as const } : {}) })
   const review: Board = { items: [item('A', { status: 'review', owner: 'a', ownerKind: 'agent' })], people: [head, me(true)] }
   const seats = stage(review.people)
@@ -303,7 +303,7 @@ test('an accepted worker has a coffee on the work floor; a sent-back one reads t
   const home = done.tracks.find(t => t.spans.some(sp => Math.abs(sp.t1 - sp.t0 - COFFEE_SECONDS) < 1e-9)) as Track
   const cup = home.spans.find(sp => Math.abs(sp.t1 - sp.t0 - COFFEE_SECONDS) < 1e-9)
   expect(STATION_BY_ID.get(['coffee.0', 'coffee.1'].find(c => st(c).x === cup?.a.x && st(c).y === cup?.a.y) ?? '')?.room).toBe('work')
-  // sent back: the worker reads the notes in the break room, and Milchick walks to break.watch and stays until they are done
+  // sent back: the worker reads the notes in the break room, and the Manager walks to break.watch and stays until they are done
   const back = planMoves({ ...review, seats }, { items: [item('A', { status: 'doing', owner: 'a', ownerKind: 'agent', rework: 1 })], people: [head, me(false)] }, 0)
   const reader = back.tracks.find(t => t.id === 'worker:A') as Track
   const read = reader.spans.find(sp => Math.abs(sp.t1 - sp.t0 - NOTES_SECONDS) < 1e-9) as (typeof reader.spans)[number]
@@ -314,9 +314,9 @@ test('an accepted worker has a coffee on the work floor; a sent-back one reads t
   expect(boss.to).toBe('whiteboard')
 })
 
-test('Ms. Casey never reads notes in the break room or takes a coffee', () => {
-  const casey: Person = { id: 'reviewer', name: '', role: 'reviewer', activity: 'read', itemId: 'A', agentId: 'r' }
-  const b1: Board = { items: [item('A', { status: 'review', reviewerAgent: 'r' })], people: [head, casey] }
+test('Reviewer never reads notes in the break room or takes a coffee', () => {
+  const reviewer: Person = { id: 'reviewer', name: '', role: 'reviewer', activity: 'read', itemId: 'A', agentId: 'r' }
+  const b1: Board = { items: [item('A', { status: 'review', reviewerAgent: 'r' })], people: [head, reviewer] }
   const seats = stage(b1.people)
   for (const next of [item('A', { status: 'doing', rework: 1 }), item('A', { status: 'done' })]) {
     const p = planMoves({ ...b1, seats }, { items: [next], people: [head] }, 0)

@@ -85,10 +85,10 @@ export function stage(people: readonly Person[], prev: ReadonlyMap<string, strin
   const used = new Set<string>()
   const lead = new Map<Role, string>()
   for (const p of people) if (!lead.has(p.role)) lead.set(p.role, p.id)
-  // Milchick's place: the whiteboard, or the head's office while a plan waits for the human's approval
-  const milchick = people.some(p => p.presenting) ? 'head.present' : 'whiteboard'
+  // The Manager's place: the whiteboard, or the head's office while a plan waits for the human's approval
+  const managerStation = people.some(p => p.presenting) ? 'head.present' : 'whiteboard'
   // stand-ins keep their home stations: an idle person sits at a dark desk (the break room is only for work sent back)
-  const idle = IDLE_SEATS.filter(s => !lead.has(s.role)).map(s => (s.role === 'manager' && milchick !== s.station ? { ...s, station: milchick } : s))
+  const idle = IDLE_SEATS.filter(s => !lead.has(s.role)).map(s => (s.role === 'manager' && managerStation !== s.station ? { ...s, station: managerStation } : s))
   for (const s of idle) used.add(s.station)
   // the reviewer's room spots go to waiting workers in order
   const wait = new Map<string, string>()
@@ -110,7 +110,7 @@ export function stage(people: readonly Person[], prev: ReadonlyMap<string, strin
   const rest: Person[] = []
   for (const p of people) {
     if (p.id === 'head') put(p, 'head')
-    else if (isLead(p) && p.role === 'manager') put(p, milchick)
+    else if (isLead(p) && p.role === 'manager') put(p, managerStation)
     else if (isLead(p) && p.role === 'reviewer') put(p, 'reviewer')
     else rest.push(p)
   }
@@ -282,7 +282,7 @@ export function planMoves(old: Board, next: Board, now: number, active: readonly
     const was = held === undefined ? undefined : oldItem.get(held)
     const is = held === undefined ? undefined : newItem.get(held)
     // hand-off: the item just left Doing, so its folder goes to the reviewer's inbox
-    // the coffee, the head's office and the notes are for workers only (not Ms. Casey, who holds the item she reviews)
+    // the coffee, the head's office and the notes are for workers only (the Reviewer stays with the item under review)
     const who = n ?? o
     const worker = who !== undefined && who.role !== 'reviewer' && who.role !== 'manager' && who.role !== 'head'
     const handed = is !== undefined && ['review', 'done'].includes(is.status) && (was === undefined ? held !== n?.itemId : was.status === 'doing')
@@ -315,7 +315,7 @@ export function planMoves(old: Board, next: Board, now: number, active: readonly
     if (stops[stops.length - 1]?.station !== to) stops.push({ station: to })
     tracks.push(buildTrack(id, (n ?? (o as Seat)).role, start, from, stops, n ? n.frame : null))
   }
-  // whoever reads the notes in the break room has Milchick standing over them, as in the show
+  // whoever reads the notes in the break room has the Manager standing over them
   const readEnd = tracks
     .map(t => {
       const sp = t.spans.find(x => x.look === 'p:carryF1' && Math.abs(x.t1 - x.t0 - NOTES_SECONDS) < 1e-9 && roomAt(x.a) === 'break')

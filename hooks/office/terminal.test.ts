@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { measureText } from './pixeltext'
-import { BINS, BIN_H, SVG_BUDGET, WIDTH, binOf, counts, fillRows, fileName, mdrSvg, percent } from './mdr'
+import { BINS, BIN_H, SVG_BUDGET, WIDTH, binOf, counts, fillRows, fileName, terminalSvg, percent } from './terminal'
 import type { Item, Status } from '../../types'
 
 const item = (id: string, status: Status, rework = 0): Item => ({
@@ -40,21 +40,21 @@ test('percent and fill rows', () => {
 })
 
 test('file name comes from the goal and fits', () => {
-  expect(fileName('Ship the login flow')).toBe('SHIP_THE_LOGIN_FLOW.MDR')
-  expect(fileName('')).toBe('PLAN.MDR')
+  expect(fileName('Ship the login flow')).toBe('SHIP_THE_LOGIN_FLOW.PLN')
+  expect(fileName('')).toBe('PLAN.PLN')
   const long = fileName('Rewrite the authentication middleware so session tokens rotate and the legacy cookie path is retired')
   expect(measureText(long, 'jost', 7).width <= 160).toBe(true)
-  expect(long.endsWith('.MDR')).toBe(true)
+  expect(long.endsWith('.PLN')).toBe(true)
 })
 
 test('svg is pure, integer, in budget and scales with the plan', () => {
-  const s = mdrSvg('Ship the new login flow', plan)
-  expect(s).toBe(mdrSvg('Ship the new login flow', plan))
+  const s = terminalSvg('Ship the new login flow', plan)
+  expect(s).toBe(terminalSvg('Ship the new login flow', plan))
   expect(s.length < SVG_BUDGET).toBe(true)
   expect(s.includes('<script') || s.includes('$')).toBe(false)
   expect(s.includes(`viewBox="0 0 ${WIDTH} `)).toBe(true)
   for (const m of s.matchAll(/ (?:x|y|width|height)="([^"]*)"/g)) expect(/^-?\d+$/.test(m[1]!)).toBe(true)
   const big = Array.from({ length: 200 }, (_, i) => item(`I${i}`, (['todo', 'doing', 'review', 'done'] as Status[])[i % 4]!, i % 7 === 0 ? 1 : 0))
-  expect(mdrSvg('Big', big).length < SVG_BUDGET).toBe(true)
-  expect(mdrSvg('Empty', []).length < SVG_BUDGET).toBe(true)
+  expect(terminalSvg('Big', big).length < SVG_BUDGET).toBe(true)
+  expect(terminalSvg('Empty', []).length < SVG_BUDGET).toBe(true)
 })

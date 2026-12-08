@@ -9,7 +9,7 @@ import { drawHit } from './hit'
 import { errandSay, idleErrands } from './idle'
 import { FLOOR_W, STATION_BY_ID } from './map'
 import type { LedgerInfo } from './ledgerwall'
-import { mdrSvg, HEIGHT as MDR_H, WIDTH as MDR_W } from './mdr'
+import { terminalSvg, HEIGHT as TERMINAL_H, WIDTH as TERMINAL_W } from './terminal'
 import { CHARACTERS } from './people'
 import type { Person } from './people'
 import { quipFor } from './quips'
@@ -20,7 +20,7 @@ import type { TranscriptMessage } from './transcript'
 import { layout, whiteboardSvg } from './whiteboard'
 import type { Moves } from './whiteboard'
 
-// The Office tab (X1): the floor with its people, the whiteboard and the refinement terminal side by side, Approve and
+// The Office tab (X1): the floor with its people, the whiteboard and the plan terminal side by side, Approve and
 // Reject while a plan is proposed, the roster and notes for picking, and the CRT panel for whatever is picked.
 // Pure draw module: register.tsx passes the kit, the live board data and the actions.
 
@@ -55,7 +55,7 @@ export function whereOf(seats: readonly Seat[]): Map<string, string> {
   for (const s of seats) {
     const st = STATION_BY_ID.get(s.station)
     if (!st || s.id === 'head' || s.id === 'reviewer' || s.role === 'manager') continue
-    if (st.room === 'reviewer') out.set(s.id, 'with Ms. Casey')
+    if (st.room === 'reviewer') out.set(s.id, 'with the Reviewer')
     else if (st.room === 'break') out.set(s.id, 'in the break room')
     else if (st.room === 'head') out.set(s.id, "at the head's office")
     else if (s.station.startsWith('coffee.')) out.set(s.id, 'on coffee')
@@ -70,9 +70,9 @@ export const QUIP_SECONDS = 30
  *  break in the break room, and a name for everyone (stand-ins go by their role's character). */
 export function floorTalk(d: Pick<OfficeData, 'people' | 'seats' | 'clock' | 'calls'>): { say: Map<string, string>; names: Map<string, string> } {
   const say = sayMap(d.people, d.calls ?? [])
-  // Ms. Casey says which item she is checking
-  const casey = d.people.find(p => p.id === 'reviewer')
-  if (casey?.itemId !== undefined) say.set(casey.id, `? reviewing ${casey.itemId}`)
+  // The Reviewer says which item is under review
+  const reviewer = d.people.find(p => p.id === 'reviewer')
+  if (reviewer?.itemId !== undefined) say.set(reviewer.id, `? reviewing ${reviewer.itemId}`)
   const names = nameMap(d.people)
   for (const s of d.seats) {
     if (!names.has(s.id)) names.set(s.id, CHARACTERS[s.role])
@@ -148,7 +148,7 @@ export function selectedPerson(sel: OfficeSel, people: readonly Person[]): Perso
 
 /** Whose chat the CRT shows for the selection: the main chat for the head, the worker's own chat (a subagent) for a
  *  person working or a note whose item an agent took, finished or not; null for someone running nothing (a stand-in,
- *  Milchick) or a note nobody has taken. */
+ *  the Manager) or a note nobody has taken. */
 export function crtSource(sel: OfficeSel, people: readonly Person[], items: readonly Item[]): 'main' | { agentId: string } | null {
   if (sel === null) return null
   if (sel.kind === 'person') {
@@ -201,21 +201,21 @@ export function drawOffice(kit: OfficeKit, d: OfficeData, a: OfficeActions): JSX
   )
 }
 
-/** The Whiteboard tab: the plan's sticky notes and the refinement terminal side by side, with Approve and Reject. They
+/** The Whiteboard tab: the plan's sticky notes and the plan terminal side by side, with Approve and Reject. They
  *  live on their own tab so the floor can use the whole pane. */
 export function drawBoardTab(kit: OfficeKit, d: OfficeData, a: Pick<OfficeActions, 'approve' | 'reject'>): JSX.Element {
   const { Box, Svg } = kit
   const row = splitRow(d.px)
   const wb = layout(d.items)
   const board = whiteboardSvg(d.items, d.moves)
-  const terminal = mdrSvg(d.goal || 'NO PLAN', d.items)
+  const terminal = terminalSvg(d.goal || 'NO PLAN', d.items)
   const approve = drawApprove(kit, { state: d.state, goal: d.goal, itemCount: d.items.length }, { approve: a.approve, reject: a.reject })
   return (
     <Box flexDirection="column" gap={1} key="office-boards">
       {approve}
       <Box key="office-row" columnGap={2}>
         <Svg key="office-whiteboard" source={board} alt="The whiteboard: the plan's notes in To do, Doing, Review and Done" {...svgSize(row.board, wb.width, wb.height)} />
-        <Svg key="office-terminal" source={terminal} alt="The refinement terminal: the plan as five bins and a progress bar" {...svgSize(row.terminal, MDR_W, MDR_H)} />
+        <Svg key="office-terminal" source={terminal} alt="The plan terminal: the plan as five bins and a progress bar" {...svgSize(row.terminal, TERMINAL_W, TERMINAL_H)} />
       </Box>
     </Box>
   )

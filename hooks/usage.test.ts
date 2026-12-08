@@ -99,13 +99,13 @@ test('runSummary totals one run by agent and phase', () => {
 })
 
 test('per project shows the folder name, from the recorded cwd or else the directory name', () => {
-  const withCwd = JSON.stringify({ type: 'user', cwd: 'C:\\dev\\severance-floor', timestamp: '2026-10-01T10:00:00Z' })
+  const withCwd = JSON.stringify({ type: 'user', cwd: 'C:\\dev\\my-project', timestamp: '2026-10-01T10:00:00Z' })
   const rows = scanFiles({
-    'C--dev-severance-floor/c1.jsonl': [withCwd, line('m1', '2026-10-01T10:00:00Z', [7, 0, 0, 0])].join('\n'),
+    'C--dev-my-project/c1.jsonl': [withCwd, line('m1', '2026-10-01T10:00:00Z', [7, 0, 0, 0])].join('\n'),
     'D--work-other/c2.jsonl': line('m2', '2026-10-01T10:00:00Z', [3, 0, 0, 0]),
   })
   expect(byProject(rows)).toEqual([
-    { key: 'severance-floor', tokens: 7 },
+    { key: 'my-project', tokens: 7 },
     { key: 'work-other', tokens: 3 },
   ])
 })

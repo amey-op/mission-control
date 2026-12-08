@@ -34,7 +34,7 @@ test('glyph rows match their declared box and are 1-bit', () => {
 
 test('advance widths are positive and grow with size', () => {
   for (const f of FONTS) {
-    const w = SIZES.map(s => measureText('Severance', f, s).width)
+    const w = SIZES.map(s => measureText('Work floor', f, s).width)
     expect(w[0]! > 0).toBe(true)
     expect(w[0]! < w[1]!).toBe(true)
     expect(w[1]! < w[2]!).toBe(true)
@@ -48,15 +48,15 @@ test('measureText sums advances and counts lines', () => {
 })
 
 test('output is deterministic crisp rects', () => {
-  const a = pixelText('Lumon', { font: 'michroma', size: 9, x: 4, y: 6, fill: '#123456' })
-  expect(a).toBe(pixelText('Lumon', { font: 'michroma', size: 9, x: 4, y: 6, fill: '#123456' }))
+  const a = pixelText('Office', { font: 'michroma', size: 9, x: 4, y: 6, fill: '#123456' })
+  expect(a).toBe(pixelText('Office', { font: 'michroma', size: 9, x: 4, y: 6, fill: '#123456' }))
   expect(a.startsWith('<g fill="#123456" shape-rendering="crispEdges">')).toBe(true)
   expect(a.includes('<rect ')).toBe(true)
 })
 
 test('rects stay inside the measured box and on integer pixels', () => {
-  const m = measureText('Macrodata', 'marcellus', 12)
-  const svg = pixelText('Macrodata', { font: 'marcellus', size: 12, x: 10, y: 20 })
+  const m = measureText('Plan progress', 'marcellus', 12)
+  const svg = pixelText('Plan progress', { font: 'marcellus', size: 12, x: 10, y: 20 })
   for (const mt of svg.matchAll(/x="(-?[\d.]+)" y="(-?[\d.]+)" width="(\d+)" height="1"/g)) {
     const x = Number(mt[1]), y = Number(mt[2]), w = Number(mt[3])
     expect(Number.isInteger(x) && Number.isInteger(y)).toBe(true)

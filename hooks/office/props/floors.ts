@@ -22,7 +22,7 @@ function checker(x: number, y: number, w: number, h: number, base: string, alt: 
   return s
 }
 
-/** Green MDR carpet. */
+/** Green office carpet. */
 export const carpetFloor = (x: number, y: number, w: number, h: number): string =>
   checker(x, y, w, h, C.carpet, C.carpetMid, darken(C.carpetMid, 0.18), lighten(C.carpet, 0.2))
 

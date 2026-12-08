@@ -22,8 +22,8 @@ export function render({ items, agents, planState, clock, prev }: RenderInput) {
     : { seats: stage(people), tracks: [] }
   const names = nameMap(people)
   const say = sayMap(people)
-  const casey = people.find(p => p.id === 'reviewer')
-  if (casey?.itemId !== undefined) say.set(casey.id, `? reviewing ${casey.itemId}`)
+  const reviewer = people.find(p => p.id === 'reviewer')
+  if (reviewer?.itemId !== undefined) say.set(reviewer.id, `? reviewing ${reviewer.itemId}`)
 
   const hits: Hit[] = []
   for (const seat of seats) {

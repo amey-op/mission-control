@@ -1,8 +1,14 @@
-# Mission Control: Office
+# Mission Control
 
-A [Claude Code](https://claude.com/claude-code) plugin that adds a control surface to a session: a band above the prompt, a pane with the plan and the agents, a shared board, a cost ledger, a usage tab, and an **Office** view where each agent is a person at a desk.
+A [Claude Code](https://claude.com/claude-code) plugin that turns a session into a small team. An orchestrator plans the work and hands it to workers in tiers (haiku, sonnet, opus, and Codex for raw coding). A shared board, a cost ledger and a usage budget keep the run visible. The **Office** is a pixel-art view where each agent is a person at a desk.
 
-> **Status:** the Office is built. Maintainer acceptance is pending. See [docs/DESIGN.md](docs/DESIGN.md) for the design and [docs/DECISIONS.md](docs/DECISIONS.md) for the reasons behind the choices.
+- **Orchestrator with worker tiers.** You approve a plan, then workers run in parallel and hand work back for review.
+- **`/mc-ship` one-shot runs.** A scout offers three directions, you pick one, a planner makes the plan, workers build, a critic reviews visible work, checks run, and a report follows.
+- **Shared board and ledger.** Several chats share one plan board. The ledger shows cost, tokens and time per task.
+- **Usage and budget.** Caps for the five-hour and weekly plan windows, with a pace reading.
+- **The Office.** A pixel-art floor in the pane and as a browser app, with people, rooms, hand-offs and a whiteboard.
+
+See [docs/DESIGN.md](docs/DESIGN.md) for the design and [docs/DECISIONS.md](docs/DECISIONS.md) for the reasons behind the choices. Every step the project took is listed in [docs/ITERATIONS.md](docs/ITERATIONS.md).
 
 ## What it does
 
@@ -149,7 +155,7 @@ The plugin writes the app's files to `~/.claude/boards/office`:
 Three ways to open it:
 
 - **Browser, live data.** `node scripts/serve-office.js [port]` serves `office-app/` and the plugin's state files on `http://localhost:8769/` by default. This view is read-only; sending commands needs the desktop app.
-- **Desktop app.** `office-app/desktop-app.html` is a small loader. It asks for the `office-app` folder (default `C:/dev/severance-floor/office-app`), reads the app from disk and runs it, so updating the plugin updates the app. The folder is remembered.
+- **Desktop app.** `office-app/desktop-app.html` is a small loader. It asks for the `office-app` folder (the field starts empty), reads the app from disk and runs it, so updating the plugin updates the app. The folder is remembered.
 - **Static server.** Any static file server over `office-app/`, as described above.
 
 The floor is drawn by `office-app/scene.js`, a bundle built from `hooks/office/browser.ts` and the rest of `hooks/office`. Rebuild it after changing the floor code:
@@ -176,6 +182,16 @@ Set in the band, or in `.mission-control.json`:
 
 Workers never run git. The lead puts only an item's files on its branch, and merges once the checks pass.
 
+## Iterations
+
+Each step of the build is tagged. [docs/ITERATIONS.md](docs/ITERATIONS.md) lists every tag with its date and what it added. To look at the project as it was at one of them:
+
+```bash
+git checkout round-10
+```
+
+Run `git checkout main` to come back to the latest version.
+
 ## Develop
 
 ```bash
@@ -200,12 +216,12 @@ office-app/                  the Office as a browser app (static files)
 theme/                       palette, cast, fonts and reference notes for the retro office theme
 scripts/                     svgbudget.js, fontbake.js, tail-transcript.js
 types/index.d.ts             mod state types
-docs/                        design, reference, decisions
+docs/                        design, reference, decisions, iterations
 ```
 
 ## The theme
 
-The Office uses a retro office theme. It is an unofficial fan style, unaffiliated with any studio or rights holder. It uses no stills, logos or fonts from any production. The look lives in `theme/`, so it can be swapped for a neutral theme before any public release.
+The Office uses a generic retro office look: flat colours, pixel sprites and a small set of role-based characters. It uses no stills, logos or fonts from any production. The look lives in `theme/`, so it can be swapped.
 
 ## Credits
 

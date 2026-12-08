@@ -18,14 +18,14 @@ export type HairShape = {
   long: boolean
   /** bangs that stand off the forehead in the side view */
   bangs: boolean
-  /** temples drawn with key i (silver on Burt) */
+  /** temples drawn with key i (silver on the Designer) */
   temples: boolean
 }
 
 const sides = (a: number, l: string, b: number, r: string, n: number): Template => Array.from({ length: n }, () => [[a, l], [b, r]])
 
 export const HAIR: Record<HairStyle, HairShape> = {
-  // Mark: brown, side-parted, fringe swept to his left
+  // Builder: brown, side-parted, fringe swept to his left
   sidePart: {
     front: [
       null,
@@ -46,7 +46,7 @@ export const HAIR: Record<HairStyle, HairShape> = {
     bangs: false,
     temples: false,
   },
-  // Milchick: close crop, straight hairline, no volume (keeps him tall and neat)
+  // Manager: close crop, straight hairline, no volume (keeps him tall and neat)
   crop: {
     front: [
       null,
@@ -65,7 +65,7 @@ export const HAIR: Record<HairStyle, HairShape> = {
     bangs: false,
     temples: false,
   },
-  // Irving: gray curls with volume, high forehead
+  // Researcher: gray curls with volume, high forehead
   curly: {
     front: [
       null,
@@ -86,7 +86,7 @@ export const HAIR: Record<HairStyle, HairShape> = {
     bangs: false,
     temples: false,
   },
-  // Dylan: short dark curls, tight to the head
+  // Marketer: short dark curls, tight to the head
   curlyShort: {
     front: [
       null,
@@ -105,7 +105,7 @@ export const HAIR: Record<HairStyle, HairShape> = {
     bangs: false,
     temples: false,
   },
-  // Burt and Petey: combed straight back, streaked; Burt's temples are silver
+  // Designer and Analyst: combed straight back, streaked; Designer's temples are silver
   swept: {
     front: [
       null,
@@ -126,7 +126,7 @@ export const HAIR: Record<HairStyle, HairShape> = {
     bangs: false,
     temples: true,
   },
-  // Helly: auburn, straight bangs, shoulder length
+  // Writer: auburn, straight bangs, shoulder length
   bangsLong: {
     front: [
       null,
@@ -149,7 +149,7 @@ export const HAIR: Record<HairStyle, HairShape> = {
     bangs: true,
     temples: false,
   },
-  // Cobel: silver, centre part, shoulder length, swept away from the forehead
+  // Head: silver, centre part, shoulder length, swept away from the forehead
   silverPart: {
     front: [
       null,
@@ -172,7 +172,7 @@ export const HAIR: Record<HairStyle, HairShape> = {
     bangs: false,
     temples: false,
   },
-  // Ms. Casey: black chin-length bob, blunt straight bangs
+  // Reviewer: black chin-length bob, blunt straight bangs
   bob: {
     front: [
       null,

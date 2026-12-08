@@ -68,15 +68,15 @@ export function fillRows(count: number, total: number, rows: number = BIN_H - 2)
   return Math.min(rows, Math.max(1, Math.round((rows * count) / total)))
 }
 
-/** File name for the plan goal: upper case, words joined by "_", only A-Z 0-9, cut to fit `maxW` with ".MDR" on. */
+/** File name for the plan goal: upper case, words joined by "_", only A-Z 0-9, cut to fit `maxW` with ".PLN" on. */
 export function fileName(goal: string, maxW: number = BAR.w - 40): string {
   const slug = goal.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'PLAN'
   let s = slug
-  while (s.length > 1 && textW(s + '.MDR') > maxW) s = s.slice(0, -1)
-  return s.replace(/_+$/, '') + '.MDR'
+  while (s.length > 1 && textW(s + '.PLN') > maxW) s = s.slice(0, -1)
+  return s.replace(/_+$/, '') + '.PLN'
 }
 
-export function mdrSvg(goal: string, items: readonly Item[]): string {
+export function terminalSvg(goal: string, items: readonly Item[]): string {
   const c = counts(items)
   const total = items.length
   const pct = percent(items)
@@ -88,7 +88,7 @@ export function mdrSvg(goal: string, items: readonly Item[]): string {
   out += rect(SCREEN.x - 2, SCREEN.y - 2, SCREEN.w + 4, SCREEN.h + 4, CASE_DEEP)
   out += rect(SCREEN.x, SCREEN.y, SCREEN.w, SCREEN.h, GLASS)
   // header: terminal title and the item count
-  out += text('MACRODATA REFINEMENT', SCREEN.x + 6, SCREEN.y + 4, GLOW)
+  out += text('DATA REFINEMENT', SCREEN.x + 6, SCREEN.y + 4, GLOW)
   out += text(`${total} ITEMS`, SCREEN.x + SCREEN.w - 6, SCREEN.y + 4, DIM, 'end')
   out += rect(SCREEN.x + 6, SCREEN.y + 15, SCREEN.w - 12, 1, GLOW)
   // five bins

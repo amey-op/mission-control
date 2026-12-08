@@ -6,9 +6,9 @@ import type { HitKit } from './hit'
 import type { Person } from './people'
 
 const PEOPLE: Person[] = [
-  { id: 'head', name: 'Harmony Cobel', role: 'head', activity: 'idle' },
-  { id: 'agent:a1', name: 'Mark S.', role: 'builder', activity: 'edit', itemId: 'I1', agentId: 'a1' },
-  { id: 'agent:a2', name: 'Irving B.', role: 'researcher', activity: 'web', itemId: 'I2', agentId: 'a2' },
+  { id: 'head', name: 'Head', role: 'head', activity: 'idle' },
+  { id: 'agent:a1', name: 'Builder 1', role: 'builder', activity: 'edit', itemId: 'I1', agentId: 'a1' },
+  { id: 'agent:a2', name: 'Researcher', role: 'researcher', activity: 'web', itemId: 'I2', agentId: 'a2' },
 ]
 const ITEMS = [{ id: 'I1', title: 'Roster' }, { id: 'I2', title: 'Panel' }] as Item[]
 
@@ -29,13 +29,13 @@ test('widths are whole percents and labels carry name, role, icon', () => {
   expect(cellPct(3)).toBe('33%')
   expect(cellPct(0)).toBe('100%')
   expect(cellPct(500)).toBe('1%')
-  expect(personLabel(PEOPLE[1]!, true)).toBe('▸ [/] Mark S. · builder · working')
-  expect(personLabel(PEOPLE[0]!, false)).toBe('  [ ] Harmony Cobel · head · idle')
+  expect(personLabel(PEOPLE[1]!, true)).toBe('▸ [/] Builder 1 · builder · working')
+  expect(personLabel(PEOPLE[0]!, false)).toBe('  [ ] Head · head · idle')
   expect(noteLabel(ITEMS[0]!, false)).toBe('  I1 Roster')
 })
 
-test('state says where someone is, else working, idle or with Ms. Casey', () => {
-  expect(personState({ ...PEOPLE[1]!, waiting: true })).toBe('with Ms. Casey')
+test('state says where someone is, else working, idle or with the Reviewer', () => {
+  expect(personState({ ...PEOPLE[1]!, waiting: true })).toBe('with the Reviewer')
   expect(personState(PEOPLE[1]!, new Map([['agent:a1', 'in the break room']]))).toBe('in the break room')
   expect(ROSTER_HEADING).toBe('Click someone to see what they are doing')
 })

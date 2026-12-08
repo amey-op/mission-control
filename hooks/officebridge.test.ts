@@ -54,9 +54,9 @@ test('Office state writes cast labels without agent ids for doing, review and do
   await officeTick(h)
 
   const expected = [
-    { id: 'agent-a', item: 'a', status: 'doing', label: 'Mark S. (builder)' },
-    { id: 'agent-b', item: 'b', status: 'review', label: 'Irving B. (builder)' },
-    { id: 'agent-c', item: 'c', status: 'done', label: 'Helly R. (writer)' },
+    { id: 'agent-a', item: 'a', status: 'doing', label: 'Builder 1 (builder)' },
+    { id: 'agent-b', item: 'b', status: 'review', label: 'Builder 2 (builder)' },
+    { id: 'agent-c', item: 'c', status: 'done', label: 'Writer (writer)' },
   ]
   for (const name of ['state.json', 'state-test.json']) {
     const state = read(name)

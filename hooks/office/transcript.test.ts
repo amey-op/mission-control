@@ -50,9 +50,9 @@ test('clips long text', () => {
 })
 
 test('transcriptCandidates tries the cwd folder first, then every other folder', () => {
-  expect(projectFolder('C:/dev/severance-floor')).toBe('C--dev-severance-floor')
-  const main = transcriptCandidates('/p', 'C:/dev/severance-floor', ['scratch-x', 'C--dev-severance-floor'], 'sid')
-  expect(main).toEqual(['/p/C--dev-severance-floor/sid.jsonl', '/p/scratch-x/sid.jsonl'])
+  expect(projectFolder('C:/dev/office-floor')).toBe('C--dev-office-floor')
+  const main = transcriptCandidates('/p', 'C:/dev/office-floor', ['scratch-x', 'C--dev-office-floor'], 'sid')
+  expect(main).toEqual(['/p/C--dev-office-floor/sid.jsonl', '/p/scratch-x/sid.jsonl'])
   const sub = transcriptCandidates('/p', 'C:/dev', ['scratch-x'], 'sid', 'a1')
   expect(sub[1]).toBe('/p/scratch-x/sid/subagents/agent-a1.jsonl')
 })
