@@ -53,6 +53,9 @@ The raised hand and the stamp come from the shared board's state, not from guess
 ## Later additions
 - **Codex tier.** `codex` is a tier in `hooks/board.ts`. Its worker only runs `scripts/codex.js run`, which calls the Codex CLI in a sandboxed work folder. At 90% usage in either window, or on failure, the script exits 2 and `codexFallback` makes the lead re-dispatch the item on sonnet.
 - **Office app.** `office-app/` shows the same state in a browser. The plugin writes `state*.json` and `index.json` to `~/.claude/boards/office` and reads commands from `inbox/`. `scripts/serve-office.js` (port 8769) serves it read-only with live data. `office-app/desktop-app.html` loads the app from disk inside the desktop app. `office-app/scene.js` is built from `hooks/office/browser.ts` by `scripts/build-scene.js`, so the browser draws the same floor as the pane.
+- **Run flow and critic.** `/mc-ship` runs scout, pick, plan, build, review and checks (see the README). The critic marks defects `[blocking]` or `[minor]`; a score of 8+ with none blocking is accepted, otherwise one rework and a fresh score.
+- **Codex runner.** `scripts/codex.js` has `paths`, `run [--detach]` and `wait`; its files are in the temp folder.
+- **Office app screens.** Floor, Run, Inbox, People and Ledger, a chat picker by goal, past runs from all chats, hand-offs in the CRT panel, activity bubbles and idle life.
 - **Persistence.** `hooks/persist.ts` stores the board, the ship run and the Orchestrate flag per chat under `board:<id>`, `ship:<id>` and `orchestrate:<id>`, and restores them at start only into empty cells.
 
 ## Work breakdown

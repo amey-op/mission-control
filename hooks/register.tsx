@@ -23,7 +23,7 @@ import { STEER_TEXT, report as breakerReport } from './breaker'
 import { isStaleWake, withoutPastes } from './paste'
 import { C } from './theme'
 import { BIG_AT, BROWSE_TEXT, FIND_SKILLS_TEXT, HEAVY_TEXT, PLAN_FIRST_PREFIX, PLAN_TEXT, RESEARCH_TEXT, addUsage, detectIntent, findOneText, fmtTokens, fmtUsd, isBrowserTool, labelFor, ledgerMarkdown, migrateHistory, newTask, recommend, scoreBigness, summarizeBrowserCall } from './lib'
-import { approvePlan, askReviewer, budgetProtocolLine, onMeasure, recordTurnUsage, closeOutBoard, endOrchestration, registerOrchestration, rejectPlan, removeItem, setItem, startWorker, steerAgent } from './orch'
+import { approvePlan, askReviewer, runBudgetCommand, budgetProtocolLine, onMeasure, recordTurnUsage, closeOutBoard, endOrchestration, registerOrchestration, rejectPlan, removeItem, setItem, startWorker, steerAgent } from './orch'
 import { SAID_FIELDS, officeData, officeEnabled, refreshFloor } from './pane'
 import { PANE, boardCommand, ensureProjectConfig, finishCurrentTask, handoffShared, joinBoard, leaveBoard, openPane, pollShared, postEvent, publishPlan, refreshProjectSkills, scanSkills, setGit, setOrchestrate, sharedStatus, startShared, type SkillScanHost } from './shared'
 
@@ -264,6 +264,11 @@ export const register: Register = on => {
       argumentHint: 'join <name>',
     })
     await engine.command.register({
+      name: 'mc-budget',
+      description: 'Budget mode: 5h X% week Y% | off | later <text> (same as /budget)',
+      argumentHint: '5h 30% week 10%',
+    })
+    await engine.command.register({
       name: 'mc-project',
       description: "Apply this folder's .mission-control.json (board, Orchestrate, git rule)",
     })
@@ -334,6 +339,13 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'board' }, async (engine, e) => boardCommand(host(engine), e.args))
+
+  on('command.run', { command: 'mc-budget' }, async (engine, e) => {
+    const h = host(engine)
+    await loadBudget(h)
+    const msg = await runBudgetCommand(h, e.args.trim())
+    return { text: msg }
+  })
 
   on('command.run', { command: 'mc-project' }, async engine => {
     const did = await ensureProjectConfig(host(engine), true)
