@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import type { Board, ShipRun } from '../types'
 import { applyAgentDone, normalizeItems } from './board'
-import { finishShipCritic, shipStartCommand, shipWorkerReview, type ShipCommandHost, type ShipPlanRun } from './shipcmd'
+import { finishShipCritic, shipScoreLines, shipStartCommand, shipWorkerReview, type ShipCommandHost, type ShipPlanRun } from './shipcmd'
 
 test('a second ship_start for a live run says not to start another scout', async () => {
   let run: ShipRun | null = { goal: 'timer', phase: 'scout', scouts: {} }
@@ -32,7 +32,8 @@ function reviewHarness(ship: ShipPlanRun | null, file = 'index.html') {
   } as unknown as ShipCommandHost
   const handoff = (owner: string, summary: string) => {
     const b = board!
-    const items = b.items.map(i => ({ ...i, owner, status: 'doing' as const }))
+    const first = b.items.find(i => i.status !== 'done')?.id
+    const items = b.items.map(i => (i.id === first ? { ...i, owner, status: 'doing' as const } : i))
     board = { ...b, items: applyAgentDone(items, owner, `HANDOFF\nsummary: ${summary}\nchecks: npm test passed`, undefined, 20).items }
   }
   return { h, handoff, spawns, wakes, item: () => board!.items[0]!, phase: () => ship?.phase }
@@ -54,8 +55,7 @@ test('visible ship hand-off waits for the critic and a 9 with no defects auto-ac
   expect(item().status).toBe('done')
   expect(phase()).toBe('integrate')
   expect(wakes.length).toBe(1)
-  expect(wakes[0]).toContain('Critic scored 9/10. Automatically accepted.')
-  expect(wakes[0]).toContain('Built the timer')
+  expect(wakes[0]).toContain('build: 9/10')
   expect(wakes[0]).toContain('call ship_checks')
 })
 
@@ -66,7 +66,7 @@ test('an 8 with only a minor defect auto-accepts', async () => {
   await finishShipCritic(h, 'agent-1', 'SCORE 8/10\nDEFECTS\n[minor] Reset spacing varies\nVERDICT accept')
   expect(item().status).toBe('done')
   expect(spawns.length).toBe(1)
-  expect(wakes[0]).toContain('Automatically accepted. Defects: [minor] Reset spacing varies')
+  expect(wakes[0]).toContain('build: 8/10\n  [minor] Reset spacing varies')
 })
 
 test('an 8 with a blocking defect reworks with blockers first and accepts the fresh score', async () => {
@@ -84,7 +84,7 @@ test('an 8 with a blocking defect reworks with blockers first and accepts the fr
   await finishShipCritic(h, 'agent-3', 'SCORE 9/10')
   expect(item().status).toBe('done')
   expect(item().rework).toBe(1)
-  expect(wakes[0]).toContain('Critic scored 9/10. Automatically accepted.')
+  expect(wakes[0]).toContain('build: 9/10')
 })
 
 test('a low score dispatches the defects once and wakes only for the fresh final score', async () => {
@@ -133,4 +133,46 @@ test('an invalid critic score leaves the hand-off for manual review', async () =
   expect(spawns.length).toBe(1)
   expect(wakes.length).toBe(1)
   expect(wakes[0]).toContain('no valid score')
+})
+
+test('after an auto-accept the next runnable item is dispatched without waking the lead, then one compact end wake', async () => {
+  const { h, handoff, spawns, wakes } = reviewHarness(building)
+  const hb = h as unknown as { st: { board: { get: () => Promise<Board | null>; set: (f: (b: Board | null) => Board | null) => Promise<void> } } }
+  await hb.st.board.set(b => b && {
+    ...b, items: normalizeItems([
+      { id: 'build', title: 'Timer', goal: 'Open http://localhost:3000.', files: ['index.html'], check: 'npm test' },
+      { id: 'polish', title: 'Polish', goal: 'Polish it.', files: ['index.html'], check: 'npm test', deps: ['build'] },
+    ], 10),
+  })
+  handoff('worker', 'Built the timer')
+  await shipWorkerReview(h, 'worker')
+  await finishShipCritic(h, 'agent-1', 'SCORE 9/10\nDEFECTS\n[minor] a\n[minor] b\n[minor] c\n[minor] d\nVERDICT accept')
+  const items = () => hb.st.board.get().then(b => b!.items)
+  expect(wakes.length).toBe(0)
+  expect((await items())[0]?.status).toBe('done')
+  expect((await items())[1]?.status).toBe('doing')
+  expect(spawns.length).toBe(2)
+  expect(spawns[1]?.prompt).toContain('Polish')
+
+  handoff('agent-2', 'Polished')
+  await hb.st.board.set(b => b && { ...b, items: b.items.map(i => (i.id === 'polish' ? { ...i, owner: 'worker', status: 'review' as const } : i)) })
+  await shipWorkerReview(h, 'worker')
+  await finishShipCritic(h, 'agent-3', 'SCORE 10/10')
+  expect(wakes.length).toBe(1)
+  expect(wakes[0]).toContain('build: 9/10')
+  expect(wakes[0]).toContain('polish: 10/10')
+  expect(wakes[0]).toContain('call ship_checks')
+  expect(wakes[0]).not.toContain('[minor] d')
+})
+
+test('shipScoreLines caps defects at three lines per item and a ship wake stays short', async () => {
+  const text = shipScoreLines([{ id: 'a', reviewNotes: 'Critic scored 9/10.\nd1\nd2\nd3\nd4' }] as never)
+  expect(text.split('\n').length).toBe(4)
+  expect(text).not.toContain('d4')
+  const { h, handoff, wakes } = reviewHarness(building)
+  handoff('worker', 'x'.repeat(900))
+  await shipWorkerReview(h, 'worker')
+  await finishShipCritic(h, 'agent-1', 'SCORE 7/10')
+  await finishShipCritic(h, 'agent-1', 'SCORE 7/10')
+  expect((wakes[0] ?? '').length).toBeLessThan(500)
 })
