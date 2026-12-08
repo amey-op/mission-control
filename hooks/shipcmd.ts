@@ -196,8 +196,19 @@ function shipReviewText(item: Item, result: string): string {
   const handoff = item.handoff
   return [
     `Mission Control /ship: ${item.id} — ${result}`,
-    `Hand-off: ${handoff?.summary ?? ''} | files: ${handoff?.files ?? ''} | checks: ${handoff?.checks ?? ''} | issues: ${handoff?.issues ?? ''}`,
+    `${(handoff?.summary ?? '').slice(0, 300)} | files: ${handoff?.files ?? ''}`,
   ].join('\n')
+}
+
+const MAX_DEFECT_LINES = 3
+
+/** One compact line group per item: its score and up to three defects. Used for the single end-of-build wake. */
+export function shipScoreLines(items: Item[]): string {
+  return items.map(i => {
+    const [head = 'accepted', ...defects] = (i.reviewNotes ?? '').split('\n').filter(Boolean)
+    const score = head.replace(/^Critic scored /, '').replace(/\.$/, '')
+    return [`${i.id}: ${score}`, ...defects.slice(0, MAX_DEFECT_LINES).map(d => `  ${d.slice(0, 160)}`)].join('\n')
+  }).join('\n')
 }
 
 export async function shipWorkerReview(h: ShipCommandHost, workerId: string) {
@@ -270,7 +281,7 @@ export async function finishShipCritic(h: ShipCommandHost, agentId: string, answ
   await setItem(h, item.id, i => {
     if (i.status !== 'review' || i.reviewerAgent !== agentId || i.reviewNotes !== CRITIC_PENDING) return i
     settled = true
-    if (accepted) return { ...i, status: 'done', endedAt: at, reviewerAgent: undefined, reviewNotes: result }
+    if (accepted) return { ...i, status: 'done', endedAt: at, reviewerAgent: undefined, reviewNotes: [result, ...critic.defects.slice(0, MAX_DEFECT_LINES)].join('\n') }
     if (rework) return {
       ...i, status: 'todo', rework: i.rework + 1, owner: undefined, reviewAt: undefined, endedAt: undefined,
       reviewerAgent: undefined, reviewNotes: undefined,
@@ -290,8 +301,24 @@ export async function finishShipCritic(h: ShipCommandHost, agentId: string, answ
     }
     h.submitSoon(shipReviewText(item, `${result} Rework is queued. ${failure}`))
   } else if (accepted) {
-    const defects = critic.defects.length ? ` Defects: ${critic.defects.join(' | ')}` : ''
-    h.submitSoon(`${shipReviewText(item, `${result} Automatically accepted.${defects}`)}\n${await reviewProgress(h)}`)
+    const progress = await reviewProgress(h)
+    const after = await h.st.board.get()
+    if (after?.state === 'done') {
+      h.submitSoon(`/ship: all items accepted.\n${shipScoreLines(after.items)}\n${progress}`)
+    } else {
+      // keep building: start whatever became runnable without waking the lead
+      const next = nextRunnable(after?.items ?? [])
+      if (next.length > 0) {
+        let failure = ''
+        try {
+          const out = await dispatchWithBudget(h, next.slice(0, MAX_PARALLEL_WORKERS), canStart)
+          if ('deny' in out) failure = out.deny
+        } catch (err) {
+          failure = String(err)
+        }
+        if (failure) h.submitSoon(`/ship: ${item.id} accepted. Could not start ${next.join(', ')}: ${failure.slice(0, 200)}`)
+      }
+    }
   } else {
     const next = valid ? 'Rework used. Review this final result and decide whether to accept or fix it inline.' : 'Run the critic again and review this item manually.'
     h.submitSoon(shipReviewText(item, `${result} ${next}`))
