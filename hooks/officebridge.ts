@@ -169,10 +169,15 @@ export async function officeTick(h: OfficeBridgeHost) {
       await h.store.set(handoffKey, saved)
     }
     const recent = saved?.value
+    // a person is named by their own role; a second person of a role seated at another role's desk gets a number
+    const perRole = new Map<string, number>()
     const workers = items.flatMap(i => {
       if (!i.owner || (i.status !== 'doing' && i.status !== 'review' && i.status !== 'done')) return []
       const role = i.role ?? 'builder'
-      const name = CHARACTERS[cast.get(i.id) ?? role]
+      const n = (perRole.get(role) ?? 0) + 1
+      perRole.set(role, n)
+      const seat = cast.get(i.id) ?? role
+      const name = seat === role ? CHARACTERS[seat] : `${role.charAt(0).toUpperCase()}${role.slice(1)} ${n}`
       return [{ id: i.owner, label: `${name} (${role})`, item: i.id, status: i.status }]
     })
     const input = {

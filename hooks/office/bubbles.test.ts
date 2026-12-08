@@ -80,8 +80,8 @@ test('a bubble sits centred over the head and lifts; a plate sits centred under 
   expect(b.x + Math.floor(b.w / 2)).toBe(100)
   expect(b.y + b.h <= 200 - 32 + 1).toBe(true)
   expect(sayBox('$ running tests', 100, 200, 13).y).toBe(b.y - 13)
-  const plate = namePlate('Mark S.', 100, 200)
-  const w = plateWidth('Mark S.')
+  const plate = namePlate('Builder 1', 100, 200)
+  const w = plateWidth('Builder 1')
   for (const m of plate.matchAll(RECT)) {
     const [x, y, rw, h] = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])]
     expect(x >= 100 - Math.floor(w / 2) && x + rw <= 100 - Math.floor(w / 2) + w && y >= 201 && y + h <= 201 + PLATE_H).toBe(true)

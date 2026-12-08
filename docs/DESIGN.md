@@ -11,13 +11,13 @@ The Office turns an orchestrated run into a small pixel-art workplace seen from 
 | Room | Used when |
 |---|---|
 | Work floor (six desks in two rows of three, CRTs, whiteboard, progress terminal, coffee corner) | an item is dispatched, worked on, or idle; coffee after an accept |
-| Head's office | management: the lead works or needs you; Milchick presents a plan waiting for approval; an escalated worker is called in; a wall display shows cost, tokens, items done, minutes |
-| Reviewer's room | checking: every hand-off goes to Ms. Casey's inbox, and she reviews it |
-| Break room | only work sent back: the worker reads the notes, Milchick stands over them |
+| Head's office | management: the lead works or needs you; the manager presents a plan waiting for approval; an escalated worker is called in; a wall display shows cost, tokens, items done, minutes |
+| Reviewer's room | checking: every hand-off goes to the reviewer's inbox, and the reviewer checks it |
+| Break room | only work sent back: the worker reads the notes, the manager stands over them |
 
 - **Six desks**: the work floor has room for six workers at once (`MAX_WORKERS` is the grid size). A seventh worker would take the visitor seat in the head's office, since no desk is left.
 - **Doors**: each of the four doors has a closed leaf at rest and open-door art drawn over it by the scene. A door swings open just before a walker reaches it and closes shortly after they pass.
-- **No settings screen**: character names are always shown. Animation is always on.
+- **No settings screen**: role labels are always shown. Animation is always on.
 - **Off switch**: `office.enabled: false` in `~/.claude/settings.json` removes the Office tab. See the README.
 - Zero extra model calls. The only added tokens are a one-line role persona in each worker brief.
 
@@ -32,7 +32,7 @@ Nine roles map to nine characters: head, manager, researcher, marketer, designer
 | working | typing pose and a bubble for the tool in use |
 | hand-off | the worker carries a folder to the reviewer's room |
 | accepted | a stamp, driven by the real board; the note moves to Done; the progress bar rises |
-| rework | the worker reads the notes in the break room, with Milchick at break.watch until they leave |
+| rework | the worker reads the notes in the break room, with the manager at break.watch until they leave |
 | accepted (walk) | the worker has a coffee at the corner on the work floor, then goes back to the desk |
 | escalated | the worker is called into the head's office (head.present) before leaving the item |
 | needs you | the head raises a hand, driven by the real board |
@@ -95,4 +95,4 @@ Human gates (all passed): camera angle, art sheets and fonts, the empty floor, a
 - A redraw reloads the picture's frame and restarts its animations, which shows as flicker. The Office therefore draws only at each change (see above).
 - The 131072-character limit per scene; the scene tests enforce it (`scripts/svgbudget.js` gives a rough breakdown).
 - Art volume was the main time risk; nine characters with every frame is done.
-- The theme copies a TV show's look; see the README note and keep it in `theme/`.
+- The look is a generic retro office theme. Keep it in `theme/` so it can be swapped.

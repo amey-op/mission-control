@@ -37,7 +37,7 @@ test('hand-offs follow scene keys and use the latest summary from each owner', a
   await writeState(fs, D, input({
     board: [
       { id: 'a', title: 'A', status: 'done', handoff: { summary: 'Latest build' }, handoffAt: 8 },
-      { id: 'b', title: 'B', status: 'done', role: 'builder', seatRole: 'designer', owner: 'burt', handoff: { summary: 'Polish' }, handoffAt: 7 },
+      { id: 'b', title: 'B', status: 'done', role: 'builder', seatRole: 'designer', owner: 'designer', handoff: { summary: 'Polish' }, handoffAt: 7 },
       { id: 'old', title: 'Old', status: 'done', owner: 'w1', handoff: { summary: 'Earlier build' }, handoffAt: 2 },
     ],
     roleHandoffs: {

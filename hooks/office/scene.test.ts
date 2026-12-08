@@ -261,7 +261,7 @@ function crowd() {
   const seats = plan.seats.map(s => (s.station.startsWith('desk.') ? { ...s, loop: 'type' as const } : s))
   const ids = [...new Set([...seats.map(s => s.id), ...plan.tracks.map(t => t.id)])]
   const say = new Map(ids.map((id, i) => [id, CROWD_LINES[i % CROWD_LINES.length] as string]))
-  const names = new Map(ids.map(id => [id, 'Irving B. 2']))
+  const names = new Map(ids.map(id => [id, 'Builder 2']))
   return { seats, tracks: plan.tracks, say, names }
 }
 
@@ -283,7 +283,7 @@ test('a seated person gets a plate and a bubble that replaces their icon bubble;
   const plain = floorSvg({ seats })
   const say = new Map([['idle:builder', '> editing scene.ts']])
   const talking = floorSvg({ seats, say })
-  const named = floorSvg({ seats, say, names: new Map([['idle:builder', 'Mark S.']]) })
+  const named = floorSvg({ seats, say, names: new Map([['idle:builder', 'Builder 1']]) })
   expect(talking.length > plain.length).toBe(true)
   expect(named.length > talking.length).toBe(true)
   // a person with nothing to say and no name adds nothing

@@ -13,7 +13,7 @@ export type HitData = {
   people: readonly Person[]
   items: readonly Item[]
   selected: OfficeSel
-  /** person id to where they are right now ('with Ms. Casey', 'in the break room', "at the head's office", 'on coffee');
+  /** person id to where they are right now ('with the Reviewer', 'in the break room', "at the head's office", 'on coffee');
    *  a person not in it shows as working or idle by their activity */
   where?: ReadonlyMap<string, string>
 }
@@ -41,9 +41,9 @@ export function cellPct(count: number): string {
   return `${Math.max(1, Math.floor(100 / Math.max(1, count)))}%`
 }
 
-/** a short state: where they are if known, else with Ms. Casey (handed in), working or idle */
+/** a short state: where they are if known, else with the Reviewer (handed in), working or idle */
 export function personState(p: Person, where?: ReadonlyMap<string, string>): string {
-  return where?.get(p.id) ?? (p.waiting ? 'with Ms. Casey' : p.activity === 'idle' ? 'idle' : 'working')
+  return where?.get(p.id) ?? (p.waiting ? 'with the Reviewer' : p.activity === 'idle' ? 'idle' : 'working')
 }
 
 export function personLabel(p: Person, on: boolean, where?: ReadonlyMap<string, string>): string {

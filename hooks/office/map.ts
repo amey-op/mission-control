@@ -196,7 +196,7 @@ export const STATIONS: Station[] = [
   station('inbox', 'inbox', 'reviewer', 356, 400),
   station('break.0', 'break', 'break', 208, 556, 'break.chair.0'),
   station('break.1', 'break', 'break', 272, 556, 'break.chair.1'),
-  // where Milchick stands to watch the table
+  // where the Manager stands to watch the table
   station('break.watch', 'break', 'break', 320, 556),
   // in front of the coffee corner
   station('coffee.0', 'coffee', 'work', 416, 196),

@@ -18,10 +18,10 @@ const mk = (id: string, extra: Partial<Item> = {}): Item => ({
   ...extra,
 })
 
-test('harness is always Cobel and idle without calls', () => {
+test('the harness is labeled Head and is idle without calls', () => {
   const p = buildPeople({ items: [] })
   expect(p.length).toBe(1)
-  expect(p[0]!.name).toBe('Harmony Cobel')
+  expect(p[0]!.name).toBe('Head')
   expect(p[0]!.activity).toBe('idle')
 })
 
@@ -46,7 +46,7 @@ test('workers take their role character and hold their item', () => {
       { tool: 'Read', agentId: 'a1' },
     ],
   })
-  expect(p.map(x => x.name)).toEqual(['Harmony Cobel', 'Irving B.', 'Mark S.'])
+  expect(p.map(x => x.name)).toEqual(['Head', 'Researcher', 'Builder 1'])
   expect(p[0]!.activity).toBe('bash')
   expect(p[1]!.id).toBe('worker:A')
   expect(p[1]!.itemId).toBe('A')
@@ -54,14 +54,17 @@ test('workers take their role character and hold their item', () => {
   expect(p[2]!.activity).toBe('edit')
 })
 
-test('items of the same role are played by different characters, ids stay distinct', () => {
+test('repeated builder items keep distinct role labels and sprites', () => {
   const items = [
     mk('A', { role: 'builder', owner: 'a1', ownerKind: 'agent' }),
     mk('B', { role: 'builder', owner: 'a2', ownerKind: 'agent' }),
     mk('C', { role: 'builder', owner: 'a3', ownerKind: 'agent' }),
   ]
   const p = buildPeople({ items })
-  expect(p.slice(1).map(x => x.name)).toEqual(['Mark S.', 'Irving B.', 'Dylan G.'])
+  expect(p.slice(1).map(x => x.name)).toEqual(['Builder 1', 'Builder 2', 'Worker 1'])
+  expect(p.slice(1).map(x => x.role)).toEqual(['builder', 'researcher', 'marketer'])
+  const remaining = buildPeople({ items: [{ ...items[0]!, status: 'done' }, ...items.slice(1)] })
+  expect(remaining.slice(1).map(x => x.name)).toEqual(['Builder 2', 'Worker 1'])
   expect(new Set(p.map(x => x.id)).size).toBe(4)
   // a spare character is one no item asks for, and the cast depends on the plan only
   const mixed = [mk('A', { role: 'designer' }), mk('B', { role: 'designer' }), mk('C', { role: 'builder' }), mk('D', { role: 'designer' })]
@@ -69,7 +72,7 @@ test('items of the same role are played by different characters, ids stay distin
   expect([...castOf(mixed.map(i => (i.id === 'A' ? { ...i, status: 'done' as const } : i))).values()]).toEqual(['designer', 'researcher', 'builder', 'marketer'])
 })
 
-test('there is one Ms. Casey for every reviewer; done or chat-owned items add nobody', () => {
+test('there is one Reviewer for every reviewer; done or chat-owned items add nobody', () => {
   const items = [
     mk('A', { status: 'review', reviewerAgent: 'r1' }),
     mk('B', { status: 'review', reviewerAgent: 'r2' }),
@@ -77,11 +80,11 @@ test('there is one Ms. Casey for every reviewer; done or chat-owned items add no
     mk('D', { owner: 'chat1', ownerKind: 'chat' }),
   ]
   const p = buildPeople({ items, calls: [{ tool: 'Grep', agentId: 'r2' }] })
-  expect(p.slice(1).map(x => x.name)).toEqual(['Ms. Casey'])
+  expect(p.slice(1).map(x => x.name)).toEqual(['Reviewer'])
   expect(p[1]!.id).toBe('reviewer')
   expect(p[1]!.itemId).toBe('A')
   expect(p[1]!.activity).toBe('search')
-  // a running reviewer agent joins her rather than adding another
+  // running reviewer agents share a single seat
   const q = buildPeople({ items, agents: [{ id: 'r3', type: 'reviewer', description: '', status: 'running' }] })
   expect(q.filter(x => x.role === 'reviewer').length).toBe(1)
 })
@@ -107,7 +110,7 @@ test('running subagents without an item still appear once', () => {
   ]
   const p = buildPeople({ items, agents })
   expect(p.map(x => x.id)).toEqual(['head', 'worker:A', 'agent:x'])
-  expect(p[2]!.name).toBe('Petey K.')
+  expect(p[2]!.name).toBe('Analyst')
 })
 
 test('the head raises a hand while the plan is proposed or an item awaits the human', () => {
@@ -150,7 +153,14 @@ test('a rework spawn is matched to its item, but an unrelated agent stays a visi
   expect(p.find(x => x.agentId === 'gp')?.id).toBe('agent:gp')
 })
 
-test('the plugin reviewer agent type is folded into Ms. Casey', () => {
+test('the plugin reviewer agent type is folded into Reviewer', () => {
   const p = buildPeople({ items: [], agents: [{ id: 'rv', type: 'mission-control:reviewer', description: 'review A', status: 'running' }] })
   expect(p.find(x => x.agentId === 'rv')?.id).toBe('reviewer')
+})
+
+test('visiting agents use role labels or numbered worker labels', () => {
+  const agents = ['mission-control:critic', 'mission-control:scout', 'mission-control:planner', 'other', 'visitor']
+    .map(type => ({ id: type, type, description: '', status: 'running' }))
+  expect(buildPeople({ items: [], agents }).slice(1).map(p => p.name))
+    .toEqual(['Critic', 'Scout', 'Planner', 'Worker 1', 'Worker 2'])
 })

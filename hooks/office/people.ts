@@ -3,7 +3,7 @@ import type { AgentRow, Item, PlanState, Role } from '../../types'
 export type Activity = 'search' | 'web' | 'bash' | 'edit' | 'read' | 'idle'
 
 export type Person = {
-  /** stable: 'head', 'worker:<itemId>', 'reviewer' (the one Ms. Casey) or 'agent:<agentId>' */
+  /** stable: 'head', 'worker:<itemId>', 'reviewer' (the shared Reviewer) or 'agent:<agentId>' */
   id: string
   name: string
   role: Role
@@ -16,7 +16,7 @@ export type Person = {
   waiting?: boolean
   /** a sign over the head: the raised hand (the board needs the human) or the review stamp (the item was just accepted) */
   signal?: 'hand' | 'stamp'
-  /** the head only: a plan waits for the human's approval, so Milchick presents it in the head's office */
+  /** the head only: a plan waits for the human's approval, so the Manager presents it in the head's office */
   presenting?: boolean
 }
 
@@ -24,15 +24,25 @@ export type Person = {
 export type ToolCall = { tool: string; agentId?: string }
 
 export const CHARACTERS: Record<Role, string> = {
-  head: 'Harmony Cobel',
-  manager: 'Seth Milchick',
-  builder: 'Mark S.',
-  researcher: 'Irving B.',
-  marketer: 'Dylan G.',
-  designer: 'Burt G.',
-  writer: 'Helly R.',
-  analyst: 'Petey K.',
-  reviewer: 'Ms. Casey',
+  head: 'Head',
+  manager: 'Manager',
+  builder: 'Builder 1',
+  researcher: 'Researcher',
+  marketer: 'Marketer',
+  designer: 'Designer',
+  writer: 'Writer',
+  analyst: 'Analyst',
+  reviewer: 'Reviewer',
+}
+
+function agentLabel(type: string): string | undefined {
+  const role = type.replace(/^mission-control:/, '')
+  if (isRole(role)) return CHARACTERS[role]
+  switch (role) {
+    case 'critic': return 'Critic'
+    case 'scout': return 'Scout'
+    case 'planner': return 'Planner'
+  }
 }
 
 const SEARCH = new Set(['grep', 'glob', 'toolsearch', 'searchplugins'])
@@ -59,7 +69,7 @@ function latest(calls: readonly ToolCall[], agents: ReadonlySet<string | undefin
   return 'idle'
 }
 
-const isRole = (r: string): r is Role => r in CHARACTERS
+const isRole = (r: string): r is Role => Object.hasOwn(CHARACTERS, r)
 
 /** The plugin's reviewer runs as 'mission-control:reviewer'; a bare 'reviewer' type counts too. */
 const isReviewerType = (t: string): boolean => t === 'reviewer' || t === 'mission-control:reviewer'
@@ -86,20 +96,12 @@ export type PeopleInput = {
 /** An item awaits the human when it is in Review with no reviewer agent on it and no agent behind it. */
 export const awaitsHuman = (it: Item): boolean => it.status === 'review' && !it.reviewerAgent && it.ownerKind !== 'agent'
 
-/**
- * The people on the floor: the harness (head) first, then in item order one worker per agent-owned item in
- * Doing or Review and the one reviewer, Ms. Casey, then running subagents not tied to any item. A worker is the
- * same person (`worker:<itemId>`) from Doing through Review and any rework, even when a fresh agent takes the
- * rework; in Review they wait in the reviewer's room. Every reviewer agent is folded into the one Ms. Casey.
- * Duplicates of a role get a number (first plain, then 2, 3, ...).
- */
-/** The desk cast, in the order a spare character is handed out. */
+/** Desk looks in the order they are assigned to extra workers. */
 const DESK_CAST: readonly Role[] = ['builder', 'researcher', 'marketer', 'designer', 'writer', 'analyst']
 
 /**
- * Who plays each item: its own role's character, unless an earlier item of the plan already has that character, in
- * which case it gets the first desk character no item of the plan asks for. So three designer items show three
- * different people instead of three Burts. It depends only on the plan, so nobody changes face mid-run.
+ * Assign each item its role's sprite. Repeated desk roles use the first unused sprite
+ * that no item requests. The assignment stays stable as item statuses change.
  */
 export function castOf(items: readonly Item[]): Map<string, Role> {
   const out = new Map<string, Role>()
@@ -118,27 +120,42 @@ export function castOf(items: readonly Item[]): Map<string, Role> {
 export function buildPeople({ items, agents = [], calls = [], planState, accepted = [] }: PeopleInput): Person[] {
   const cast = castOf(items)
   const roleOf = (it: Item): Role => cast.get(it.id) ?? it.role ?? 'builder'
+  const labels = new Set([CHARACTERS.head])
+  let extraWorkers = 0
+  const assignLabel = (base?: string): string => {
+    if (base && !labels.has(base)) {
+      labels.add(base)
+      return base
+    }
+    if (base === CHARACTERS.builder && !labels.has('Builder 2')) {
+      labels.add('Builder 2')
+      return 'Builder 2'
+    }
+    return `Worker ${++extraWorkers}`
+  }
+  const itemNames = new Map(items.map(it => [it.id, assignLabel(CHARACTERS[it.role ?? 'builder'])]))
   const out: Person[] = [{ id: 'head', name: CHARACTERS.head, role: 'head', activity: latest(calls, new Set([undefined])) }]
   if (planState === 'proposed' || items.some(awaitsHuman)) (out[0] as Person).signal = 'hand'
   if (planState === 'proposed') (out[0] as Person).presenting = true
   const held = new Set<string>()
   const reviewers = new Set<string | undefined>()
-  let casey: Person | undefined
-  const addCasey = (agentId: string, itemId?: string) => {
+  let reviewer: Person | undefined
+  const addReviewer = (agentId: string, itemId?: string) => {
     reviewers.add(agentId)
     held.add(agentId)
-    if (casey) return
-    casey = { id: 'reviewer', name: '', role: 'reviewer', activity: 'idle', agentId }
-    if (itemId !== undefined) casey.itemId = itemId
-    out.push(casey)
+    if (reviewer) return
+    reviewer = { id: 'reviewer', name: CHARACTERS.reviewer, role: 'reviewer', activity: 'idle', agentId }
+    if (itemId !== undefined) reviewer.itemId = itemId
+    out.push(reviewer)
   }
   for (const it of items) {
+    const name = itemNames.get(it.id)!
     const owner = it.ownerKind === 'agent' ? it.owner : undefined
     if (owner && (it.status === 'doing' || it.status === 'review')) {
       held.add(owner)
       const p: Person = {
         id: `worker:${it.id}`,
-        name: '',
+        name,
         role: roleOf(it),
         activity: it.status === 'doing' ? latest(calls, new Set([owner])) : 'idle',
         itemId: it.id,
@@ -149,40 +166,33 @@ export function buildPeople({ items, agents = [], calls = [], planState, accepte
     }
     if (owner && it.status === 'done' && accepted.includes(it.id)) {
       held.add(owner)
-      out.push({ id: `worker:${it.id}`, name: '', role: roleOf(it), activity: 'idle', itemId: it.id, agentId: owner, signal: 'stamp' })
+      out.push({ id: `worker:${it.id}`, name, role: roleOf(it), activity: 'idle', itemId: it.id, agentId: owner, signal: 'stamp' })
     }
     if (it.status === 'todo') {
       const a = agents.find(x => !held.has(x.id) && isDispatchOf(x, it))
       if (a) {
         held.add(a.id)
-        out.push({ id: `worker:${it.id}`, name: '', role: roleOf(it), activity: latest(calls, new Set([a.id])), itemId: it.id, agentId: a.id })
+        out.push({ id: `worker:${it.id}`, name, role: roleOf(it), activity: latest(calls, new Set([a.id])), itemId: it.id, agentId: a.id })
       }
     }
-    if (it.reviewerAgent && it.status === 'review') addCasey(it.reviewerAgent, it.id)
+    if (it.reviewerAgent && it.status === 'review') addReviewer(it.reviewerAgent, it.id)
   }
   for (const a of agents) {
     if (a.status !== 'running' || held.has(a.id)) continue
     if (isReviewerType(a.type)) {
-      addCasey(a.id)
+      addReviewer(a.id)
       continue
     }
     held.add(a.id)
     out.push({
       id: `agent:${a.id}`,
-      name: '',
+      name: assignLabel(agentLabel(a.type)),
       role: isRole(a.type) ? a.type : 'builder',
       activity: latest(calls, new Set([a.id])),
       agentId: a.id,
     })
   }
-  const c = casey as Person | undefined
+  const c = reviewer as Person | undefined
   if (c) c.activity = latest(calls, reviewers)
-  const total: Partial<Record<Role, number>> = {}
-  for (const p of out) total[p.role] = (total[p.role] ?? 0) + 1
-  const seen: Partial<Record<Role, number>> = {}
-  return out.map(p => {
-    const n = (seen[p.role] = (seen[p.role] ?? 0) + 1)
-    const base = CHARACTERS[p.role]
-    return { ...p, name: (total[p.role] ?? 1) > 1 && n > 1 ? `${base} ${n}` : base }
-  })
+  return out
 }

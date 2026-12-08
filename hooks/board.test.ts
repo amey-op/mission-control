@@ -279,8 +279,8 @@ test('the local plan is mirrored onto the shared board without overwriting it', 
 })
 
 test('reads the project config file defensively', () => {
-  expect(parseProjectConfig('{"board":"severance-floor","orchestrate":true,"git":"leave"}')).toEqual({
-    board: 'severance-floor',
+  expect(parseProjectConfig('{"board":"office-floor","orchestrate":true,"git":"leave"}')).toEqual({
+    board: 'office-floor',
     orchestrate: true,
     git: 'leave',
     budgets: { allowStop: true },

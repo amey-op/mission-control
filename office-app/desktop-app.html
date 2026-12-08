@@ -43,7 +43,7 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--ink);outline-of
   // The real app lives on this computer (office-app/ of the mod); this page reads it from disk and runs it,
   // so updating the mod updates the app without a new version here. The mod's live state is in ~/.claude/boards/office.
   const KEY = 'officeFloorAppDir'
-  const DEFAULT_DIR = 'C:/dev/severance-floor/office-app'
+  const DEFAULT_DIR = ''
   const STATE_DIR = '~/.claude/boards/office'
   const STATE_FILE = /^(?:\.\/)?(index|state(?:-[A-Za-z0-9_-]+)?|hello)\.json(?:\?.*)?$/
   const msg = document.getElementById('msg')

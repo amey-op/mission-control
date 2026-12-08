@@ -20,7 +20,7 @@ test('idle stand-ins go for coffee now and then, alone or two to chat, the same 
   for (let c = 0; c < IDLE_SLOT * 40; c += IDLE_SLOT) {
     const now = idleErrands(IDLE_SEATS, [], c + 5)
     expect(idleErrands(IDLE_SEATS, [], c + 5)).toEqual(now)
-    // only desk stand-ins, never the head, Ms. Casey or Milchick, and each goes from their desk back to it
+    // only desk stand-ins, never the head, Reviewer or the Manager, and each goes from their desk back to it
     for (const t of now) {
       expect(STATION_BY_ID.get(t.from)?.kind).toBe('desk')
       expect(t.to).toBe(t.from)

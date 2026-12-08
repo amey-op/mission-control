@@ -38,12 +38,12 @@ test('a state wins over a tool and a person at rest says nothing', () => {
 test('maps for the scene: lines for those who talk, a name for everyone', () => {
   const people: Person[] = [
     { id: 'head', name: '', role: 'head', activity: 'idle' },
-    { id: 'worker:I1', name: 'Mark S. 2', role: 'builder', activity: 'bash', agentId: 'a1' },
+    { id: 'worker:I1', name: 'Builder 2', role: 'builder', activity: 'bash', agentId: 'a1' },
   ]
   const say = sayMap(people, [{ tool: 'Bash', agentId: 'a1', input: { command: 'npm test' } }])
   expect(say.size).toBe(1)
   expect(say.get('worker:I1')).toBe('$ running tests')
   const names = nameMap(people)
-  expect(names.get('head')).toBe('Harmony Cobel')
-  expect(names.get('worker:I1')).toBe('Mark S. 2')
+  expect(names.get('head')).toBe('Head')
+  expect(names.get('worker:I1')).toBe('Builder 2')
 })
