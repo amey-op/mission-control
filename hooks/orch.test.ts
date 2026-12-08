@@ -125,12 +125,14 @@ test('Sonnet and Codex worker briefs require browser evidence for visible work',
   }
 })
 
-test('Codex runner brief waits for a terminal status before handing off', async () => {
+test('Codex runner uses temporary paths and waits for a terminal status before handing off', async () => {
   const { h, spawns } = budgeted(todo({ tier: 'codex' }), rd(2))
   await startWorker(h, 'a')
   const brief = spawns[0]?.prompt
-  expect(brief).toContain('Codex runner: node "./scripts/codex.js" run "C:/w" ".codex-brief-a.md" --detach')
-  expect(brief).toContain('wait "<statusFile>" 540')
+  expect(brief).toContain('Codex runner: node "./scripts/codex.js" paths "C:/w" "a"')
+  expect(brief).toContain('Write the brief to the returned briefFile under the OS temp directory.')
+  expect(brief).toContain('run "C:/w" "<briefFile>" --detach using that absolute path')
+  expect(brief).toContain('wait "<statusFile>" 540 using the absolute statusFile path printed by the launch')
   expect(brief).toContain('Call wait repeatedly until the status is done or failed. Never hand off while the status is running.')
   expect(brief).toContain("HANDOFF with Codex's lastReport and exitCode")
   expect(brief).toContain("On failed, include 'codex unavailable'")
