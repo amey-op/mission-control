@@ -191,10 +191,12 @@ test('the ledger shows one chat in tokens with no dollars', () => {
   const text = JSON.stringify(
     drawLedger(kit, { width: 70, usd: 9, pct: 10, task: null, history, chat: 'c1' }, acts as never),
   )
-  expect(text).toContain('task a')
-  expect(text).toContain('task b')
-  expect(text.includes('task c')).toBe(false)
-  expect(text).toContain('ORCHESTRATED VS INLINE')
+  expect(text).toContain('TOTALS')
+  expect(text.includes('task a')).toBe(false)
+  expect(text.includes('TASKS IN THIS CHAT')).toBe(false)
+  expect(text.includes('ORCHESTRATED VS INLINE')).toBe(false)
+  expect(text.includes('chat c1')).toBe(true) // the picker still lists chats
+  expect(text.includes('logged')).toBe(false)
   expect(text.includes('$')).toBe(false)
 })
 
