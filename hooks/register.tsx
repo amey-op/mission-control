@@ -24,7 +24,7 @@ import { isStaleWake, withoutPastes } from './paste'
 import { C } from './theme'
 import { BIG_AT, BROWSE_TEXT, FIND_SKILLS_TEXT, HEAVY_TEXT, PLAN_FIRST_PREFIX, PLAN_TEXT, RESEARCH_TEXT, addUsage, detectIntent, findOneText, fmtTokens, fmtUsd, isBrowserTool, labelFor, ledgerMarkdown, migrateHistory, newTask, recommend, scoreBigness, summarizeBrowserCall } from './lib'
 import { approvePlan, askReviewer, runBudgetCommand, budgetProtocolLine, onMeasure, recordTurnUsage, closeOutBoard, endOrchestration, registerOrchestration, rejectPlan, removeItem, setItem, startWorker, steerAgent } from './orch'
-import { SAID_FIELDS, officeData, officeEnabled, refreshFloor } from './pane'
+import { SAID_FIELDS, officeData } from './pane'
 import { PANE, boardCommand, ensureProjectConfig, finishCurrentTask, handoffShared, joinBoard, leaveBoard, openPane, pollShared, postEvent, publishPlan, refreshProjectSkills, scanSkills, setGit, setOrchestrate, sharedStatus, startShared, type SkillScanHost } from './shared'
 
 const nowAtom = atom({ plugin: 'mission-control', key: 'now' } as const, null as Now | null)
@@ -307,7 +307,7 @@ export const register: Register = on => {
 
     void scanSkills(host(engine))
     engine.clock.every(2000, () => void refreshAgents(host(engine)))
-    engine.clock.every(1000, () => void refreshFloor(host(engine)))
+    // the pane Office floor tick is off since round 14 (refreshFloor kept for safekeeping)
     engine.clock.every(3000, () => void pollShared(host(engine)))
     engine.clock.every(2000, () => void officeTick(host(engine)))
     // a chat that restarts (usage-limit cut-off, app restart) gets its board and /ship run back
@@ -667,9 +667,8 @@ ${budgetLine}` : ''), scope: 'session' })
     const { Box, Button, Text } = kit
     const stored: string = await read(engine, tabAtom)
     // The terminal and Office-disabled views only offer the classic tabs.
-    const isOffice = e.surface === 'desktop' && (await officeEnabled(host(engine)))
     const availableTabs = [
-      ...(isOffice ? ([['office', 'Office'], ['whiteboard', 'Whiteboard']] as const) : []),
+      // Office and Whiteboard left the pane in round 14 (the Office app has them); drawOffice/drawBoardTab are kept below.
       ['work', 'Work'],
       ['board', 'Board'],
       ['skills', 'Skills'],
@@ -759,7 +758,7 @@ ${budgetLine}` : ''), scope: 'session' })
     }
 
     let body
-    if (tab === 'office' && e.surface === 'desktop') {
+    if ((tab as string) === 'office' && e.surface === 'desktop') {
       // the Office; if any part of it throws, the classic Board stands in
       try {
         const d = await officeData(host(engine), px)
@@ -778,7 +777,7 @@ ${budgetLine}` : ''), scope: 'session' })
           </Box>
         )
       }
-    } else if (tab === 'whiteboard' && e.surface === 'desktop') {
+    } else if ((tab as string) === 'whiteboard' && e.surface === 'desktop') {
       // the plan's whiteboard and the refinement terminal, on their own tab so the floor can use the whole pane
       try {
         const d = await officeData(host(engine), px)
