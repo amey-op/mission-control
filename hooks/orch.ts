@@ -14,7 +14,7 @@ export const WORKER_PROMPT =
   ' Finish with the HANDOFF block the brief asks for, kept under 120 words.'
 export const CODEX_RUNNER_PROMPT =
   'You are a Mission Control runner. You do not write code yourself. ' +
-  "1) Write the brief you were given (everything above the 'Codex runner:' line) to a file named .codex-brief-<item id>.md in the work folder. " +
+  "1) Use the paths command below the 'Codex runner:' line, then write everything above that line to the returned briefFile. " +
   "2) Follow the detached launch and wait instructions below the 'Codex runner:' line. " +
   '3) Delete the brief file after the run reaches done or failed. ' +
   "4) On done, run `git diff --stat` (read-only) and the item's check if it is a quick command. Preserve any browser evidence in checks. " +
@@ -105,8 +105,10 @@ export async function startWorker(h: Host, id: string, tierOverride?: TierName):
   if (it.tier === 'codex') {
     const pluginRoot = (h as { pluginRoot?: string }).pluginRoot ?? '.'
     const script = `"${pluginRoot}/scripts/codex.js"`
-    prompt += `\n\nCodex runner: node ${script} run "${b.workdir}" ".codex-brief-${it.id}.md" --detach\n` +
-      `Then call node ${script} wait "<statusFile>" 540 using the statusFile path returned by the launch. Set the Bash timeout to 600000 ms. ` +
+    const workdir = b.workdir ?? '.'
+    prompt += `\n\nCodex runner: node ${script} paths "${workdir}" "${it.id}"\n` +
+      `Write the brief to the returned briefFile under the OS temp directory. Then call node ${script} run "${workdir}" "<briefFile>" --detach using that absolute path. ` +
+      `Call node ${script} wait "<statusFile>" 540 using the absolute statusFile path printed by the launch. Set the Bash timeout to 600000 ms. ` +
       'Call wait repeatedly until the status is done or failed. Never hand off while the status is running. ' +
       "Then give the HANDOFF with Codex's lastReport and exitCode. On failed, include 'codex unavailable' with the error in issues so the lead can redispatch on Sonnet. " +
       "If the launch fails before returning a statusFile, give the HANDOFF with 'codex unavailable' and the launch error."

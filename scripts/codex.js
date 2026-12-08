@@ -1,12 +1,13 @@
 // Run one coding task on Codex (the lead's grunt-work worker) and report the result and the Codex plan usage.
 // Usage:
 //   node scripts/codex.js usage                       -> Codex 5h and weekly usage from the newest session log
+//   node scripts/codex.js paths <dir> <item>           -> temporary briefFile and statusFile paths
 //   node scripts/codex.js run <dir> <briefFile> [--detach]
 //   node scripts/codex.js wait <statusFile> [seconds] -> prints the status, waiting up to 540 seconds
-// A detached run writes .codex-status-<item>.json in <dir>, using .codex-brief-<item>.md as the brief name.
 // The brief must say: exact files, what done looks like, no git. Codex runs in its workspace-write sandbox
 // (writes only inside <dir>) with approvals off. Exit code 2 = Codex is over its limit or failed: do the work in Claude.
 const { spawn } = require('child_process')
+const { createHash } = require('crypto')
 const fs = require('fs')
 const path = require('path')
 const os = require('os')
@@ -17,6 +18,13 @@ const EXE = process.env.CODEX_EXE ||
   'C:/Program Files/WindowsApps/OpenAI.Codex_26.1201.5006.0_x64__2p2nqsd0c76g0/app/resources/codex.exe'
 const MODEL = process.env.CODEX_MODEL || 'gpt-6.2-sol'
 const LIMIT_PCT = 90 // at or over this in either window, the lead stops sending work to Codex
+const RUN_ROOT = path.resolve(os.tmpdir(), 'mc-codex')
+
+const workdirHash = dir => createHash('sha256').update(dir).digest('hex').slice(0, 16)
+function runPaths(dir, item) {
+  const base = path.join(RUN_ROOT, `${encodeURIComponent(item)}-${workdirHash(dir)}`)
+  return { briefFile: `${base}.md`, statusFile: `${base}.json` }
+}
 
 function newestSession() {
   const root = path.join(os.homedir(), '.codex', 'sessions')
@@ -106,20 +114,27 @@ async function runCodex(dir, briefFile, onReport) {
 
 async function main([cmd, arg, briefFile, mode, file]) {
   if (cmd === 'usage') return console.log(JSON.stringify(usage()))
+  if (cmd === 'paths' && arg && briefFile && !mode) {
+    fs.mkdirSync(RUN_ROOT, { recursive: true })
+    return console.log(JSON.stringify(runPaths(path.resolve(arg), briefFile)))
+  }
   if (cmd === 'wait' && arg && !mode) {
     const seconds = briefFile === undefined ? 540 : Number(briefFile)
     if (!Number.isFinite(seconds) || seconds < 0 || seconds > 540) throw new Error('wait seconds must be between 0 and 540')
     return console.log(JSON.stringify(await waitForStatus(arg, seconds)))
   }
   if (cmd !== 'run' || !arg || !briefFile || (mode && mode !== '--detach' && !(mode === '--detached-worker' && file))) {
-    throw new Error('usage: node scripts/codex.js usage | run <dir> <briefFile> [--detach] | wait <statusFile> [seconds<=540]')
+    throw new Error('usage: node scripts/codex.js usage | paths <dir> <item> | run <dir> <briefFile> [--detach] | wait <statusFile> [seconds<=540]')
   }
 
   const dir = path.resolve(arg)
   const running = { status: 'running', exitCode: null, lastReport: '' }
   if (mode === '--detach') {
-    const item = path.parse(briefFile).name.replace(/^\.codex-brief-/, '')
-    const statusFile = path.join(dir, `.codex-status-${item}.json`)
+    const brief = path.parse(path.resolve(briefFile))
+    const statusFile = brief.dir === RUN_ROOT && brief.ext === '.md' && brief.name.endsWith(`-${workdirHash(dir)}`)
+      ? path.join(RUN_ROOT, `${brief.name}.json`)
+      : runPaths(dir, brief.name.replace(/^\.codex-brief-/, '')).statusFile
+    fs.mkdirSync(RUN_ROOT, { recursive: true })
     writeStatus(statusFile, running)
     const worker = spawn(process.execPath, [__filename, 'run', dir, path.resolve(briefFile), '--detached-worker', statusFile], {
       detached: true, stdio: 'ignore', windowsHide: true,

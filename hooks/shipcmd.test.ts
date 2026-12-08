@@ -40,7 +40,7 @@ function reviewHarness(ship: ShipPlanRun | null, file = 'index.html') {
 
 const building: ShipPlanRun = { goal: 'timer', phase: 'build', startedAt: 8, boardCreatedAt: 10, scouts: {} }
 
-test('visible ship hand-off waits for the critic and an 8 auto-accepts with one combined wake', async () => {
+test('visible ship hand-off waits for the critic and a 9 with no defects auto-accepts with one combined wake', async () => {
   const { h, handoff, spawns, wakes, item, phase } = reviewHarness(building)
   handoff('worker', 'Built the timer')
   await Promise.all([shipWorkerReview(h, 'worker'), shipWorkerReview(h, 'worker')])
@@ -49,14 +49,42 @@ test('visible ship hand-off waits for the critic and an 8 auto-accepts with one 
   expect(spawns[0]?.prompt).toContain('http://localhost:3000')
   expect(wakes.length).toBe(0)
 
-  await finishShipCritic(h, 'agent-1', 'SCORE 8/10\nDEFECTS\nnone\nVERDICT accept')
-  await finishShipCritic(h, 'agent-1', 'SCORE 8/10\nDEFECTS\nnone\nVERDICT accept')
+  await finishShipCritic(h, 'agent-1', 'SCORE 9/10\nDEFECTS\nnone\nVERDICT accept')
+  await finishShipCritic(h, 'agent-1', 'SCORE 9/10\nDEFECTS\nnone\nVERDICT accept')
   expect(item().status).toBe('done')
   expect(phase()).toBe('integrate')
   expect(wakes.length).toBe(1)
-  expect(wakes[0]).toContain('Critic scored 8/10. Automatically accepted.')
+  expect(wakes[0]).toContain('Critic scored 9/10. Automatically accepted.')
   expect(wakes[0]).toContain('Built the timer')
   expect(wakes[0]).toContain('call ship_checks')
+})
+
+test('an 8 with only a minor defect auto-accepts', async () => {
+  const { h, handoff, spawns, wakes, item } = reviewHarness(building)
+  handoff('worker', 'Built the timer')
+  await shipWorkerReview(h, 'worker')
+  await finishShipCritic(h, 'agent-1', 'SCORE 8/10\nDEFECTS\n[minor] Reset spacing varies\nVERDICT accept')
+  expect(item().status).toBe('done')
+  expect(spawns.length).toBe(1)
+  expect(wakes[0]).toContain('Automatically accepted. Defects: [minor] Reset spacing varies')
+})
+
+test('an 8 with a blocking defect reworks with blockers first and accepts the fresh score', async () => {
+  const { h, handoff, spawns, wakes, item } = reviewHarness(building)
+  handoff('worker', 'First build')
+  await shipWorkerReview(h, 'worker')
+  await finishShipCritic(h, 'agent-1', 'SCORE 8/10\nDEFECTS\n[minor] Reset spacing varies\n[blocking] Tiles clip on phones\nVERDICT accept')
+  expect(item().rework).toBe(1)
+  expect(item().status).toBe('doing')
+  expect(spawns[1]?.prompt).toContain('1. [blocking] Tiles clip on phones\n2. [minor] Reset spacing varies')
+  expect(wakes.length).toBe(0)
+
+  handoff('agent-2', 'Updated timer')
+  await shipWorkerReview(h, 'agent-2')
+  await finishShipCritic(h, 'agent-3', 'SCORE 9/10')
+  expect(item().status).toBe('done')
+  expect(item().rework).toBe(1)
+  expect(wakes[0]).toContain('Critic scored 9/10. Automatically accepted.')
 })
 
 test('a low score dispatches the defects once and wakes only for the fresh final score', async () => {

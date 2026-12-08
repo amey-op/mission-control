@@ -259,8 +259,11 @@ export async function finishShipCritic(h: ShipCommandHost, agentId: string, answ
   const score = scoreLine ? Number(scoreLine[1]) : NaN
   const valid = Number.isFinite(score) && score <= 10
   const result = valid ? `Critic scored ${score}/10.` : 'Critic returned no valid score.'
-  const critic = parseCritic(answer)
-  const accepted = valid && score >= 8
+  // The shared parser expects list markers. The ship critic puts severity first.
+  const critic = parseCritic(answer.replace(/^[ \t]*(?=\[(?:blocking|minor)\])/gim, '- '))
+  const isBlocking = (defect: string) => /^\[blocking\]/i.test(defect)
+  const blocking = critic.defects.filter(isBlocking)
+  const accepted = valid && score >= 8 && blocking.length === 0
   const rework = valid && !accepted && item.rework < REWORK_CAP
   const at = await h.clock.now()
   let settled = false
@@ -270,7 +273,8 @@ export async function finishShipCritic(h: ShipCommandHost, agentId: string, answ
     if (accepted) return { ...i, status: 'done', endedAt: at, reviewerAgent: undefined, reviewNotes: result }
     if (rework) return {
       ...i, status: 'todo', rework: i.rework + 1, owner: undefined, reviewAt: undefined, endedAt: undefined,
-      reviewerAgent: undefined, reviewNotes: undefined, notes: reworkNotes({ ...critic, score, verdict: 'rework' }),
+      reviewerAgent: undefined, reviewNotes: undefined,
+      notes: reworkNotes({ score, verdict: 'rework', defects: [...blocking, ...critic.defects.filter(d => !isBlocking(d))] }),
     }
     return { ...i, reviewerAgent: undefined, reviewNotes: result }
   })
