@@ -38,6 +38,32 @@ type Usage = {
   cache_creation_input_tokens?: number
 }
 
+/** Last part of a folder path, either slash style. */
+export const folderName = (p: string): string => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? p
+
+/** Project folder name as the user knows it: from the cwd recorded in its transcripts; else the directory name minus a drive prefix. */
+function projectNames(files: Readonly<Record<string, string>>): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const path of Object.keys(files).sort()) {
+    const dir = path.split(/[\\/]/)[0]
+    if (!dir || out.has(dir)) continue
+    const m = /"cwd"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(files[path]!)
+    let cwd = ''
+    try {
+      cwd = m ? String(JSON.parse(`"${m[1]}"`)) : ''
+    } catch {
+      cwd = ''
+    }
+    const n = cwd ? folderName(cwd) : ''
+    if (n) out.set(dir, n)
+  }
+  for (const path of Object.keys(files)) {
+    const dir = path.split(/[\\/]/)[0]
+    if (dir && !out.has(dir)) out.set(dir, dir.replace(/^[A-Za-z]--/, ''))
+  }
+  return out
+}
+
 /**
  * Pure twin of scripts/scan-usage.js. `files` maps a path relative to the projects root
  * ("proj/chat.jsonl" or "proj/chat/subagents/agent-x.jsonl") to its text.
@@ -46,9 +72,11 @@ type Usage = {
 export function scanFiles(files: Readonly<Record<string, string>>): UsageRow[] {
   const acc = new Map<string, UsageRow>()
   const seen = new Set<string>()
+  const names = projectNames(files)
   for (const path of Object.keys(files).sort()) {
     const parts = path.split(/[\\/]/)
-    const project = parts[0]
+    const dir = parts[0]
+    const project = dir ? (names.get(dir) ?? dir) : dir
     const chat = parts.length === 2 ? parts[1]!.replace(/\.jsonl$/, '') : parts[1]
     if (!project || !chat || !path.endsWith('.jsonl')) continue
     if (parts.length !== 2 && !(parts.length === 4 && parts[2] === 'subagents')) continue

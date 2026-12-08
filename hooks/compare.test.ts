@@ -101,20 +101,13 @@ test('compares normal against orchestrated, like for like', () => {
   expect(modeStats([{ ...task('x', 'small', 1, 1), usd: undefined }]).count).toBe(0)
 })
 
-test('the ledger draws the versus table', () => {
+test('the ledger no longer draws the versus table (round 15)', () => {
   const part = (name: string) => (props: Record<string, unknown>) => ({ name, props })
   const kit = { Box: part('Box'), Text: part('Text'), Button: part('Button') } as never
   const acts = { copy: () => undefined, clear: () => undefined }
-
-  const lacking = JSON.stringify(
-    drawLedger(kit, { width: 70, usd: 1, pct: 10, task: null, history: [task('a', 'small', 2, 10)] }, acts),
-  )
-  expect(lacking).toContain('Needs both kinds of task')
-
   const history = [task('d', 'small', 2.99, 15.7, true), task('b', 'small', 2.94, 15.4)]
   const text = JSON.stringify(drawLedger(kit, { width: 70, usd: 3, pct: 40, task: null, history }, acts))
-  expect(text).toContain('ORCHESTRATED VS INLINE')
-  expect(text).toContain('total tokens')
+  expect(text).not.toContain('ORCHESTRATED VS INLINE')
   expect(text).not.toContain('$')
 })
 
