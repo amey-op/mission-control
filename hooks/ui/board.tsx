@@ -168,7 +168,7 @@ export function drawBoard(kit: Kit, d: BoardData, a: BoardActs): Drawn {
                     {doneCount}/{items.length} done
                   </Text>
                 </Text>
-                {board.report !== undefined && <Text color={C.sage}>{board.report}</Text>}
+                {/* the cost and tiering summary is no longer shown here (round 16); board.report is still kept */}
                 <Box columnGap={1} flexWrap="wrap">
                   {board.state === 'proposed' && <Button key="ok" label="Approve and run" variant="primary" onPress={a.approve} />}
                   {board.state === 'proposed' && <Button key="no" label="Reject" plain dimColor onPress={a.reject} />}
