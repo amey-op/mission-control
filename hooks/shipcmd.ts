@@ -125,9 +125,8 @@ export async function shipBudgetPrompt(h: ShipCommandHost, e: {
 }
 
 export async function proposePlanCommand(h: ShipCommandHost, e: unknown) {
-  if (!(await h.st.orchestrate.get())) {
-    return { deny: 'Orchestrate mode is off. Tell the user to press Orchestrate if they want a delegated plan.' }
-  }
+  // calling propose_plan is the ask for a delegated plan: turn Orchestrate on rather than refuse
+  if (!(await h.st.orchestrate.get())) await h.st.orchestrate.set(() => true)
   const input = e as unknown as { goal?: unknown; items?: unknown; workdir?: unknown }
   const at = await h.clock.now()
   const items = normalizeItems(input.items, at)
@@ -139,7 +138,10 @@ export async function proposePlanCommand(h: ShipCommandHost, e: unknown) {
   }
   if (!(await h.fs.exists(workdir))) return { deny: `workdir ${workdir} does not exist. Check the path and call propose_plan again.` }
   const chatFolder = String(await h.session.cwd()).replace(/\\/g, '/')
-  const isElsewhere = !workdir.replace(/\\/g, '/').toLowerCase().startsWith(chatFolder.toLowerCase())
+  // same project when either folder holds the other (the chat's shell may have cd'd into a subfolder)
+  const wd = workdir.replace(/\\/g, '/').toLowerCase()
+  const cf = chatFolder.toLowerCase()
+  const isElsewhere = !wd.startsWith(cf) && !cf.startsWith(wd)
   const goal = typeof input.goal === 'string' ? input.goal.slice(0, 300) : 'Delegated job'
   await h.st.board.set(() => ({ goal, state: 'proposed' as const, items, createdAt: at, workdir }))
   await h.st.boardView.set(() => 'plan' as BoardView)

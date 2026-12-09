@@ -19,7 +19,7 @@ Rules:
 - Items that run in parallel must have disjoint files. If two items need the same file, give one a dep on the other, or merge them. Shared wiring files go in one later item.
 - Name every file an item may touch. A worker may not touch any other file.
 - Every item's check must be checkable by someone who did not build it.
-- Prefer codex for raw coding with exact files and a clear check when `node scripts/codex.js usage` reports ok. Keep visible design work on sonnet or opus.
+- Prefer codex for raw coding with exact files and a clear check when the lead says Codex usage is ok. Keep visible design work on sonnet or opus.
 - Visible work (pages, screens) gets a visible-item note in the goal so the critic reviews it.
 - Never add AI credit or attribution to any item, file or message. Workers never run git write commands unless the item says so.
 

@@ -329,7 +329,7 @@ export async function registerOrchestration(h: Host) {
   await h.tool.register({
     name: 'propose_plan',
     description:
-      'Mission Control orchestrate mode only. Record a delegation plan for the user to approve. Items have id, title, goal, files, deps, tier (haiku, sonnet, opus, codex or inline), a check, and optionally a role. Codex is for raw coding done by the Codex CLI. Check `node scripts/codex.js usage` first and use sonnet when it is not ok. Does not start any work.',
+      `Mission Control: record a delegation plan for the user to approve (turns Orchestrate on). Items have id, title, goal, files, deps, tier (haiku, sonnet, opus, codex or inline), a check, and optionally a role. Codex is for raw coding done by the Codex CLI: prefer it for coding. First run node "${(h as { pluginRoot?: string }).pluginRoot ?? '.'}/scripts/codex.js" usage (works from any folder) and use sonnet when it is not ok. Does not start any work.`,
     inputSchema: {
       type: 'object',
       properties: {

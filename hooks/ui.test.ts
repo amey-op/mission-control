@@ -64,14 +64,10 @@ test('plan, approve, dispatch and review end to end', async ($, on) => {
       ...input,
     })
 
-  // the tools refuse while orchestrate mode is off
+  // propose_plan with Orchestrate off turns it on rather than refusing
   const off = await call('mcp__mission-control__propose_plan', { goal: 'x', items: [{ id: 'A1', title: 't', goal: 'g', tier: 'haiku' }] })
-  expect(off.deny).toContain('Orchestrate mode is off')
+  expect(off.deny ?? '').not.toContain('Orchestrate mode is off')
 
-  const band = (await $.ui.mount({ ...BAND, surface: 'terminal' } as never)) as unknown as {
-    press: (a: { key: string }) => Promise<void>
-  }
-  await band.press({ key: 'orch' })
 
   const bad = await call('mcp__mission-control__propose_plan', {
     goal: 'x',
