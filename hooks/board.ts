@@ -1,9 +1,9 @@
-import type { BoardEvent, GitMode, Handoff, Item, Presence, Role, Rules, Status, TierName, Tokens } from '../types'
+import type { BoardEvent, CodingTier, GitMode, Handoff, Item, Presence, Role, Rules, Status, TierName, Tokens } from '../types'
 import { fmtDuration, fmtUsd } from './lib'
 
 export type { BoardEvent, GitMode, Handoff, Item, Presence, Role, Rules, Status, TierName, Tokens }
 
-export const TIERS = ['haiku', 'sonnet', 'opus', 'codex', 'inline'] as const
+export const TIERS = ['haiku', 'sonnet', 'opus', 'codex', 'agy', 'inline'] as const
 export const ROLES = ['head', 'manager', 'researcher', 'marketer', 'designer', 'builder', 'analyst', 'writer', 'reviewer'] as const
 
 const PERSONA: Record<Role, string> = {
@@ -152,13 +152,41 @@ export function canStart(items: readonly Item[], id: string, cap = MAX_PARALLEL_
 }
 
 export const escalate = (tier: TierName): TierName =>
-  tier === 'haiku' || tier === 'codex' ? 'sonnet' : tier === 'sonnet' ? 'opus' : 'inline'
+  tier === 'haiku' || tier === 'codex' || tier === 'agy' ? 'sonnet' : tier === 'sonnet' ? 'opus' : 'inline'
+
+export const DEFAULT_CODING_ORDER: CodingTier[] = ['codex', 'agy', 'claude']
+
+/** A stored coding order, checked: known tiers only, no repeats, at least one; anything else gives the default. */
+export function parseCodingOrder(v: unknown): CodingTier[] {
+  if (!Array.isArray(v)) return [...DEFAULT_CODING_ORDER]
+  const out: CodingTier[] = []
+  for (const x of v) if ((x === 'codex' || x === 'agy' || x === 'claude') && !out.includes(x)) out.push(x)
+  return out.length > 0 ? out : [...DEFAULT_CODING_ORDER]
+}
+
+/** Where an item goes when its coding tier is unavailable: the next tier in the order, ending at sonnet. */
+export function nextCodingTier(tier: TierName, order: readonly CodingTier[] = DEFAULT_CODING_ORDER): TierName {
+  const i = order.indexOf(tier as CodingTier)
+  const next = i < 0 ? undefined : order[i + 1]
+  return next === 'codex' || next === 'agy' ? next : 'sonnet'
+}
+
+/** agy thinking level by item size: S and M high, L xhigh; an item already sent back once reruns at xhigh. */
+export const agyLevel = (it: Pick<Item, 'size' | 'rework'>): 'high' | 'xhigh' => (it.size === 'L' || it.rework > 0 ? 'xhigh' : 'high')
+
+/** The tier for an 'escalate' verdict. A codex or agy item that is unavailable moves to the next tier in the order. An agy item that
+ *  merely did poorly reruns once at xhigh (its rework count rises) before it falls back. */
+export function escalateTier(it: Pick<Item, 'tier' | 'rework' | 'handoff'>, order: readonly CodingTier[] = DEFAULT_CODING_ORDER): TierName {
+  if (it.tier === 'agy' && it.rework === 0 && !codexFallback({ tier: it.tier, handoff: it.handoff })) return 'agy'
+  if (it.tier === 'codex' || it.tier === 'agy') return nextCodingTier(it.tier, order)
+  return escalate(it.tier)
+}
 
 // ---------- worker briefs and handoffs ----------
 
 /** Models for the worker spawn, kept in one place. The Agent tool takes only the aliases (sonnet, opus, haiku, fable)
  *  and refuses an exact id, so the spawn fails before the worker starts. */
-export const TIER_MODELS = { haiku: 'haiku', sonnet: 'sonnet', opus: 'opus', codex: 'haiku' } as const
+export const TIER_MODELS = { haiku: 'haiku', sonnet: 'sonnet', opus: 'opus', codex: 'haiku', agy: 'haiku' } as const
 /** The model id to spawn for a tier; inline work stays on the main chat, so it has none. */
 export const tierModel = (tier: TierName): string | undefined => (tier === 'inline' ? undefined : TIER_MODELS[tier])
 
@@ -168,7 +196,7 @@ const cap = (s: string): string => (s.length > HANDOFF_CAP ? `${s.slice(0, HANDO
 /** The brief carries the item only; deps' hand-off summaries are the only outside context, each capped. */
 export function briefFor(goal: string, it: Item, workdir?: string, deps: readonly Item[] = []): string {
   const depLines = deps.filter(d => d.handoff?.summary).map(d => `Hand-off from ${d.id}: ${cap(d.handoff!.summary)}`)
-  const codex = it.tier === 'codex'
+  const codex = it.tier === 'codex' || it.tier === 'agy'
   const folderCheck = codex
     ? 'If the current folder is different, stop'
     : 'First run pwd and git rev-parse --show-toplevel; if neither is that folder, stop'
@@ -221,8 +249,8 @@ export function reviewBriefFor(it: Item, workdir?: string): string {
 type WorkerHandoff = Handoff & { status?: string }
 
 export function codexFallback(item: { tier: TierName; handoff?: WorkerHandoff }): boolean {
-  return item.tier === 'codex' &&
-    (item.handoff?.status === 'blocked' || /codex unavailable/i.test(item.handoff?.issues ?? ''))
+  return (item.tier === 'codex' || item.tier === 'agy') &&
+    (item.handoff?.status === 'blocked' || new RegExp(`${item.tier} unavailable`, 'i').test(item.handoff?.issues ?? ''))
 }
 
 export function parseHandoff(answer: string): WorkerHandoff {
@@ -472,6 +500,13 @@ export function rulesText(rules: Rules): string {
 }
 
 export const orchText = (rules: Rules): string => `${ORCH_TEXT}\n${rulesText(rules)}`
+
+/** The lead's coding-tier rule for the user's order (codex, agy, claude), with both usage commands when a root is given. */
+export function codingOrderLine(order: readonly CodingTier[], pluginRoot?: string): string {
+  const cmds = pluginRoot ? ` Usage: node "${pluginRoot}/scripts/codex.js" usage; node "${pluginRoot}/scripts/agy.js" usage.` : ''
+  return `Coding order: ${order.join(' -> ')} ('claude' means sonnet). For raw coding use the first tier in that order whose usage is ok.${cmds} ` +
+    `Review: a 'codex unavailable' or 'agy unavailable' hand-off escalates to the next tier in the order, ending at sonnet.`
+}
 
 export const ORCH_TEXT = [
   'Mission Control orchestrate mode is ON for this task. You are the harness: plan, delegate, review. Do not start the work yourself.',

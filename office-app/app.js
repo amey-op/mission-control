@@ -150,6 +150,8 @@
   function useDemo(reason) {
     return load('demo-state.json').then(function (d) {
       d._demo = true;
+      if (!d.agy) d.agy = { ok: true, fiveHour: { usedPct: 18 }, week: { usedPct: 41 } };
+      if (!d.codingOrder) d.codingOrder = ['codex', 'agy', 'claude'];
       renderPicker([d], d.sessionId);
       banner(reason || '');
       setState(d);

@@ -1,6 +1,6 @@
 import type { EngineInterface } from 'claude-code'
 
-import type { Advice, AgentRow, GitMode, Rules, SkillRow, Board, BoardEvent, BoardView, LedgerTask, Now, BreakerState, OfficeFloor, OfficeSel, Presence, Shared, Status, Tab, OfficeCall } from '../types'
+import type { Advice, AgentRow, GitMode, Rules, SkillRow, Board, BoardEvent, BoardView, LedgerTask, Now, BreakerState, CodingTier, OfficeFloor, OfficeSel, Presence, Shared, Status, Tab, OfficeCall } from '../types'
 import { isOnline, mirrorEvents, normalizeItems, parseProjectConfig, parseHandoff, replayEvents } from './board'
 import { finishTask, parseFrontmatter } from './lib'
 import { syncEvents, type EventCache } from './compact'
@@ -26,6 +26,8 @@ export type State = {
   board: Cell<Board | null>
   boardView: Cell<BoardView>
   breaker: Cell<BreakerState>
+  /** coding tiers in the order the lead tries them; register.tsx persists it in the store (default codex, agy, claude) */
+  codingOrder?: Cell<CodingTier[]>
   history: Cell<LedgerTask[]>
   now: Cell<Now | null>
   officeCalls: Cell<Record<string, OfficeCall>>
@@ -48,7 +50,7 @@ export type Host = {
   prompt: { submit: Fn<'prompt', 'submit'> }
   session: { cwd: Fn<'session', 'cwd'>; id: Fn<'session', 'id'>; model: Fn<'session', 'model'>; usage: Fn<'session', 'usage'> }
   settings: { office: () => Promise<unknown> }
-  store: { setRules: (v: Rules) => Promise<unknown>; setHistory: (v: LedgerTask[]) => Promise<unknown> }
+  store: { setRules: (v: Rules) => Promise<unknown>; setCodingOrder?: (v: CodingTier[]) => Promise<unknown>; setHistory: (v: LedgerTask[]) => Promise<unknown> }
   tool: { register: Fn<'tool', 'register'> }
   ui: { open: Fn<'ui', 'open'>; toast: Fn<'ui', 'toast'> }
 }
@@ -442,4 +444,10 @@ export async function scanSkills(h: SkillScanHost) {
   // skills you made first, then the rest in the order found
   found.sort((a, b) => Number(b.source === MINE) - Number(a.source === MINE))
   await h.skills.set(() => found)
+}
+
+/** Set the coding order: the atom and the store, so it survives a reload. */
+export async function setCodingOrder(h: Host, order: CodingTier[]) {
+  await h.st.codingOrder?.set(() => order)
+  await h.store.setCodingOrder?.(order)
 }

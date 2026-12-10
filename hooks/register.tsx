@@ -10,8 +10,8 @@ import { officeTick, type OfficeBridgeHost } from './officebridge'
 import { ensureRoles, refreshAgents, registerRoles, type AgentRefreshHost, type RoleSetupHost } from './rolesetup'
 import { dispatchCommand, finishShipCritic, loadBudget, proposePlanCommand, reviewCommand, saveBudget, shipBudgetPrompt, shipChecksCommand, shipStartCommand, shipWorkerReview, type ShipCommandHost, type ShipPlanRun } from './shipcmd'
 import { ledgerUsage, renderUsageTab, type UsageTabHost } from './usagetab'
-import type { Advice, AgentRow, Rules, Board, BoardView, BrowserEvent, LedgerTask, Now, OfficeCall, BreakerState, OfficeFloor, OfficeSel, Shared, SkillRow, Tab, Todo } from '../types'
-import { orchText, applyAgentDone, codexFallback, planTable, replayEvents } from './board'
+import type { Advice, CodingTier, AgentRow, Rules, Board, BoardView, BrowserEvent, LedgerTask, Now, OfficeCall, BreakerState, OfficeFloor, OfficeSel, Shared, SkillRow, Tab, Todo } from '../types'
+import { orchText, applyAgentDone, codexFallback, planTable, replayEvents, DEFAULT_CODING_ORDER, parseCodingOrder, codingOrderLine } from './board'
 import { drawBand } from './ui/band'
 import { drawLine } from './ui/parts'
 import { drawBoard } from './ui/board'
@@ -25,7 +25,7 @@ import { C } from './theme'
 import { BIG_AT, BROWSE_TEXT, FIND_SKILLS_TEXT, HEAVY_TEXT, PLAN_FIRST_PREFIX, PLAN_TEXT, RESEARCH_TEXT, addUsage, detectIntent, findOneText, fmtTokens, fmtUsd, isBrowserTool, labelFor, ledgerMarkdown, migrateHistory, newTask, recommend, scoreBigness, summarizeBrowserCall } from './lib'
 import { approvePlan, askReviewer, runBudgetCommand, budgetProtocolLine, onMeasure, recordTurnUsage, closeOutBoard, endOrchestration, registerOrchestration, rejectPlan, removeItem, setItem, startWorker, steerAgent } from './orch'
 import { SAID_FIELDS, officeData } from './pane'
-import { PANE, boardCommand, ensureProjectConfig, finishCurrentTask, handoffShared, joinBoard, leaveBoard, openPane, pollShared, postEvent, publishPlan, refreshProjectSkills, scanSkills, setGit, setOrchestrate, sharedStatus, startShared, type SkillScanHost } from './shared'
+import { PANE, boardCommand, ensureProjectConfig, finishCurrentTask, handoffShared, joinBoard, leaveBoard, openPane, pollShared, postEvent, publishPlan, refreshProjectSkills, scanSkills, setGit, setCodingOrder, setOrchestrate, sharedStatus, startShared, type SkillScanHost } from './shared'
 
 const nowAtom = atom({ plugin: 'mission-control', key: 'now' } as const, null as Now | null)
 const todosAtom = atom({ plugin: 'mission-control', key: 'todos' } as const, [] as Todo[])
@@ -60,6 +60,7 @@ const rateLimitsAtom = atom({ plugin: 'mission-control', key: 'rateLimits' } as 
 const laterAtom = atom({ plugin: 'mission-control', key: 'later' } as const, [] as LaterItem[])
 const budgetForAtom = atom({ plugin: 'mission-control', key: 'budgetFor' } as const, '')
 
+const codingOrderAtom = atom({ plugin: 'mission-control', key: 'codingOrder' } as const, DEFAULT_CODING_ORDER as CodingTier[])
 const rulesAtom = atom({ plugin: 'mission-control', key: 'rules' } as const, { git: 'leave' } as Rules)
 
 const MAX_PARALLEL = 4
@@ -167,7 +168,7 @@ function host($: EngineInterface): RuntimeHost {
   }
   const store: RuntimeHost['store'] = {
     get: k => $.store.get(k), set: (k, v) => $.store.set(k, v),
-    setRules: v => $.store.set('rules', v), setHistory: v => $.store.set('history', v),
+    setRules: v => $.store.set('rules', v), setCodingOrder: v => $.store.set('codingOrder', v), setHistory: v => $.store.set('history', v),
   }
   return {
     budgetState,
@@ -189,6 +190,7 @@ function host($: EngineInterface): RuntimeHost {
       officeFloor: { get: () => read($, officeFloorAtom), set: c => update($, officeFloorAtom, c) },
       officeSel: { get: () => read($, officeSelAtom), set: c => update($, officeSelAtom, c) },
       orchestrate: { get: () => read($, orchestrateAtom), set: c => update($, orchestrateAtom, c) },
+      codingOrder: { get: () => read($, codingOrderAtom), set: c => update($, codingOrderAtom, c) },
       rules: { get: () => read($, rulesAtom), set: c => update($, rulesAtom, c) },
       sessionUsd: { get: () => read($, sessionUsdAtom), set: c => update($, sessionUsdAtom, c) },
       shared: { get: () => read($, sharedAtom), set: c => update($, sharedAtom, c) },
@@ -297,6 +299,8 @@ export const register: Register = on => {
 
     const savedRules = (await engine.store.get('rules')) as Rules | undefined
     if (savedRules && typeof savedRules.git === 'string') await update(engine, rulesAtom, () => savedRules)
+    const savedOrder = await engine.store.get('codingOrder')
+    if (savedOrder !== undefined) await update(engine, codingOrderAtom, () => parseCodingOrder(savedOrder))
 
     await loadBudget(host(engine))
     const saved = await engine.store.get('history')
@@ -597,7 +601,8 @@ export const register: Register = on => {
     if (await read(engine, planOnAtom)) extra.push({ id: 'mission-control:plan', text: PLAN_TEXT, scope: 'session' })
     if (await read(engine, orchestrateAtom)) {
       const budgetLine = await budgetProtocolLine(host(engine))
-      extra.push({ id: 'mission-control:orchestrate', text: orchText(await read(engine, rulesAtom)) + (budgetLine ? `
+      extra.push({ id: 'mission-control:orchestrate', text: orchText(await read(engine, rulesAtom)) + `
+${codingOrderLine(await read(engine, codingOrderAtom), engine.plugin.root)}` + (budgetLine ? `
 ${budgetLine}` : ''), scope: 'session' })
     }
     return extra.length === 0 ? r : { ...r, sections: [...r.sections, ...extra] }
@@ -732,8 +737,10 @@ ${budgetLine}` : ''), scope: 'session' })
           isOrch: await read(engine, orchestrateAtom),
           rules: await read(engine, rulesAtom),
           now: await engine.clock.now(),
+          codingOrder: await read(engine, codingOrderAtom),
         },
         {
+          setCodingOrder: (order: CodingTier[]) => setCodingOrder(host(engine), order),
           setGit: git => setGit(host(engine), git),
           viewPlan: () => update(engine, boardViewAtom, () => 'plan' as BoardView),
           viewShared: () =>

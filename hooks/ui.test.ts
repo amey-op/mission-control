@@ -57,6 +57,11 @@ test('plan, approve, dispatch and review end to end', async ($, on) => {
     return { text: e.text }
   }) as never)
   on('agent.spawn' as never, (() => ({ model: 'haiku', agentId: `ag${++spawned}` })) as never)
+  const saved: unknown[] = []
+  on('store.set' as never, ((_$: unknown, e: { key: string; value: unknown }) => {
+    if (e.key === 'codingOrder') saved.push(e.value)
+    return { value: undefined }
+  }) as never)
 
   const call = (tool: string, input: Record<string, unknown>) =>
     ($.tool as unknown as { call: (a: Record<string, unknown>) => Promise<{ result?: string; deny?: string }> }).call({
@@ -110,6 +115,11 @@ test('plan, approve, dispatch and review end to end', async ($, on) => {
   }
   await pane.press({ key: 'tab-board' })
   expect(await pane.find({ text: /Find usages/ })).toBeDefined()
+  // the coding-order control cycles the presets and is saved
+  expect(await pane.find({ text: /Coding: Codex > agy > Claude/ })).toBeDefined()
+  await pane.press({ key: 'coding-order' })
+  expect(await pane.find({ text: /Coding: agy > Codex > Claude/ })).toBeDefined()
+  expect(saved).toEqual([['agy', 'codex', 'claude']])
   await pane.press({ key: 'A3-t-haiku' })
   await pane.press({ key: 'ok' })
   expect(submitted.some(t => t.includes('Plan approved'))).toBe(true)

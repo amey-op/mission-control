@@ -1,6 +1,7 @@
 import type { Elements } from 'claude-code'
 
 import type {
+  CodingTier,
   Advice,
   AgentRow,
   Board,
@@ -94,9 +95,12 @@ export type BoardData = {
   rules: Rules
   /** ms epoch, for elapsed times and the timeline */
   now: number
+  /** coding tiers in the user's order (codex, agy, claude) */
+  codingOrder?: CodingTier[]
 }
 
 export type BoardActs = {
+  setCodingOrder?: (order: CodingTier[]) => unknown
   setGit: (git: GitMode) => unknown
   viewPlan: Act
   viewShared: Act

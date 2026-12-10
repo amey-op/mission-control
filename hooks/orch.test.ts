@@ -4,6 +4,7 @@ import type { Board, Item } from '../types'
 import { type Budget, type LaterItem, type Reading, startBudget } from './budget'
 import { type UsageLog, emptyUsageLog, spentSince } from './usage'
 import { projectKeepsOrchestrate } from './shared'
+import { DEFAULT_CODING_ORDER, TIERS, agyLevel, escalateTier, nextCodingTier, parseCodingOrder, tierModel } from './board'
 import { AUTO_APPROVE_MS, agentTagFor, type OrchHost, approvePlan, budgetAllowsAuto, budgetProtocolLine, dispatchWithBudget, onMeasure, recordTurnUsage, runBudgetCommand, endOrchestration, maybeWake, rejectPlan, resetWake, scheduleAutoApprove, startWorker, steerAgent } from './orch'
 
 const item = (over: Partial<Item> = {}): Item =>
@@ -224,4 +225,45 @@ test('a finished board keeps Orchestrate on only when the project config asks fo
   expect(await projectKeepsOrchestrate(host('{"orchestrate": false}'))).toBe(false)
   expect(await projectKeepsOrchestrate(host('not json'))).toBe(false)
   expect(await projectKeepsOrchestrate(host(null))).toBe(false)
+})
+
+test('agy is a valid tier and spawns on the haiku runner', () => {
+  expect(TIERS).toContain('agy')
+  expect(tierModel('agy')).toBe('haiku')
+})
+
+test('agy runner uses scripts/agy.js with the level by size and says agy unavailable', async () => {
+  for (const [size, level] of [['S', 'high'], ['M', 'high'], ['L', 'xhigh']] as const) {
+    const { h, spawns } = budgeted(todo({ tier: 'agy', size }), rd(2))
+    await startWorker(h, 'a')
+    const brief = spawns[0]?.prompt ?? ''
+    expect(spawns[0]?.subagentType).toBe('mission-control:worker-agy')
+    expect(brief).toContain('Agy runner: node "./scripts/agy.js" paths "C:/w" "a"')
+    expect(brief).toContain(`run "C:/w" "<briefFile>" --level ${level} --detach`)
+    expect(brief).toContain("include 'agy unavailable'")
+  }
+})
+
+test('agy level is xhigh after a rework, high for a first M run', () => {
+  expect(agyLevel({ size: 'M', rework: 0 })).toBe('high')
+  expect(agyLevel({ size: 'M', rework: 1 })).toBe('xhigh')
+})
+
+test('fallback order is codex, agy, sonnet by default and follows a custom order', () => {
+  expect(DEFAULT_CODING_ORDER).toEqual(['codex', 'agy', 'claude'])
+  expect(nextCodingTier('codex')).toBe('agy')
+  expect(nextCodingTier('agy')).toBe('sonnet')
+  expect(nextCodingTier('codex', ['codex', 'claude', 'agy'])).toBe('sonnet')
+  expect(nextCodingTier('agy', ['agy', 'codex', 'claude'])).toBe('codex')
+  const un = { summary: '', files: '', checks: '', issues: 'agy unavailable: no login' }
+  expect(escalateTier({ tier: 'agy', rework: 0, handoff: un })).toBe('sonnet')
+  expect(escalateTier({ tier: 'agy', rework: 0 })).toBe('agy')
+  expect(escalateTier({ tier: 'agy', rework: 1 })).toBe('sonnet')
+  expect(escalateTier({ tier: 'codex', rework: 0 }, ['codex', 'agy', 'claude'])).toBe('agy')
+})
+
+test('coding order parsing keeps valid tiers and defaults otherwise', () => {
+  expect(parseCodingOrder(['agy', 'claude', 'agy', 'x'])).toEqual(['agy', 'claude'])
+  expect(parseCodingOrder([])).toEqual(['codex', 'agy', 'claude'])
+  expect(parseCodingOrder(undefined)).toEqual(['codex', 'agy', 'claude'])
 })
