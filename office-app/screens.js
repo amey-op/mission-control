@@ -481,6 +481,8 @@
       }
       rows.appendChild(row);
     });
+    var checked = new Date(Number(codex.checkedAt) || NaN);
+    if (Number.isFinite(checked.getTime())) rows.appendChild(el('li', 'muted', 'Checked ' + checked.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })));
     return add(c, rows);
   }
 

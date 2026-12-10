@@ -53,11 +53,12 @@ async function codexUsageCached(h: OfficeBridgeHost, home: string) {
 }
 
 type UsageValue = Awaited<ReturnType<typeof readCodexUsage>>
-/** agy usage: the last reading scripts/agy.js usage saved to boards/office/agy-usage.json (the lead runs it before each plan). */
+/** agy usage: the last reading scripts/agy.js saved to boards/office/agy-usage.json (on usage, and at the start and end of every agy run), with its time. */
 async function agyUsageCached(h: OfficeBridgeHost, home: string) {
   try {
     const raw = await h.fs.read(`${home}/.claude/boards/office/agy-usage.json`)
-    return (JSON.parse(String(raw)) as { value: UsageValue }).value ?? null
+    const saved = JSON.parse(String(raw)) as { at?: number; value: UsageValue }
+    return saved.value ? { ...saved.value, checkedAt: saved.at } : null
   } catch {
     return null
   }

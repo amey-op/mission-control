@@ -52,6 +52,18 @@ function buildArgs(brief, level) {
     '--mode', 'accept-edits', '--dangerously-skip-permissions', '--print-timeout', '0']
 }
 
+/** Read agy usage and save it where the Office reads it (the mod cannot run processes). Never throws. */
+function saveUsage() {
+  let value = null
+  try { value = usage() } catch { return null }
+  try {
+    const dir = path.join(os.homedir(), '.claude', 'boards', 'office')
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, 'agy-usage.json'), JSON.stringify({ at: Date.now(), value }))
+  } catch {}
+  return value
+}
+
 function writeStatus(file, status) {
   const tmp = `${file}.${process.pid}.tmp`
   fs.writeFileSync(tmp, JSON.stringify(status))
@@ -105,16 +117,7 @@ function parseRunArgs(rest) {
 }
 
 async function main([cmd, ...rest]) {
-  if (cmd === 'usage') {
-    const value = usage()
-    // the Office reads the last reading from here (the mod cannot run processes)
-    try {
-      const dir = path.join(os.homedir(), '.claude', 'boards', 'office')
-      fs.mkdirSync(dir, { recursive: true })
-      fs.writeFileSync(path.join(dir, 'agy-usage.json'), JSON.stringify({ at: Date.now(), value }))
-    } catch {}
-    return console.log(JSON.stringify(value))
-  }
+  if (cmd === 'usage') return console.log(JSON.stringify(saveUsage()))
   if (cmd === 'paths' && rest.length === 2) {
     fs.mkdirSync(RUN_ROOT, { recursive: true })
     return console.log(JSON.stringify(runPaths(path.resolve(rest[0]), rest[1])))
@@ -138,6 +141,7 @@ async function main([cmd, ...rest]) {
       : runPaths(dir, brief.name).statusFile
     fs.mkdirSync(RUN_ROOT, { recursive: true })
     writeStatus(statusFile, running)
+    saveUsage()
     const child = spawn(process.execPath, [__filename, 'run', dir, briefFile, '--level', level, '--detached-worker', statusFile], {
       detached: true, stdio: 'ignore', windowsHide: true,
     })
@@ -154,14 +158,16 @@ async function main([cmd, ...rest]) {
     try {
       const { exitCode, report } = await runAgy(dir, briefFile, level)
       writeStatus(worker, { status: report.ok ? 'done' : 'failed', exitCode, lastReport: report.message || '', error: report.reason || report.error })
+      saveUsage()
     } catch (err) {
       writeStatus(worker, { ...running, status: 'failed', error: err.message })
+      saveUsage()
     }
     return
   }
 
   const { report } = await runAgy(dir, briefFile, level)
-  console.log(JSON.stringify({ ...report, usage: report.usage ?? usage() }))
+  console.log(JSON.stringify({ ...report, usage: report.usage ?? saveUsage() }))
   process.exitCode = report.ok ? 0 : 2
 }
 
