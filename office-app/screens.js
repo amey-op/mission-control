@@ -247,10 +247,24 @@
     return add(el('div', 'of-stop'), button, prompt);
   }
 
+  var ORDERS = [['codex,agy,claude', 'Codex > agy > Claude'], ['agy,codex,claude', 'agy > Codex > Claude'], ['claude', 'Claude only'], ['codex,claude', 'Codex > Claude'], ['agy,claude', 'agy > Claude']];
+  function codingOrderCard(s, send) {
+    var c = card('Coding order');
+    var cur = Array.isArray(s.codingOrder) ? s.codingOrder.join(',') : 'codex,agy,claude';
+    var row = el('div', 'of-order');
+    ORDERS.forEach(function (o) {
+      var b = btn(o[1], o[0] === cur ? '' : 'alt', function () { send({ type: 'coding-order', text: o[0] }); }, 'Coding order: ' + o[1]);
+      b.setAttribute('aria-pressed', o[0] === cur ? 'true' : 'false');
+      row.appendChild(b);
+    });
+    return add(c, row, el('div', 'of-meta', 'Who the lead tries first for coding items. Takes effect on the next plan.'));
+  }
+
   S.run = function (root, state, send) {
     ensureCss();
     var s = state || {}, run = s.run || {}, items = list(s.board || s.items);
     var wrap = el('div', 'of-grid');
+    wrap.appendChild(codingOrderCard(s, send));
 
     var head = card('Ship phase');
     var dirs = directionsOf(s);
@@ -301,7 +315,7 @@
           var label = typeof t === 'string' ? t : (t.title || t.text || '');
           var meta = typeof t === 'string' ? '' : [t.tier, t.size].filter(Boolean).join(' / ');
           var step = el('li', '', (t.id ? t.id + ' ' : '') + label);
-          if (t.tier === 'codex') step.append(' ', el('span', 'codex-badge', 'codex'), t.size ? ' (' + t.size + ')' : '');
+          if (t.tier === 'codex' || t.tier === 'agy') step.append(' ', el('span', 'codex-badge', t.tier), t.size ? ' (' + t.size + ')' : '');
           else if (meta) step.append(' (' + meta + ')');
           ol.appendChild(step);
         });
@@ -336,7 +350,7 @@
         var st = String(it.status || 'todo');
         add(r, add(el('td'), el('span', 'of-pill ' + st, st)));
         var tier = el('td');
-        if (it.tier === 'codex') tier.appendChild(el('span', 'codex-badge', 'codex'));
+        if (it.tier === 'codex' || it.tier === 'agy') tier.appendChild(el('span', 'codex-badge', it.tier));
         else tier.textContent = it.tier || '-';
         r.appendChild(tier);
         add(r, el('td', '', workerLabel(s, it.owner, it)));
@@ -446,8 +460,8 @@
   };
 
   // ---------- Ledger ----------
-  function codexUsage(codex) {
-    var c = card('Codex usage');
+  function codexUsage(codex, title) {
+    var c = card(title || 'Codex usage');
     c.classList.add('of-codex');
     var rows = el('ul', 'of-cost-chart');
     [['5-hour', codex.fiveHour], ['Weekly', codex.week]].forEach(function (entry) {
@@ -537,6 +551,7 @@
     if (!s.run && !s.usage && !past.length && (!s.phase || s.phase === 'idle')) {
       wrap.appendChild(add(card('Ledger'), empty('No run selected.')));
       if (s.codex) wrap.appendChild(codexUsage(s.codex));
+      if (s.agy) wrap.appendChild(codexUsage(s.agy, 'agy usage'));
     } else {
       var bc = card('Budget');
       var cap = num(bud.capUsd), spent = spentUsd(s, bud, usage), pct = cap ? spent / cap * 100 : 0;
@@ -552,6 +567,7 @@
       });
       wrap.appendChild(bc);
       if (s.codex) wrap.appendChild(codexUsage(s.codex));
+      if (s.agy) wrap.appendChild(codexUsage(s.agy, 'agy usage'));
 
       var agents = norm(usage.byAgent || usage.agents), phases = norm(usage.byPhase || usage.phases);
       var costMax = agents.concat(phases).reduce(function (max, row) { return Math.max(max, num(row.usd)); }, 0);

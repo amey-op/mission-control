@@ -14,7 +14,9 @@ export type Tokens = { input: number; output: number; cacheRead: number; cacheWr
 export type Advice = { kind: 'draft' | 'heavy'; score: number; level: Level; parts: number; reasons: string[] }
 
 export type Status = 'todo' | 'doing' | 'review' | 'done'
-export type TierName = 'haiku' | 'sonnet' | 'opus' | 'codex' | 'inline'
+export type TierName = 'haiku' | 'sonnet' | 'opus' | 'codex' | 'agy' | 'inline'
+/** A coding tier the user can order; 'claude' stands for the Sonnet worker. */
+export type CodingTier = 'codex' | 'agy' | 'claude'
 export type Role = 'head' | 'manager' | 'researcher' | 'marketer' | 'designer' | 'builder' | 'analyst' | 'writer' | 'reviewer'
 export type Handoff ={ summary: string; files: string; checks: string; issues: string }
 export type Item = {
@@ -151,6 +153,7 @@ declare module 'claude-code' {
       boardView: BoardView
       shared: Shared
       rules: Rules
+      codingOrder: CodingTier[]
       officeSel: OfficeSel
       officeFloor: OfficeFloor | null
       /** the latest tool call of the main chat ('main') and of each agent, for the Office's say bubbles */

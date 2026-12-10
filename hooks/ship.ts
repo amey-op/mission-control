@@ -95,6 +95,7 @@ const USD_PER_ITEM: Record<TierName, Record<'S' | 'M' | 'L', number>> = {
   sonnet: { S: 0.8, M: 1.6, L: 3 },
   opus: { S: 1.5, M: 3, L: 6 },
   codex: { S: 0.05, M: 0.1, L: 0.2 }, // Claude runner only
+  agy: { S: 0.05, M: 0.1, L: 0.2 }, // Claude runner only
   inline: { S: 0, M: 0, L: 0 },
 }
 

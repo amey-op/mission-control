@@ -209,7 +209,7 @@ export async function writeChatState(fs: BridgeFs, dir: string, sessionId: strin
   return state
 }
 
-export const COMMAND_TYPES = ['open-chat', 'send', 'branch', 'pick-direction', 'approve', 'reject', 'deny', 'steer', 'pause', 'resume', 'stop', 'ship-stop'] as const
+export const COMMAND_TYPES = ['open-chat', 'send', 'branch', 'pick-direction', 'approve', 'reject', 'deny', 'steer', 'pause', 'resume', 'stop', 'ship-stop', 'coding-order'] as const
 export type CommandType = (typeof COMMAND_TYPES)[number]
 export type Command = { type: Exclude<CommandType, 'deny'>; nonce: string; item?: string; text?: string; to?: string; choice?: number | string; reason?: string }
 export type Ack = { file: string; nonce: string; ok: boolean; reason?: string }
@@ -256,6 +256,8 @@ export function checkCommand(raw: unknown, expectedNonce?: string): Command | st
   }
   if (type === 'send' || type === 'steer') {
     if (!c.text?.trim()) return 'bad text'
+  } else if (type === 'coding-order') {
+    if (!c.text || !/^(codex|agy|claude)(,(codex|agy|claude)){0,2}$/.test(c.text) || new Set(c.text.split(',')).size !== c.text.split(',').length) return 'bad order'
   } else if (type === 'pick-direction') {
     const ch = o.choice
     if (!((typeof ch === 'number' && Number.isInteger(ch) && ch >= 0 && ch <= 9) || str(ch, 100))) return 'bad choice'

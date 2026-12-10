@@ -1,7 +1,7 @@
 import { memoToolSpec } from './memo'
 
 import type { Board, Item, ShipRun, TierName } from '../types'
-import { HANDOFF_CAP, NO_AI_CREDIT, ROLES, TIERS, approvedText, briefFor, reviewBriefFor, tierModel, estimateSavings, parallelism, validatePlan, reviewWake } from './board'
+import { HANDOFF_CAP, NO_AI_CREDIT, ROLES, TIERS, agyLevel, approvedText, briefFor, reviewBriefFor, tierModel, estimateSavings, parallelism, validatePlan, reviewWake } from './board'
 import { emptyTokens, fmtDuration, fmtUsd } from './lib'
 import { type Cell, type Host, finishCurrentTask, homeOf, projectKeepsOrchestrate } from './shared'
 import { type Budget, type LaterItem, type Reading, budgetLine, dueItems, fits, observe, pace, park, parseBudget, remainingPoints, startBudget, tierFor, unpark } from './budget'
@@ -12,13 +12,15 @@ export const WORKER_PROMPT =
   'You are a focused worker for Mission Control. Do exactly the item in your brief, nothing more. Keep tool output short, avoid re-reading files you do not need, and never spawn other agents. ' +
   NO_AI_CREDIT +
   ' Finish with the HANDOFF block the brief asks for, kept under 120 words.'
-export const CODEX_RUNNER_PROMPT =
+const runnerPrompt = (Name: string): string =>
   'You are a Mission Control runner. You do not write code yourself. ' +
-  "1) Use the paths command below the 'Codex runner:' line, then write everything above that line to the returned briefFile. " +
-  "2) Follow the detached launch and wait instructions below the 'Codex runner:' line. " +
+  `1) Use the paths command below the '${Name} runner:' line, then write everything above that line to the returned briefFile. ` +
+  `2) Follow the detached launch and wait instructions below the '${Name} runner:' line. ` +
   '3) Delete the brief file after the run reaches done or failed. ' +
   "4) On done, run `git diff --stat` (read-only) and the item's check if it is a quick command. Preserve any browser evidence in checks. " +
   'Never run git write commands, never edit files yourself.'
+export const CODEX_RUNNER_PROMPT = runnerPrompt('Codex')
+export const AGY_RUNNER_PROMPT = runnerPrompt('Agy')
 export const REVIEWER_PROMPT =
   'You are a clean-context reviewer. You get an item goal, its acceptance check and the worker handoff. Verify by evidence: read the changed files or diff, run the acceptance check if it is cheap. Reply with "VERDICT: accept" or "VERDICT: rework" and at most 80 words of reasons. Do not fix anything yourself. ' + NO_AI_CREDIT
 /** What orch.ts needs beyond Host: a prompt that waits for a fresh frame (submitSoon), the wake ack kept in $.store so it
@@ -102,16 +104,22 @@ export async function startWorker(h: Host, id: string, tierOverride?: TierName):
   let prompt = briefFor(b.goal, longNotes ? { ...it, notes: '' } : it, b.workdir, b.items.filter(d => it.deps.includes(d.id)))
   if (longNotes) prompt += `\n\nEarlier review notes to address: ${it.notes}`
   prompt += '\n\nFor visible work, open the page in a browser at viewport widths of 390 px and 1280 px. In HANDOFF checks, report the measured scrollWidth vs innerWidth and what you saw at each width. A visual check claim without this evidence counts as unchecked.'
-  if (it.tier === 'codex') {
+  if (it.tier === 'codex' || it.tier === 'agy') {
     const pluginRoot = (h as { pluginRoot?: string }).pluginRoot ?? '.'
-    const script = `"${pluginRoot}/scripts/codex.js"`
+    const name = it.tier
+    const Name = name === 'agy' ? 'Agy' : 'Codex'
+    const script = `"${pluginRoot}/scripts/${name}.js"`
     const workdir = b.workdir ?? '.'
-    prompt += `\n\nCodex runner: node ${script} paths "${workdir}" "${it.id}"\n` +
-      `Write the brief to the returned briefFile under the OS temp directory. Then call node ${script} run "${workdir}" "<briefFile>" --detach using that absolute path. ` +
+    const level = name === 'agy' ? ` --level ${agyLevel(it)}` : ''
+    prompt += `
+
+${Name} runner: node ${script} paths "${workdir}" "${it.id}"
+` +
+      `Write the brief to the returned briefFile under the OS temp directory. Then call node ${script} run "${workdir}" "<briefFile>"${level} --detach using that absolute path. ` +
       `Call node ${script} wait "<statusFile>" 540 using the absolute statusFile path printed by the launch. Set the Bash timeout to 600000 ms. ` +
       'Call wait repeatedly until the status is done or failed. Never hand off while the status is running. ' +
-      "Then give the HANDOFF with Codex's lastReport and exitCode. On failed, include 'codex unavailable' with the error in issues so the lead can redispatch on Sonnet. " +
-      "If the launch fails before returning a statusFile, give the HANDOFF with 'codex unavailable' and the launch error."
+      `Then give the HANDOFF with ${Name}'s lastReport and exitCode. On failed, include '${name} unavailable' with the error in issues so the lead can redispatch on the next tier. ` +
+      `If the launch fails before returning a statusFile, give the HANDOFF with '${name} unavailable' and the launch error.`
   }
   const out = await h.agent.spawn({
     prompt,
@@ -329,7 +337,7 @@ export async function registerOrchestration(h: Host) {
   await h.tool.register({
     name: 'propose_plan',
     description:
-      `Mission Control: record a delegation plan for the user to approve (turns Orchestrate on). Items have id, title, goal, files, deps, tier (haiku, sonnet, opus, codex or inline), a check, and optionally a role. Codex is for raw coding done by the Codex CLI: prefer it for coding. First run node "${(h as { pluginRoot?: string }).pluginRoot ?? '.'}/scripts/codex.js" usage (works from any folder) and use sonnet when it is not ok. Does not start any work.`,
+      `Mission Control: record a delegation plan for the user to approve (turns Orchestrate on). Items have id, title, goal, files, deps, tier (haiku, sonnet, opus, codex, agy or inline), a check, and optionally a role. Codex and agy (Antigravity CLI) are for raw coding. Use the first tier in the user's coding order (default codex, agy, claude) whose usage is ok; claude means sonnet. First run node "${(h as { pluginRoot?: string }).pluginRoot ?? '.'}/scripts/codex.js" usage and node "${(h as { pluginRoot?: string }).pluginRoot ?? '.'}/scripts/agy.js" usage (both work from any folder). Does not start any work.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -351,7 +359,7 @@ export async function registerOrchestration(h: Host) {
   await h.tool.register({
     name: 'review',
     description:
-      'Mission Control orchestrate mode only. Give a verdict for one or more items: accept, rework (with notes) or escalate (to a stronger tier). For a codex unavailable handoff, escalate and dispatch again on sonnet. Accept also closes inline items you did yourself.',
+      'Mission Control orchestrate mode only. Give a verdict for one or more items: accept, rework (with notes) or escalate (to a stronger tier). For a codex unavailable or agy unavailable handoff, escalate to the next tier in the coding order (ending at sonnet) and dispatch again. Accept also closes inline items you did yourself.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -403,15 +411,17 @@ export async function registerOrchestration(h: Host) {
       omitClaudeMd: true,
     })
   }
-  await h.agent.register({
-    name: 'worker-codex',
-    description: 'Mission Control Codex CLI runner. Started only by the plugin.',
-    prompt: CODEX_RUNNER_PROMPT,
-    model: 'haiku',
-    maxTurns: 20,
-    disallowedTools: guard,
-    omitClaudeMd: true,
-  })
+  for (const [name, prompt, label] of [['codex', CODEX_RUNNER_PROMPT, 'Codex'], ['agy', AGY_RUNNER_PROMPT, 'Antigravity (agy)']] as const) {
+    await h.agent.register({
+      name: `worker-${name}`,
+      description: `Mission Control ${label} CLI runner. Started only by the plugin.`,
+      prompt,
+      model: 'haiku',
+      maxTurns: 20,
+      disallowedTools: guard,
+      omitClaudeMd: true,
+    })
+  }
   await h.agent.register({
     name: 'reviewer',
     description: 'Mission Control clean-context reviewer. Started only by the plugin.',

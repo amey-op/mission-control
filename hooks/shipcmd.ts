@@ -1,5 +1,5 @@
 import type { Board, BoardView, Item, ShipRun, TierName } from '../types'
-import { MAX_PARALLEL_WORKERS, REWORK_CAP, canStart, escalate, nextRunnable, normalizeItems, parseProjectConfig, validatePlan } from './board'
+import { MAX_PARALLEL_WORKERS, REWORK_CAP, canStart, escalateTier, nextRunnable, normalizeItems, parseProjectConfig, validatePlan, parseCodingOrder } from './board'
 import type { Budget, LaterItem } from './budget'
 import { parseCritic, reworkNotes, routeReview } from './critic'
 import { budgetAllowsAuto, dispatchWithBudget, fileUsageSink, maybeWake, runIdFor, resetWake, runBudgetCommand, scheduleAutoApprove, setItem, type BudgetCells, type OrchHost } from './orch'
@@ -369,7 +369,7 @@ export async function reviewCommand(h: ShipCommandHost, e: unknown) {
         lines.push(`${id}: rework cap (${REWORK_CAP}) reached. Accept it, or do it yourself and accept.`)
         continue
       }
-      const tier: TierName = r.verdict === 'escalate' ? escalate(cur.tier) : cur.tier
+      const tier: TierName = r.verdict === 'escalate' ? escalateTier(cur, parseCodingOrder(await h.st.codingOrder?.get())) : cur.tier
       await setItem(h, id, x => ({
         ...x, status: 'todo', tier, rework: x.rework + 1, notes, reviewAt: undefined, endedAt: undefined,
         ...(shipBuild && isVisible(x) ? { reviewerAgent: undefined, reviewNotes: undefined } : {}),

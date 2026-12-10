@@ -1,7 +1,7 @@
 import { C, STATUS_GLYPH, STATUS_LABEL, clip, meter, statusColor, tierColor } from '../theme'
 import { TIERS, timelineSegments, workerCost } from '../board'
 import { fmtDuration, fmtTokens, fmtUsd, totalTokens } from '../lib'
-import type { GitMode, Item, Status } from '../../types'
+import type { CodingTier, GitMode, Item, Status } from '../../types'
 import { drawRow, drawRule } from './parts'
 import type { BoardActs, BoardData, Drawn, Kit } from './contract'
 
@@ -22,11 +22,32 @@ const GIT_NOTE: Record<GitMode, string> = {
   items: 'Each accepted item gets its own orch/<item> branch and pull request, merged after its checks pass.',
 }
 
+/** The coding-order presets the one control cycles through. */
+export const CODING_ORDERS: { order: CodingTier[]; label: string }[] = [
+  { order: ['codex', 'agy', 'claude'], label: 'Codex > agy > Claude' },
+  { order: ['agy', 'codex', 'claude'], label: 'agy > Codex > Claude' },
+  { order: ['claude'], label: 'Claude only' },
+  { order: ['codex', 'claude'], label: 'Codex > Claude' },
+  { order: ['agy', 'claude'], label: 'agy > Claude' },
+]
+/** The preset after the current one; an order that matches none starts at the first. */
+export function nextCodingOrder(cur: readonly CodingTier[] | undefined): CodingTier[] {
+  const i = CODING_ORDERS.findIndex(p => p.order.join() === (cur ?? CODING_ORDERS[0]!.order).join())
+  return CODING_ORDERS[(i + 1) % CODING_ORDERS.length]!.order
+}
+
+// register.tsx supplies these two when it wires the control; without them the control is not drawn
+type WithOrder = { codingOrder?: CodingTier[] }
+type ActsWithOrder = { setCodingOrder?: (order: CodingTier[]) => unknown }
+
 export function drawBoard(kit: Kit, d: BoardData, a: BoardActs): Drawn {
   const { Box, Text, Button } = kit
   const { board, shared, items, isShared, isEditable, isOrch } = d
 
   const rule = (title: string, right = '') => drawRule(kit, title, right)
+  const order = (d as BoardData & WithOrder).codingOrder
+  const setOrder = (a as BoardActs & ActsWithOrder).setCodingOrder
+  const orderLabel = (CODING_ORDERS.find(p => p.order.join() === (order ?? CODING_ORDERS[0]!.order).join()) ?? { label: (order ?? []).join(' > ') }).label
 
   const doneCount = items.filter(i => i.status === 'done').length
   const m = meter(doneCount, items.length)
@@ -206,6 +227,11 @@ export function drawBoard(kit: Kit, d: BoardData, a: BoardActs): Drawn {
                 />
               ))}
             </Box>
+            {setOrder !== undefined && (
+              <Box columnGap={2} flexWrap="wrap">
+                <Button key="coding-order" label={`Coding: ${orderLabel}`} plain onPress={() => setOrder(nextCodingOrder(order))} />
+              </Box>
+            )}
             <Text dimColor>{GIT_NOTE[d.rules.git]}</Text>
             <Text dimColor>Workers stay in the folder and never run git write commands. Claude does git once, after review.</Text>
           </Box>

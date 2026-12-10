@@ -1,4 +1,4 @@
-import type { Board, ShipRun } from '../types'
+import type { Board, CodingTier, ShipRun } from '../types'
 import { fitState, pollInbox, writeChatState, writeHello, writeState, type BridgeDirection, type BridgeFs, type BridgeItem, type BridgeLedgerRun, type BridgeRoleHandoffs, type BridgeState, type Command } from './bridge'
 import { parseHandoff } from './board'
 import { parseCritic } from './critic'
@@ -8,7 +8,7 @@ import { castOf, CHARACTERS } from './office/people'
 import { projectFolder } from './office/transcript'
 import { estimateUsd, stopShip, type ShipPhase } from './ship'
 import { approvePlan, budgetProtocolLine, fileUsageSink, rejectPlan, runIdFor, steerAgent, type OrchHost } from './orch'
-import { homeOf, type Cell, type Host, type KeyValueStore } from './shared'
+import { homeOf, setCodingOrder, type Cell, type Host, type KeyValueStore } from './shared'
 import { runSummary, type UsageEntry } from './usage'
 
 export type OfficeBridgeHost = OrchHost & {
@@ -50,6 +50,17 @@ async function codexUsageCached(h: OfficeBridgeHost, home: string) {
   const value = await readCodexUsage(h.fs, home, now).catch(() => null)
   await h.store.set('codexUsage', { at: now, value })
   return value
+}
+
+type UsageValue = Awaited<ReturnType<typeof readCodexUsage>>
+/** agy usage: the last reading scripts/agy.js usage saved to boards/office/agy-usage.json (the lead runs it before each plan). */
+async function agyUsageCached(h: OfficeBridgeHost, home: string) {
+  try {
+    const raw = await h.fs.read(`${home}/.claude/boards/office/agy-usage.json`)
+    return (JSON.parse(String(raw)) as { value: UsageValue }).value ?? null
+  } catch {
+    return null
+  }
 }
 
 type FinishedRun = BridgeLedgerRun & { runId: string; turns: number }
@@ -189,6 +200,8 @@ export async function officeTick(h: OfficeBridgeHost) {
       phase: ship?.phase ?? board?.state ?? 'idle',
       budget: (await budgetProtocolLine(h)) ?? '',
       codex: await codexUsageCached(h, home),
+      agy: await agyUsageCached(h, home),
+      codingOrder: (await h.st.codingOrder?.get()) ?? ['codex', 'agy', 'claude'],
       workers,
       ...(board !== null && board.state === 'proposed'
         ? { plan: { goal: board.goal, items: items.map(i => ({ id: i.id, title: i.title, tier: i.tier, size: i.size ?? 'M' })), estimateUsd: estimateUsd(items) } }
@@ -206,7 +219,7 @@ export async function officeTick(h: OfficeBridgeHost) {
         ...fs,
         write: (path, data) => {
           if (!/\/state(?:-[\w-]+)?\.json\.tmp$/.test(path)) return fs.write(path, data)
-          const state = { ...(JSON.parse(data) as BridgeState), codex: input.codex, workers }
+          const state = { ...(JSON.parse(data) as BridgeState), codex: input.codex, agy: input.agy, codingOrder: input.codingOrder, workers }
           return fs.write(path, fitState(state))
         },
       }
@@ -295,6 +308,11 @@ async function officeCommand(h: OfficeBridgeHost, c: Command) {
         : role ? CHARACTERS[role] : 'a team member'
       const subject = item ? `${name} (item ${item.id})` : name
       return lead(`Note from the user about ${subject}: ${c.text?.trim() || 'they opened this person’s chat.'} Briefly acknowledge this note and continue the run without pausing for a reply.`)
+    }
+    case 'coding-order': {
+      const order = (c.text ?? '').split(',').filter((t): t is CodingTier => t === 'codex' || t === 'agy' || t === 'claude')
+      if (order.length) await setCodingOrder(h, order)
+      return
     }
     case 'send':
       return lead(c.text ?? '')
