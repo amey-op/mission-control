@@ -1,6 +1,8 @@
 {
   "name": "mission-control",
-  "version": "0.5.0",
+  "displayName": "Mission Control",
+  "version": "0.6.0",
   "description": "Live pane and band: what Claude is doing, its plan, subagents, browser activity, clickable skills, and skills.sh discovery.",
+  "author": { "name": "amey-op" },
   "types": "./types/index.d.ts"
 }

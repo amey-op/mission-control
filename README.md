@@ -60,6 +60,17 @@ flowchart LR
 
 ## Install
 
+From the plugin marketplace (Claude Code):
+
+```
+claude plugin marketplace add amey-op/mission-control
+claude plugin install mission-control@mission-control
+```
+
+Mission Control's pane, band and Office need Claude Code; claude.ai chat cannot show them.
+
+Or from a clone:
+
 1. Clone this repository.
 2. Add the folder to `CLAUDE_CODE_PLUGIN_DIRS` in the `env` block of `~/.claude/settings.json`. Use an absolute path.
 3. Start a new Claude Code session. The band appears above the prompt.
