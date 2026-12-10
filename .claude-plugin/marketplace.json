@@ -1,0 +1,11 @@
+{
+  "name": "mission-control",
+  "owner": { "name": "amey-op" },
+  "plugins": [
+    {
+      "name": "mission-control",
+      "source": "./",
+      "description": "Live pane and band: what Claude is doing, its plan, subagents, browser activity, clickable skills, and skills.sh discovery."
+    }
+  ]
+}
