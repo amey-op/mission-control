@@ -1,0 +1,26 @@
+diff --git a/hooks/budget.ts b/hooks/budget.ts
+index f811096..df3afc8 100644
+--- a/hooks/budget.ts
++++ b/hooks/budget.ts
+@@ -26,6 +26,11 @@ export type Parsed =
+   | { kind: 'later'; text: string }
+   | { kind: 'error'; message: string }
+ 
++const WORDS = [
++  { re: /^5h$/i, key: 'fiveHour' },
++  { re: /^(?:weekly|7d)$/i, key: 'week' },
++] as const
++
+ export function parseBudget(args: string): Parsed {
+   const s = args.trim()
+   if (!s) return { kind: 'error', message: 'usage: /budget 5h 30% week 10% | off | later <text>' }
+@@ -38,7 +43,8 @@ export function parseBudget(args: string): Parsed {
+   const out: { fiveHour?: number; week?: number } = {}
+   const re = /(5h|week|weekly|7d)\s*[:=]?\s*(\d+(?:\.\d+)?)\s*%?/gi
+   const rest = s.replace(re, (_m, w: string, n: string) => {
+-    out[/^5h$/i.test(w) ? 'fiveHour' : 'week'] = Number(n)
++    const key = WORDS.find(x => x.re.test(w))!.key
++    out[key] = Number(n)
+     return ' '
+   })
+   if (rest.trim()) return { kind: 'error', message: `cannot read "${rest.trim()}"` }

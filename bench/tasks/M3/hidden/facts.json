@@ -1,0 +1,21 @@
+{
+  "output": "BRIEF.md",
+  "gate_only": true,
+  "facts": [
+    {"id": "otel-genai-attrs", "required": true, "desc": "names OTel GenAI attributes for tokens", "accepted": ["gen_ai\\.usage\\.(input|output)_tokens", "gen_ai\\.usage", "gen_ai\\.request\\.model"]},
+    {"id": "otel-status", "required": true, "desc": "notes the GenAI conventions are experimental/in development", "accepted": ["experimental", "in development", "not (yet )?stable", "development status", "unstable"]},
+    {"id": "otel-backend", "required": true, "desc": "OTel needs a collector or backend to store and view data", "accepted": ["collector", "backend", "OTLP", "exporter"]},
+    {"id": "langfuse-oss", "required": true, "desc": "Langfuse is open source and can be self-hosted or used as cloud", "accepted": ["self-host", "open[- ]source", "Langfuse Cloud"]},
+    {"id": "langfuse-features", "required": true, "desc": "Langfuse tracks traces, cost and latency", "accepted": ["traces?", "token (usage|cost)", "latency", "generations?"]},
+    {"id": "jsonl-append", "required": true, "desc": "JSONL is one JSON object per line and append-only", "accepted": ["one (JSON )?(object|record) per line", "append[- ]only", "append"]},
+    {"id": "recommendation", "required": true, "desc": "makes a clear recommendation of one option", "accepted": ["recommend", "I would (choose|pick|use)", "our pick", "best fit"]},
+    {"id": "tradeoff-privacy", "required": true, "desc": "discusses privacy or data location", "accepted": ["privacy", "data (stays|residency|location)", "local(ly)?", "leave[s]? (the|your) machine"]}
+  ],
+  "urls": {
+    "required": true,
+    "min_count": 3,
+    "rule": "every URL cited in the output must be well-formed (https scheme, a host with a dot, no spaces or trailing punctuation); at least 3 distinct URLs",
+    "pattern": "^https?://[A-Za-z0-9.-]+\\.[A-Za-z]{2,}(/[^\\s<>\"')\\]]*)?$",
+    "must_include_one_of": ["opentelemetry.io", "langfuse.com", "github.com/open-telemetry", "github.com/langfuse"]
+  }
+}

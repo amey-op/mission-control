@@ -1,0 +1,16 @@
+{
+  "id": "M1",
+  "size": "M",
+  "kind": "absolute",
+  "type": "bug hunt",
+  "base": "4128493",
+  "seed": "seed.patch",
+  "prompt": "Mission Control's orchestrator has a few bugs. Symptoms: items whose worker failed show up as done, and items that depend on other items start too early, before those are finished. Find the causes and fix them. Keep each change small and do not change anything that already works.",
+  "hidden": [
+    "check.js",
+    "rubric.md"
+  ],
+  "alsoRun": [
+    "claude plugin test ."
+  ]
+}

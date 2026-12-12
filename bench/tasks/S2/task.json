@@ -1,0 +1,12 @@
+{
+  "id": "S2",
+  "size": "S",
+  "kind": "absolute",
+  "type": "repo question",
+  "base": "4128493",
+  "prompt": "Where in this repo is the decision to move an item off Codex at 90% usage made, and what happens to the item afterwards? Name the files and functions, the tier it moves to and how it is restarted. Answer in plain text; do not change any files.",
+  "hidden": [
+    "facts.json",
+    "rubric.md"
+  ]
+}

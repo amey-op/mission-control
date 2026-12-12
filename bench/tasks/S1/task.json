@@ -1,0 +1,16 @@
+{
+  "id": "S1",
+  "size": "S",
+  "kind": "absolute",
+  "type": "bug fix",
+  "base": "4128493",
+  "seed": "seed.patch",
+  "prompt": "Typing \"/budget week 50%\" in Mission Control crashes instead of setting the budget. Stack trace:\n\nTypeError: Cannot read properties of undefined (reading 'key')\n    at hooks/budget.ts:46:47\n    at String.replace (<anonymous>)\n    at parseBudget (hooks/budget.ts:45:18)\n    at runBudgetCommand (hooks/orch.ts:216:13)\n\nFix it. Keep the change small and do not change behaviour that already works.",
+  "hidden": [
+    "check.js",
+    "rubric.md"
+  ],
+  "alsoRun": [
+    "claude plugin test ."
+  ]
+}

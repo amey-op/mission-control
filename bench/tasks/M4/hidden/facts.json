@@ -1,0 +1,29 @@
+{
+  "note": "Gate only. A fact passes if docs/architecture.md contains one accepted phrasing (case-insensitive substring). Files are checked the same way. No other tracked file may change.",
+  "output": "docs/architecture.md",
+  "facts": [
+    { "id": "command", "desc": "the /mc-ship command file", "accept": ["commands/mc-ship.md", "mc-ship.md"] },
+    { "id": "ship-start", "desc": "ship_start tool records the run", "accept": ["ship_start", "shipStartCommand"] },
+    { "id": "begin", "desc": "beginShip creates the run state", "accept": ["beginShip"] },
+    { "id": "scout", "desc": "a scout gives three directions first", "accept": ["scout"] },
+    { "id": "plan", "desc": "propose_plan records the plan", "accept": ["propose_plan", "proposePlanCommand"] },
+    { "id": "approve", "desc": "auto-approve under the budget limit", "accept": ["autoApprove", "auto-approve", "auto approve"] },
+    { "id": "dispatch", "desc": "dispatch of workers", "accept": ["dispatchCommand", "dispatchWithBudget"] },
+    { "id": "review", "desc": "per-handoff review and verdicts", "accept": ["reviewCommand", "shipWorkerReview", "verdict"] },
+    { "id": "critic", "desc": "critic scoring for visible work", "accept": ["finishShipCritic", "critic"] },
+    { "id": "checks", "desc": "ship_checks closes the run", "accept": ["ship_checks", "shipChecksCommand"] },
+    { "id": "phases", "desc": "phase state machine", "accept": ["nextPhase"] },
+    { "id": "report", "desc": "final report", "accept": ["shipReport"] },
+    { "id": "ledger-row", "desc": "Ledger row creation and usage accumulation", "accept": ["newTask", "addUsage"] },
+    { "id": "ledger-render", "desc": "Ledger markdown or type", "accept": ["ledgerMarkdown", "LedgerTask"] }
+  ],
+  "files": [
+    { "id": "f-ship", "accept": ["hooks/ship.ts"] },
+    { "id": "f-shipcmd", "accept": ["hooks/shipcmd.ts"] },
+    { "id": "f-shipfinish", "accept": ["hooks/shipfinish.ts"] },
+    { "id": "f-orch", "accept": ["hooks/orch.ts"] },
+    { "id": "f-board", "accept": ["hooks/board.ts"] },
+    { "id": "f-lib", "accept": ["hooks/lib.ts"] },
+    { "id": "f-register", "accept": ["hooks/register.tsx"] }
+  ]
+}

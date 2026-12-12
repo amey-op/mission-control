@@ -14,8 +14,22 @@ const os = require('os')
 const { createInterface } = require('readline')
 const { setTimeout: delay } = require('timers/promises')
 
-const EXE = process.env.CODEX_EXE ||
-  'C:/Program Files/WindowsApps/OpenAI.Codex_26.1201.5006.0_x64__2p2nqsd0c76g0/app/resources/codex.exe'
+// The Codex app's folder name carries its version, so it moves on every app update: look it up each run.
+function resolveExe() {
+  if (process.env.CODEX_EXE) return process.env.CODEX_EXE
+  try {
+    const out = require('child_process').execFileSync('powershell', ['-NoProfile', '-Command',
+      "(Get-AppxPackage -Name 'OpenAI.Codex' | Sort-Object Version -Descending | Select-Object -First 1).InstallLocation"],
+      { encoding: 'utf8', timeout: 15000 }).trim()
+    const exe = out && path.join(out, 'app', 'resources', 'codex.exe')
+    if (exe && fs.existsSync(exe)) return exe
+  } catch {}
+  const npmExe = path.join(process.env.APPDATA || '', 'npm', 'node_modules', '@openai', 'codex', 'node_modules',
+    '@openai', 'codex-win32-x64', 'vendor', 'x86_64-pc-windows-msvc', 'bin', 'codex.exe')
+  if (fs.existsSync(npmExe)) return npmExe
+  return 'codex'
+}
+const EXE = resolveExe()
 const MODEL = process.env.CODEX_MODEL || 'gpt-6.2-sol'
 const LIMIT_PCT = 90 // at or over this in either window, the lead stops sending work to Codex
 const RUN_ROOT = path.resolve(os.tmpdir(), 'mc-codex')
