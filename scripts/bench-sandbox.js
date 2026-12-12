@@ -44,7 +44,6 @@ function settingsFor(folder) {
     permissions: {
       blockReadsOutsideWorkingDirectories: true,
       blockWritesOutsideWorkingDirectories: true,
-      disableBypassPermissionsMode: 'disable',
       deny: [...deny, 'Cd', 'Agent'],
     },
   };

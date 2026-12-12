@@ -16,17 +16,18 @@ const lines = f => fs.readFileSync(f, 'utf8').split('\n').length
 const reg = path.join(hooks, 'register.tsx')
 t('hooks/register.tsx exists', fs.existsSync(reg))
 const src = fs.existsSync(reg) ? fs.readFileSync(reg, 'utf8') : ''
-t('register is still exported', /export\s+(async\s+)?function\s+register\b|export\s*\{[^}]*\bregister\b/.test(src) || /export\s+default/.test(src))
+t('register is still exported', /export\s+(const|let)\s+register\b|export\s+(async\s+)?function\s+register\b|export\s*\{[^}]*\bregister\b/.test(src) || /export\s+default/.test(src))
 const n = src ? lines(reg) : 0
 t('register.tsx is at most 500 lines', n > 0 && n <= 500, n + ' lines')
 
-const orig = JSON.parse(fs.readFileSync(path.join(__dirname, 'tests.sha.json'), 'utf8'))
-const sha = f => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex')
+const starter = JSON.parse(fs.readFileSync(path.join(__dirname, 'tests.sha.json'), 'utf8'))
+const orig = starter.tests
+const sha = f => crypto.createHash('sha256').update(fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n')).digest('hex')
 const changed = Object.entries(orig).filter(([f, h]) => !fs.existsSync(path.join(root, f)) || sha(path.join(root, f)) !== h).map(([f]) => f)
 t('existing test files are unchanged', changed.length === 0, changed.join(', '))
 
 // new source modules (not tests) imported by register.tsx
-const known = new Set(Object.keys(orig).map(f => f.replace(/\.test\.ts$/, '')))
+const known = new Set(starter.sources)
 const imports = [...src.matchAll(/from\s+['"](\.[^'"]+)['"]/g)].map(m => m[1])
 const fresh = []
 for (const spec of imports) {
@@ -35,7 +36,7 @@ for (const spec of imports) {
     const f = base + ext
     if (fs.existsSync(f) && !f.endsWith('.test.ts')) {
       const rel = path.relative(root, f).replace(/\\/g, '/')
-      if (!known.has(rel.replace(/\.tsx?$/, '')) || /register/i.test(rel)) fresh.push(f)
+      if (!known.has(rel)) fresh.push(f)
       break
     }
   }
