@@ -65,6 +65,7 @@ const rulesAtom = atom({ plugin: 'mission-control', key: 'rules' } as const, { g
 
 const MAX_PARALLEL = 4
 const HEAVY_AT_TOOLS = 25
+const FILE_EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 const PINNED = ['project-memory', 'commit'] as const
 const AGENT_TYPES = ['Explore', 'general-purpose', 'Plan'] as const
 
@@ -450,6 +451,11 @@ export const register: Register = on => {
           reasons: [`${HEAVY_AT_TOOLS} tool calls this task`],
         }))
       }
+    }
+
+    // Orchestrate is binding: the lead plans, dispatches and reviews; only workers edit files.
+    if (isMain && FILE_EDIT_TOOLS.has(tool) && (await read(engine, orchestrateAtom))) {
+      return { deny: 'Mission Control orchestrate mode is on: the lead does not edit files. Put this change in a plan item (mcp__mission-control__propose_plan) and dispatch it to a worker. Turn Orchestrate off to edit directly.' }
     }
 
     // a worker the breaker stopped gets no more tool calls

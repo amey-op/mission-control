@@ -31,6 +31,23 @@ function absoluteRulePath(folder) {
   return '/' + slashPath;
 }
 
+// Newest Claude Code CLI the desktop app installed (its folder name carries the version).
+function claudeDir() {
+  const base = path.join(process.env.LOCALAPPDATA || '', 'Claude-Data');
+  let best = null;
+  try {
+    for (const acct of fs.readdirSync(base)) {
+      const cc = path.join(base, acct, 'claude-code');
+      if (!fs.existsSync(cc)) continue;
+      for (const ver of fs.readdirSync(cc)) for (const build of fs.readdirSync(path.join(cc, ver))) {
+        const exe = path.join(cc, ver, build, 'claude.exe');
+        if (fs.existsSync(exe) && (!best || fs.statSync(exe).mtimeMs > best.t)) best = { dir: path.dirname(exe), t: fs.statSync(exe).mtimeMs };
+      }
+    }
+  } catch {}
+  return best && best.dir;
+}
+
 function settingsFor(folder) {
   const blocked = [repo, path.join(repo, 'bench', 'keys'),
     ...['.bench', '.claude', '.git', 'hidden', 'bench/keys'].map(name => path.join(folder, name))];
@@ -44,8 +61,10 @@ function settingsFor(folder) {
     permissions: {
       blockReadsOutsideWorkingDirectories: true,
       blockWritesOutsideWorkingDirectories: true,
-      deny: [...deny, 'Cd', 'Agent'],
+      deny: [...deny, 'Cd'],
     },
+    // the claude CLI on PATH, so a run can execute `claude plugin test .` like a normal chat
+    env: claudeDir() ? { PATH: claudeDir() + path.delimiter + (process.env.PATH || '') } : {},
   };
 }
 
