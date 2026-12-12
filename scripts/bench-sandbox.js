@@ -148,7 +148,8 @@ function prepareSandbox(task, arm, run, folder) {
     // The current plugin consumes board, orchestrate and git. A headless host must also
     // apply codingOrder through setCodingOrder and pass workdir to propose_plan.
     writeJson(path.join(folder, '.mission-control.json'), {
-      board, workdir: folder, orchestrate: true, git: 'leave',
+      board, workdir: folder, orchestrate: true,
+      autoApprove: true, git: 'leave',
       codingOrder: arm === 'B' ? ['claude'] : ['codex', 'agy', 'claude'],
     });
   }

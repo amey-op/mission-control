@@ -668,7 +668,7 @@ export function mirrorEvents(
 /** Budgets for the circuit breaker (hooks/breaker.ts): context tokens a worker or the whole run may add, and whether a
  *  worker past every warning may be stopped. */
 export type Budgets = { agentTokens?: number; runTokens?: number; allowStop?: boolean }
-export type ProjectConfig = { board?: string; git?: GitMode; orchestrate?: boolean; budgets?: Budgets; shipLimitUsd?: number }
+export type ProjectConfig = { board?: string; git?: GitMode; orchestrate?: boolean; autoApprove?: boolean; budgets?: Budgets; shipLimitUsd?: number }
 
 /** Reads the text of .mission-control.json; anything malformed is ignored. */
 export function parseProjectConfig(text: string): ProjectConfig {
@@ -684,6 +684,8 @@ export function parseProjectConfig(text: string): ProjectConfig {
   if (typeof o.board === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(o.board.trim())) out.board = o.board.trim()
   if (o.git === 'leave' || o.git === 'commit' || o.git === 'branch' || o.git === 'pr' || o.git === 'items') out.git = o.git
   if (typeof o.orchestrate === 'boolean') out.orchestrate = o.orchestrate
+  // approve every plan as soon as it is proposed (unattended runs, e.g. benchmarks)
+  if (o.autoApprove === true) out.autoApprove = true
   const pos = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined)
   const budgets: Budgets = { allowStop: true }
   if (typeof o.budgets === 'object' && o.budgets !== null) {

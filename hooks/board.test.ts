@@ -392,3 +392,9 @@ test('defaults: /ship auto-approves under $20, breaker allowStop is on, one rewo
   expect(REWORK_CAP).toBe(1)
   expect(SHIP_LIMIT_USD).toBe(20)
 })
+
+test('autoApprove is read only when it is exactly true', () => {
+  expect(parseProjectConfig('{"autoApprove":true}').autoApprove).toBe(true)
+  expect(parseProjectConfig('{"autoApprove":"yes"}').autoApprove).toBeUndefined()
+  expect(parseProjectConfig('{}').autoApprove).toBeUndefined()
+})

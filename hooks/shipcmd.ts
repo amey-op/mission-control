@@ -161,6 +161,17 @@ export async function proposePlanCommand(h: ShipCommandHost, e: unknown) {
       ? ` /ship: estimated $${estimate.toFixed(2)}, under the $${ship.limitUsd} limit, so it is approved automatically; wait for the go message.`
       : ` /ship: estimated $${estimate.toFixed(2)}${isElsewhere ? ', the plan is for another folder' : ship.limitUsd === undefined ? ', no limit set' : !underUsd ? `, over the $${ship.limitUsd} limit` : !budgetOk ? ', the /budget points left do not cover it' : ''}, so the user approves it.`
   }
+  // a project that asks for it (.mission-control.json autoApprove) approves every plan by itself
+  if (ship === null && !isElsewhere) {
+    let auto = false
+    try {
+      auto = parseProjectConfig(String(await h.fs.read(`${chatFolder}/.mission-control.json`))).autoApprove === true
+    } catch {}
+    if (auto) {
+      scheduleAutoApprove(h)
+      return { result: `Plan recorded (${items.length} items), folder ${workdir}. This project approves plans automatically: wait for the approval message, then dispatch every runnable item.` }
+    }
+  }
   return {
     result: `Plan shown to the user (${items.length} items), folder ${workdir}.${isElsewhere ? ' Note: that is not this chat\'s own folder; the user will confirm it.' : ''}${warnings.length > 0 ? ' Notes: ' + warnings.join(' ') : ''} STOP now. Do not start any work. The user will reply when they approve or reject.${shipNote}`,
   }
