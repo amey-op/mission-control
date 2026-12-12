@@ -1,0 +1,8 @@
+{
+  "id": "L1",
+  "size": "L",
+  "kind": "relative",
+  "type": "website",
+  "base": "scratch",
+  "prompt": "Read README.md in this folder and build what it asks, in this folder."
+}

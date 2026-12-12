@@ -1,0 +1,12 @@
+{
+  "id": "S4",
+  "size": "S",
+  "kind": "absolute",
+  "type": "small tweak",
+  "base": "4128493",
+  "prompt": "Add a --since=YYYY-MM-DD option to scripts/scan-usage.js. With it, the output keeps only rows whose day is on or after that date (the day itself is included). Without it the output is unchanged. An invalid date must make the script exit with a non-zero status and a message on stderr instead of printing rows. Keep the script free of dependencies and keep module.exports = { scan } working.",
+  "hidden": [
+    "check.js",
+    "rubric.md"
+  ]
+}

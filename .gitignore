@@ -9,3 +9,6 @@ node_modules/
 memory/
 CLAUDE.md
 .codex-status-*.json
+# benchmark output and sealed blind-rating keys
+bench/out/
+bench/keys/

@@ -1,0 +1,17 @@
+{
+  "id": "L3",
+  "size": "L",
+  "kind": "absolute",
+  "type": "refactor",
+  "base": "4128493",
+  "prompt": "Split hooks/register.tsx (903 lines) into modules without changing behaviour. Keep the exported register function working as the entry point, leave all existing tests unchanged and passing, and keep the type check clean.",
+  "hidden": [
+    "check.js",
+    "rubric.md"
+  ],
+  "alsoRun": [
+    "claude plugin test .",
+    "claude plugin validate .",
+    "npx -y -p typescript tsc -p . --noEmit --noUnusedLocals"
+  ]
+}

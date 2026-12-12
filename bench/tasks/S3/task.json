@@ -1,0 +1,8 @@
+{
+  "id": "S3",
+  "size": "S",
+  "kind": "absolute",
+  "type": "research",
+  "base": "scratch",
+  "prompt": "Read README.md in this folder and do what it asks. Write your answer to ANSWER.md."
+}

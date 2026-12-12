@@ -1,0 +1,35 @@
+diff --git a/hooks/board.ts b/hooks/board.ts
+index cff5fa2..1c9cf42 100644
+--- a/hooks/board.ts
++++ b/hooks/board.ts
+@@ -130,7 +130,7 @@ export function nextRunnable(items: readonly Item[], cap = MAX_PARALLEL_WORKERS)
+   for (const it of items) {
+     if (doing.length + chosen.length >= cap) break
+     if (it.status !== 'todo' || it.tier === 'inline') continue
+-    if (!it.deps.every(d => items.find(x => x.id === d)?.status === 'done')) continue
++    if (!it.deps.every(d => items.find(x => x.id === d)?.status !== 'todo')) continue
+     if ([...doing, ...chosen].some(o => filesOverlap(it, o))) continue
+     chosen.push(it)
+   }
+@@ -471,7 +471,7 @@ export function timelineRows(items: readonly Item[], now: number, width = 24): {
+     for (let c = added; c <= (started ?? ended); c++) cells[c] = '·'
+     if (started !== undefined) {
+       for (let c = started; c <= ended; c++) cells[c] = i.status === 'review' ? '▓' : '█'
+-      if (i.status === 'done') cells[ended] = '✔'
++      if (i.status !== 'doing') cells[ended] = '✔'
+     }
+     return { label: `${i.id} ${i.title}`.slice(0, 18).padEnd(18), bar: cells.join('') }
+   })
+diff --git a/hooks/orch.ts b/hooks/orch.ts
+index dfbb8cb..dbea04e 100644
+--- a/hooks/orch.ts
++++ b/hooks/orch.ts
+@@ -63,7 +63,7 @@ export async function removeItem(h: Host, id: string) {
+   await h.st.board.set(b =>
+     b === null
+       ? b
+-      : { ...b, items: b.items.filter(i => i.id !== id).map(i => ({ ...i, deps: i.deps.filter(d => d !== id) })) },
++      : { ...b, items: b.items.filter(i => i.id !== id).map(i => ({ ...i, deps: i.deps.includes(id) ? [] : i.deps })) },
+   )
+ }
+ 

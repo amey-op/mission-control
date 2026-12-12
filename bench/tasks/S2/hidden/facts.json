@@ -1,0 +1,14 @@
+{
+  "note": "Each fact passes if the answer contains at least one accepted phrasing (case-insensitive substring). Gate: all facts present.",
+  "facts": [
+    { "id": "limit-file", "desc": "the 90% limit lives in scripts/codex.js", "accept": ["scripts/codex.js", "codex.js"] },
+    { "id": "limit-const", "desc": "the threshold constant", "accept": ["LIMIT_PCT"] },
+    { "id": "limit-fn", "desc": "usage check and runner", "accept": ["runCodex", "usage()", "usage function", "out.ok"] },
+    { "id": "over-limit-result", "desc": "Codex over limit makes the run fail with exit code 2 / unavailable", "accept": ["exit code 2", "exitCode = 2", "exit 2", "codex over limit", "codex unavailable"] },
+    { "id": "fallback-file", "desc": "the board logic that picks the next tier", "accept": ["hooks/board.ts", "board.ts"] },
+    { "id": "fallback-fn", "desc": "the functions that choose the fallback", "accept": ["escalateTier", "nextCodingTier", "codexFallback"] },
+    { "id": "next-tier", "desc": "default next tier is agy", "accept": ["agy"] },
+    { "id": "final-tier", "desc": "chain ends at sonnet", "accept": ["sonnet"] },
+    { "id": "restart", "desc": "the lead escalates the item and dispatches it again", "accept": ["dispatch again", "dispatched again", "re-dispatch", "redispatch", "dispatches it again", "dispatch it again", "escalate"] }
+  ]
+}

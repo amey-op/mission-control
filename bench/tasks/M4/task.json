@@ -1,0 +1,12 @@
+{
+  "id": "M4",
+  "size": "M",
+  "kind": "relative",
+  "type": "docs from reading",
+  "base": "4128493",
+  "prompt": "Write docs/architecture.md: how a /mc-ship run flows from start to its Ledger row, with file references (file and function names). Read the code to get it right; do not change any other file.",
+  "hidden": [
+    "facts.json",
+    "rubric.md"
+  ]
+}

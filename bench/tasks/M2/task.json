@@ -1,0 +1,16 @@
+{
+  "id": "M2",
+  "size": "M",
+  "kind": "absolute",
+  "type": "feature",
+  "base": "4128493",
+  "prompt": "Record wall time per item (from dispatch to accept) and show it in the Ledger. Update the types, add tests next to the code you change, and keep the existing tests and the type check passing.",
+  "hidden": [
+    "check.js",
+    "rubric.md"
+  ],
+  "alsoRun": [
+    "claude plugin test .",
+    "npx -y -p typescript tsc -p . --noEmit --noUnusedLocals"
+  ]
+}

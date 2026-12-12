@@ -1,0 +1,26 @@
+diff --git a/scripts/scan-usage.js b/scripts/scan-usage.js
+index ff1e689..7156f5a 100644
+--- a/scripts/scan-usage.js
++++ b/scripts/scan-usage.js
+@@ -65,7 +65,19 @@ function scan(root) {
+ module.exports = { scan };
+ 
+ if (require.main === module) {
+-  const opt = process.argv.slice(2).find((a) => a.startsWith('--root='));
++  const args = process.argv.slice(2);
++  const opt = args.find((a) => a.startsWith('--root='));
+   const root = opt ? opt.slice(7) : path.join(os.homedir(), '.claude', 'projects');
+-  process.stdout.write(JSON.stringify(scan(root)) + '\n');
++  const sinceArg = args.find((a) => a.startsWith('--since='));
++  let rows = scan(root);
++  if (sinceArg) {
++    const since = sinceArg.slice(8);
++    const d = new Date(since + 'T00:00:00Z');
++    if (!/^\d{4}-\d{2}-\d{2}$/.test(since) || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== since) {
++      process.stderr.write('scan-usage: --since needs a date like 2026-12-01\n');
++      process.exit(1);
++    }
++    rows = rows.filter((r) => r.day >= since);
++  }
++  process.stdout.write(JSON.stringify(rows) + '\n');
+ }

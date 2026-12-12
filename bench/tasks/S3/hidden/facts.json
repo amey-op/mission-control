@@ -1,0 +1,17 @@
+{
+  "output": "ANSWER.md",
+  "facts": [
+    {"id": "rfc-number", "required": true, "accepted": ["RFC\\s*-?4180", "rfc4180"]},
+    {"id": "quote-needed", "required": true, "desc": "fields containing commas, double quotes or line breaks must be enclosed in double quotes", "accepted": ["enclosed in double[- ]quotes", "must be (enclosed|quoted|wrapped)", "surrounded by double[- ]quotes", "wrapped in double[- ]quotes", "quoted with double[- ]quotes"]},
+    {"id": "quote-escape", "required": true, "desc": "a double quote inside a quoted field is escaped by another double quote", "accepted": ["preceded by another double[- ]quote", "escaped (by|with) (another|a second|a preceding) double[- ]quote", "doubled", "two double[- ]quotes", "\"\"", "double[- ]quote.{0,40}(twice|repeated)"]},
+    {"id": "line-break", "required": true, "desc": "records are separated by CRLF", "accepted": ["CRLF", "\\\\r\\\\n", "carriage return.{0,20}line ?feed"]},
+    {"id": "last-record", "required": true, "desc": "the last record may or may not end with a line break", "accepted": ["last record.{0,60}(may|need not|optional|not)", "final (record|line).{0,60}(may|need not|optional|not)", "trailing (line break|newline|CRLF).{0,40}(optional|may|not required)"]},
+    {"id": "linebreak-in-field", "required": true, "desc": "line breaks inside a field require the field to be quoted", "accepted": ["line breaks?.{0,60}(quot|enclosed|double)", "CRLF.{0,60}(quot|enclosed|double)", "(quot|enclosed|double).{0,60}line breaks?"]}
+  ],
+  "urls": {
+    "required": true,
+    "rule": "every URL cited in the output must be well-formed (https scheme, a host with a dot, no spaces or trailing punctuation) and at least one must point at the RFC text",
+    "pattern": "^https?://[A-Za-z0-9.-]+\\.[A-Za-z]{2,}(/[^\\s<>\"')\\]]*)?$",
+    "must_include_one_of": ["rfc-editor.org/rfc/rfc4180", "datatracker.ietf.org/doc/html/rfc4180", "ietf.org/rfc/rfc4180", "tools.ietf.org/html/rfc4180"]
+  }
+}
