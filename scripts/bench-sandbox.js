@@ -49,7 +49,9 @@ function claudeDir() {
 }
 
 function settingsFor(folder) {
-  const blocked = [repo, path.join(repo, 'bench', 'keys'),
+  // Only what could leak answers or plans: bench/ (hidden checks, keys), memory/ and CLAUDE.md. scripts/ stays
+  // readable so Mission Control workers can run scripts/codex.js and scripts/agy.js.
+  const blocked = [path.join(repo, 'bench'), path.join(repo, 'memory'), path.join(repo, 'CLAUDE.md'), path.join(repo, '.claude'),
     ...['.bench', '.claude', '.git', 'hidden', 'bench/keys'].map(name => path.join(folder, name))];
   for (const sibling of fs.readdirSync(runsDir)) {
     if (sibling !== path.basename(folder)) blocked.push(path.join(runsDir, sibling));
