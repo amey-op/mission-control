@@ -61,8 +61,9 @@ function settingsFor(folder) {
     .flatMap(p => ['Read', 'Edit'].flatMap(tool => [`${tool}(${p})`, `${tool}(${p}/**)`]));
   return {
     permissions: {
-      blockReadsOutsideWorkingDirectories: true,
-      blockWritesOutsideWorkingDirectories: true,
+      defaultMode: 'bypassPermissions',
+      allow: ['Bash', 'PowerShell', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'Agent', 'mcp__mission-control__*'],
+      additionalDirectories: ['C:/dev/severance-floor/scripts'],
       deny: [...deny, 'Cd'],
     },
     // the claude CLI on PATH, so a run can execute `claude plugin test .` like a normal chat
