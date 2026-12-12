@@ -14,9 +14,14 @@ const os = require('os')
 const { createInterface } = require('readline')
 const { setTimeout: delay } = require('timers/promises')
 
-// The Codex app's folder name carries its version, so it moves on every app update: look it up each run.
+// Fallback: the Codex app's folder name carries its version, so it moves on every app update: look it up each run.
 function resolveExe() {
   if (process.env.CODEX_EXE) return process.env.CODEX_EXE
+  // The npm CLI first: it ships the Windows sandbox helper next to it. The app's own codex.exe (26.12+) does not,
+  // so its workspace-write sandbox cannot start and every file write fails.
+  const npmExe = path.join(process.env.APPDATA || '', 'npm', 'node_modules', '@openai', 'codex', 'node_modules',
+    '@openai', 'codex-win32-x64', 'vendor', 'x86_64-pc-windows-msvc', 'bin', 'codex.exe')
+  if (fs.existsSync(npmExe)) return npmExe
   try {
     const out = require('child_process').execFileSync('powershell', ['-NoProfile', '-Command',
       "(Get-AppxPackage -Name 'OpenAI.Codex' | Sort-Object Version -Descending | Select-Object -First 1).InstallLocation"],
@@ -24,9 +29,6 @@ function resolveExe() {
     const exe = out && path.join(out, 'app', 'resources', 'codex.exe')
     if (exe && fs.existsSync(exe)) return exe
   } catch {}
-  const npmExe = path.join(process.env.APPDATA || '', 'npm', 'node_modules', '@openai', 'codex', 'node_modules',
-    '@openai', 'codex-win32-x64', 'vendor', 'x86_64-pc-windows-msvc', 'bin', 'codex.exe')
-  if (fs.existsSync(npmExe)) return npmExe
   return 'codex'
 }
 const EXE = resolveExe()
