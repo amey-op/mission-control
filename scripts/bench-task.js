@@ -7,7 +7,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { parseArgs } = require('node:util');
 const { createSandbox, repo, tasksDir } = require('./bench-sandbox');
-const { entries, newestTranscript, summarizeTranscript, readJson, grade } = require('./bench-metrics');
+const { entries, newestTranscript, summarizeTranscript, externalWorkers, readJson, grade } = require('./bench-metrics');
 
 const arms = ['A', 'B', 'C'];
 const taskPattern = /^[SML][1-9]\d*$/;
@@ -126,7 +126,8 @@ function collect(config, run, required) {
     if (required) throw new Error(`No transcript for ${run.run}`);
     return { metrics: null, answer: '' };
   }
-  const result = summarizeTranscript(transcript, run.launch?.model);
+  const workers = externalWorkers(run.folder, run.launch?.startedAt, config.workerLogs);
+  const result = summarizeTranscript(transcript, run.launch?.model, workers);
   fs.mkdirSync(run.logs, { recursive: true });
   writeJson(path.join(run.logs, 'metrics.json'), result.metrics);
   return result;
@@ -187,8 +188,9 @@ function main(args = process.argv.slice(2), overrides = {}) {
     collect: { type: 'string' }, score: { type: 'string' }, status: { type: 'boolean' },
     help: { type: 'boolean', short: 'h' },
   } });
-  const usage = 'Usage: bench-task.js --task S1 [--repeat N] [--model sonnet]\n' +
-    '       bench-task.js --collect RUN | --score RUN | --status [--task S1]';
+  const usage = 'Usage: bench-task.js --task S1 [--repeat N] [--model MODEL]\n' +
+    '       bench-task.js --collect RUN | --score RUN | --status [--task S1]\n' +
+    'The lead model defaults to opus for all arms.';
   if (values.help) return usage;
   const modes = [values.collect, values.score, values.status].filter(value => value !== undefined);
   if (modes.length > 1 || (modes.length && (values.repeat !== undefined || values.model !== undefined)) ||
@@ -206,7 +208,7 @@ function main(args = process.argv.slice(2), overrides = {}) {
   if (!/^[1-9]\d*$/.test(values.repeat ?? '1') || !Number.isSafeInteger(repeat)) {
     throw new Error('--repeat expects a positive integer');
   }
-  const model = values.model ?? 'sonnet';
+  const model = values.model ?? 'opus';
   if (!model.trim()) throw new Error('--model expects a nonempty model name');
   const task = loadTask(config.tasksDir, values.task);
   return withLock(config.runsDir, () => prepareRuns(config, task, repeat, model));

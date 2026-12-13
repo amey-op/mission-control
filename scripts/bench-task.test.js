@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
+const { createHash } = require('node:crypto');
 const { main } = require('./bench-task');
 
 const prompt = 'Give a short answer.';
@@ -16,6 +17,9 @@ function fixture(t, id = 'S1', facts) {
   const config = {
     runsDir: path.join(root, 'runs'), tasksDir: path.join(root, 'tasks'),
     projectsDir: path.join(root, 'projects'), rawFile: path.join(root, 'raw.jsonl'),
+    workerLogs: {
+      tmpDir: path.join(root, 'tmp'), codexSessionsDir: path.join(root, 'codex'), agyBrainDir: path.join(root, 'agy'),
+    },
     createSandbox(task, arm, repeat) {
       const run = `${task.id}-${arm}-r${repeat}`;
       const folder = path.join(config.runsDir, run);
@@ -35,11 +39,15 @@ function fixture(t, id = 'S1', facts) {
   return { config, run: (...args) => main(args, config) };
 }
 
+function writeJsonl(file, records) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, records.map(record => JSON.stringify(record)).join('\n') + '\n{"partial":');
+}
+
 function writeTranscript(config, folder, name, records, age = 0) {
   const slug = folder.replace(/[^a-zA-Z0-9-]/g, '-');
   const file = path.join(config.projectsDir, slug, `${name}.jsonl`);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, records.map(record => JSON.stringify(record)).join('\n') + '\n{"partial":');
+  writeJsonl(file, records);
   const modified = (Date.now() - age) / 1_000;
   fs.utimesSync(file, modified, modified);
 }
@@ -59,13 +67,13 @@ test('launch reserves one fresh repeat for all arms and refuses a competing task
   assert.equal(fs.readFileSync(lock, 'utf8'), 'other');
   fs.unlinkSync(lock);
 
-  const folders = run('--task', 'S1', '--repeat', '2', '--model', 'opus');
+  const folders = run('--task', 'S1', '--repeat', '2', '--model', 'sonnet');
   assert.deepEqual(folders.map(folder => path.basename(folder)), ['S1-A-r3', 'S1-B-r3', 'S1-C-r3']);
   for (const [index, folder] of folders.entries()) {
     const metadata = JSON.parse(fs.readFileSync(path.join(folder, '.bench', 'launch.json')));
     assert.equal(metadata.folder, folder);
     assert.equal(metadata.arm, 'ABC'[index]);
-    assert.equal(metadata.model, 'opus');
+    assert.equal(metadata.model, 'sonnet');
     assert.ok(Number.isFinite(Date.parse(metadata.startedAt)));
     assert.equal(metadata.prompt, prompt + '\n');
     assert.equal(fs.readFileSync(path.join(folder, '.bench', 'prompt.md'), 'utf8'), metadata.prompt);
@@ -79,41 +87,130 @@ test('launch reserves one fresh repeat for all arms and refuses a competing task
 
 test('collection chooses the newest session, deduplicates usage and includes its subagent', t => {
   const { config, run } = fixture(t);
-  const [first, second] = run('--task', 'S1');
+  const folders = run('--task', 'S1');
+  for (const folder of folders) {
+    assert.equal(JSON.parse(fs.readFileSync(path.join(folder, '.bench', 'launch.json'))).model, 'opus');
+  }
+  const [first, second] = folders;
   const promptRecord = { type: 'user', timestamp: '2026-12-01T00:00:00.000Z', message: { content: prompt } };
   const agent = { type: 'tool_use', id: 'agent-1', name: 'Agent' };
   const dispatch = { type: 'tool_use', id: 'dispatch-1', name: 'mcp__mission-control__dispatch' };
+  const opus = 'claude-opus-5-5';
   const sonnet = 'claude-sonnet-5-5';
-  const haiku = 'claude-haiku-4-5-20251001';
   const usage = { input_tokens: 1000, output_tokens: 50, cache_read_input_tokens: 2000,
     cache_creation_input_tokens: 300, cache_creation: { ephemeral_1h_input_tokens: 200 } };
-  writeTranscript(config, first, 'old', [assistant('old', 1, haiku, [], { input_tokens: 99999 })], 180_000);
+  writeTranscript(config, first, 'old', [assistant('old', 1, sonnet, [], { input_tokens: 99999 })], 180_000);
   writeTranscript(config, second, 'idle', [promptRecord], 180_000);
   writeTranscript(config, first, 'latest', [promptRecord,
-    assistant('m1', 2, sonnet, [agent], usage),
-    assistant('m1', 3, sonnet, [agent, dispatch], { ...usage, output_tokens: 100 }),
-    assistant('m2', 6, sonnet, [{ type: 'text', text: 'Final answer' }]),
+    assistant('m1', 2, opus, [agent], usage),
+    assistant('m1', 3, opus, [agent, dispatch], { ...usage, output_tokens: 100 }),
+    assistant('m2', 6, opus, [{ type: 'text', text: 'Final answer' }]),
   ]);
   writeTranscript(config, first, 'latest/subagents/agent-1', [
-    assistant('child', 4, haiku, [], { input_tokens: 10, output_tokens: 4 }),
+    assistant('m1', 2, opus, [], usage),
+    assistant('child', 4, sonnet, [], { input_tokens: 10, output_tokens: 2 }),
+    assistant('child', 5, sonnet, [], { input_tokens: 10, output_tokens: 4 }),
   ]);
   assert.deepEqual(run('--status').map(row => row.state), ['running', 'idle', 'idle']);
   const metrics = run('--collect', 'S1-A-r1');
   assert.equal(metrics.transcript, 'latest.jsonl');
-  assert.deepEqual(metrics.byModel[sonnet], { input: 1000, output: 100, cacheRead: 2000, cacheWrite: 300, usd: 0.00425 });
-  assert.deepEqual(metrics.byModel[haiku], { input: 10, output: 4, cacheRead: 0, cacheWrite: 0, usd: 0.00003 });
-  assert.equal(metrics.tokens, 3414);
-  assert.ok(Math.abs(metrics.usd - 0.00428) < 1e-12);
+  assert.equal(metrics.lead.tokens, 3400);
+  assert.deepEqual(metrics.lead.byModel[opus], { input: 1000, output: 100, cacheRead: 2000, cacheWrite: 300, usd: 0.0085 });
+  const worker = metrics.workers.byTier.sonnet;
+  assert.equal(worker.tokens, 14);
+  assert.deepEqual(worker.byModel[sonnet], { input: 10, output: 4, cacheRead: 0, cacheWrite: 0, usd: 0.00006 });
+  assert.equal(metrics.total.tokens, 3414);
+  assert.ok(Math.abs(metrics.total.usd - 0.00856) < 1e-12);
+  assert.deepEqual({ tokens: metrics.tokens, usd: metrics.usd }, metrics.total);
   assert.equal(metrics.wallMs, 6000);
   assert.equal(metrics.turns, 2);
   assert.equal(metrics.workerCalls, 2);
   assert.equal(metrics.missionControlDispatch, true);
   const persisted = JSON.parse(fs.readFileSync(path.join(first, '.bench', 'metrics.json')));
-  assert.equal(persisted.tokens, metrics.tokens);
+  assert.deepEqual(persisted.total, metrics.total);
+  assert.deepEqual(persisted.workers.byTier.sonnet.byModel[sonnet], worker.byModel[sonnet]);
   assert.deepEqual(run('--status', '--task', 'S1').map(row => row.state), ['done', 'idle', 'idle']);
   writeTranscript(config, first, 'resumed', [promptRecord]);
   fs.utimesSync(path.join(config.projectsDir, first.replace(/[^a-zA-Z0-9-]/g, '-'), 'resumed.jsonl'), new Date(), new Date(Date.now() + 1000));
   assert.equal(run('--status')[0].state, 'running');
+});
+
+test('arm B collection and scoring add Sonnet worker usage to the lead', t => {
+  const { config, run } = fixture(t, 'M1');
+  const [, folder] = run('--task', 'M1', '--model', 'sonnet');
+  const sonnet = 'claude-sonnet-5-5';
+  writeTranscript(config, folder, 'session', [assistant('lead', 1, sonnet,
+    [{ type: 'tool_use', id: 'agent-1', name: 'Agent' }], {
+      input_tokens: 84, output_tokens: 7427, cache_read_input_tokens: 3212130,
+      cache_creation_input_tokens: 206986, cache_creation: { ephemeral_1h_input_tokens: 72720 },
+    })]);
+  writeTranscript(config, folder, 'session/subagents/agent-1', [assistant('worker', 2, sonnet, [], {
+    input_tokens: 6840, output_tokens: 33098, cache_read_input_tokens: 543400,
+  })]);
+
+  const metrics = run('--collect', 'M1-B-r1');
+  const worker = metrics.workers.byTier.sonnet;
+  assert.equal(metrics.lead.tokens, 3426627);
+  assert.equal(metrics.lead.usd.toFixed(3), '1.022');
+  assert.equal(worker.tokens, 583338);
+  assert.equal(worker.usd, 0.399);
+  assert.deepEqual(metrics.total, {
+    tokens: metrics.lead.tokens + worker.tokens,
+    usd: metrics.lead.usd + worker.usd,
+  });
+  const persisted = JSON.parse(fs.readFileSync(path.join(folder, '.bench', 'metrics.json'), 'utf8'));
+  assert.deepEqual(persisted.total, metrics.total);
+
+  fs.writeFileSync(path.join(folder, 'solution.txt'), 'done');
+  const score = run('--score', 'M1-B-r1');
+  assert.equal(score.pass, true);
+  assert.deepEqual({ tokens: score.tokens, usd: score.usd }, metrics.total);
+});
+
+test('collection includes external tokens and marks an unmetered run in the matching tier', t => {
+  const { config, run } = fixture(t);
+  const [other, , folder] = run('--task', 'S1');
+  const { tmpDir, codexSessionsDir, agyBrainDir } = config.workerLogs;
+  const status = (tier, workdir, item, report) => {
+    const hash = createHash('sha256').update(workdir).digest('hex').slice(0, 16);
+    const dir = path.join(tmpDir, `mc-${tier}`);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${item}-${hash}.json`), JSON.stringify(report));
+  };
+  const codexLog = (id, cwd, source, ...records) => {
+    writeJsonl(path.join(codexSessionsDir, '2026', `${id}.jsonl`), [
+      { type: 'session_meta', payload: { id, cwd, source } }, ...records,
+    ]);
+  };
+  const count = usage => ({ type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: usage } } });
+  const userMessage = message => ({ type: 'event_msg', payload: { type: 'user_message', message } });
+  writeTranscript(config, folder, 'lead', [assistant('lead', 1, undefined, [], { input_tokens: 100 })]);
+  codexLog('first', folder, 'exec', userMessage('Brief\n\nRules: do not run git. Edit only the files named. End with a short report: files changed, checks run.'),
+    count({ total_tokens: 10 }), count({ input_tokens: 20, cached_input_tokens: 10, output_tokens: 5 }));
+  codexLog('second', folder, 'exec', { type: 'token_usage_record', payload: { thread_token_usage: { total_tokens: 30 } } });
+  codexLog('other', other, 'exec', count({ total_tokens: 1000 }));
+  codexLog('interactive', folder, 'cli', count({ total_tokens: 1000 }));
+  codexLog('unwrapped', folder, 'exec', userMessage('Unrelated work'), count({ total_tokens: 1000 }));
+  status('codex', folder, 'first', { status: 'done', tokens: { total_tokens: 25 } });
+  status('agy', folder, 'unmetered', { status: 'done', lastReport: 'Finished.' });
+  status('agy', other, 'unrelated', { status: 'done', tokens: 1000 });
+
+  const metrics = run('--collect', 'S1-C-r1');
+  assert.deepEqual(metrics.workers.byTier.codex,
+    { runs: 2, tokens: 55, usd: null, status: 'external, not priced', unmeteredRuns: 0 });
+  assert.deepEqual(metrics.workers.byTier.agy,
+    { runs: 1, tokens: null, usd: null, status: 'external, not priced', unmeteredRuns: 1 });
+  assert.deepEqual(metrics.total, { tokens: 155, usd: 0.0004 });
+
+  writeJsonl(path.join(agyBrainDir, 'conversation', '.system_generated', 'logs', 'transcript.jsonl'), [
+    { type: 'USER_INPUT', content: `Project folder: ${folder}. Work ONLY inside it; every path below is relative to it.\n\n` +
+      'Rules: do not run git. Edit only the files named. End with a short report: files changed, checks run.' },
+    { type: 'PLANNER_RESPONSE', step_index: 1, input_tokens: 8, cache_read_tokens: 6, output_tokens: 2 },
+    { type: 'PLANNER_RESPONSE', step_index: 2, input_tokens: 10, output_tokens: 3 },
+  ]);
+  const updated = run('--collect', 'S1-C-r1');
+  assert.equal(updated.workers.byTier.agy.tokens, 23);
+  assert.deepEqual(updated.total, { tokens: 178, usd: 0.0004 });
 });
 
 test('score runs the copied check, appends pass and fail rows, and permits the next repeat', t => {

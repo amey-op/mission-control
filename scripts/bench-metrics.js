@@ -1,8 +1,10 @@
 'use strict';
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const { git, settingsFor } = require('./bench-sandbox');
 
 function entries(folder) {
@@ -26,10 +28,20 @@ function newestTranscript(projectsDir, folder) {
     .sort((a, b) => b.mtimeMs - a.mtimeMs || a.file.localeCompare(b.file))[0];
 }
 
-// Standard API rates per million tokens, excluding external worker costs.
+function* jsonLines(file) {
+  for (const [index, line] of fs.readFileSync(file, 'utf8').split('\n').entries()) {
+    let record;
+    try { record = JSON.parse(line); } catch { continue; }
+    yield [record, index + 1];
+  }
+}
+
+const leadAliases = new Map([['opus', 'opus-5-5'], ['sonnet', 'sonnet-5-5']]);
+
+// Standard API rates per million tokens.
 // https://platform.claude.com/docs/en/about-claude/pricing
 function estimate(model, usage) {
-  const family = model.replace(/^claude-/, '');
+  const family = leadAliases.get(model) ?? model.replace(/^claude-/, '');
   const { input, output, cacheRead, cacheWrite, cacheWrite1h } = usage;
   let inputRate;
   let cacheReadFactor = 0.1;
@@ -49,54 +61,11 @@ function estimate(model, usage) {
     1.25 * (cacheWrite - cacheWrite1h) + 2 * cacheWrite1h) / 1_000_000;
 }
 
-function summarizeTranscript(transcript, fallbackModel = 'unknown') {
-  const session = transcript.file.slice(0, -'.jsonl'.length);
-  const files = [transcript.file, ...transcripts(path.join(session, 'subagents'))];
-  const usageByMessage = new Map();
-  const mainMessages = new Set();
-  const toolCalls = new Map();
-  let first = Infinity;
-  let last = -Infinity;
-  let answerId;
-  let answerParts = [];
-
-  for (const file of files) {
-    const isMain = file === transcript.file;
-    let lineNumber = 0;
-    for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
-      lineNumber++;
-      let record;
-      try { record = JSON.parse(line); } catch { continue; }
-      if (!record?.message || !['assistant', 'user'].includes(record.type)) continue;
-      const time = Date.parse(record.timestamp);
-      if (isMain && Number.isFinite(time)) {
-        first = Math.min(first, time);
-        last = Math.max(last, time);
-      }
-      if (record.type !== 'assistant') continue;
-      const message = record.message;
-      const id = message.id || record.uuid || `${file}:${lineNumber}`;
-      if (isMain && message.model !== '<synthetic>') mainMessages.add(id);
-      if (message.usage) {
-        usageByMessage.set(id, { model: message.model || fallbackModel, usage: message.usage });
-      }
-      const blocks = Array.isArray(message.content) ? message.content : [];
-      const text = blocks.filter(block => block.type === 'text').map(block => block.text).join('\n');
-      if (isMain && text.trim() && message.model !== '<synthetic>') {
-        if (answerId !== id) answerParts = [];
-        answerId = id;
-        if (answerParts.at(-1) !== text) answerParts.push(text);
-      }
-      for (const [index, block] of blocks.entries()) {
-        if (block.type === 'tool_use') toolCalls.set(block.id || `${id}:${lineNumber}:${index}`, block.name);
-      }
-    }
-  }
-
+function summarizeUsage(messages) {
   const byModel = Object.create(null);
   let tokens = 0;
   let usd = 0;
-  for (const { model, usage } of usageByMessage.values()) {
+  for (const { model, usage } of messages) {
     const sample = {
       input: usage.input_tokens || 0, output: usage.output_tokens || 0,
       cacheRead: usage.cache_read_input_tokens || 0,
@@ -113,17 +82,183 @@ function summarizeTranscript(transcript, fallbackModel = 'unknown') {
     usd = usd === null || cost === null ? null : usd + cost;
     tokens += amount;
   }
+  return { byModel, tokens, usd: tokens ? usd : null };
+}
+
+function summarizeTranscript(transcript, fallbackModel = 'unknown', externalByTier = {}) {
+  const session = transcript.file.slice(0, -'.jsonl'.length);
+  const files = [transcript.file, ...transcripts(path.join(session, 'subagents'))];
+  const usageByMessage = new Map();
+  const mainMessages = new Set();
+  const toolCalls = new Map();
+  let first = Infinity;
+  let last = -Infinity;
+  let answerId;
+  let answerParts = [];
+
+  for (const file of files) {
+    const isMain = file === transcript.file;
+    for (const [record, lineNumber] of jsonLines(file)) {
+      if (!record?.message || !['assistant', 'user'].includes(record.type)) continue;
+      const time = Date.parse(record.timestamp);
+      if (isMain && Number.isFinite(time)) {
+        first = Math.min(first, time);
+        last = Math.max(last, time);
+      }
+      if (record.type !== 'assistant') continue;
+      const message = record.message;
+      const id = message.id || record.uuid || `${file}:${lineNumber}`;
+      if (isMain && message.model !== '<synthetic>') mainMessages.add(id);
+      if (message.usage && message.model !== '<synthetic>' && (isMain || !usageByMessage.get(id)?.lead)) {
+        const lead = mainMessages.has(id);
+        usageByMessage.set(id, { lead, model: message.model || (lead ? fallbackModel : 'unknown'), usage: message.usage });
+      }
+      const blocks = Array.isArray(message.content) ? message.content : [];
+      const text = blocks.filter(block => block.type === 'text').map(block => block.text).join('\n');
+      if (isMain && text.trim() && message.model !== '<synthetic>') {
+        if (answerId !== id) answerParts = [];
+        answerId = id;
+        if (answerParts.at(-1) !== text) answerParts.push(text);
+      }
+      for (const [index, block] of blocks.entries()) {
+        if (block.type === 'tool_use') toolCalls.set(block.id || `${id}:${lineNumber}:${index}`, block.name);
+      }
+    }
+  }
+
+  const messages = [...usageByMessage.values()];
+  const lead = summarizeUsage(messages.filter(message => message.lead));
+  const workerMessages = new Map();
+  for (const message of messages.filter(message => !message.lead)) {
+    const tier = /^(?:claude-)?(opus|sonnet|haiku)(?:-|$)/.exec(message.model)?.[1] ?? 'claude';
+    if (!workerMessages.has(tier)) workerMessages.set(tier, []);
+    workerMessages.get(tier).push(message);
+  }
+  const claudeByTier = Object.fromEntries([...workerMessages].map(([tier, group]) => [tier, summarizeUsage(group)]));
+  const workers = { byTier: { ...claudeByTier, ...externalByTier } };
+  const meteredClaude = [lead, ...Object.values(claudeByTier)].filter(usage => usage.tokens > 0);
+  const tokens = Object.values(workers.byTier).reduce((sum, usage) => sum + (usage.tokens ?? 0), lead.tokens);
+  const usd = meteredClaude.length && meteredClaude.every(usage => usage.usd !== null) ?
+    meteredClaude.reduce((sum, usage) => sum + usage.usd, 0) : null;
+  const total = { tokens, usd };
+  const { byModel } = summarizeUsage(messages);
 
   const dispatch = 'mcp__mission-control__dispatch';
   const tools = [...toolCalls.values()];
   return { answer: answerParts.join('\n'), metrics: {
     transcript: path.basename(transcript.file), transcriptMtimeMs: transcript.mtimeMs,
-    byModel, tokens, usd: tokens ? usd : null,
+    lead, workers, total, byModel, tokens, usd,
     wallMs: Number.isFinite(first) ? last - first : null,
     turns: mainMessages.size,
     workerCalls: tools.filter(name => /^(Agent|Task|Worker|spawn_agent)$/i.test(name) || name === dispatch).length,
     missionControlDispatch: tools.includes(dispatch),
   } };
+}
+
+function externalTokens(usage) {
+  if (Number.isFinite(usage)) return usage;
+  if (Number.isFinite(usage?.total_tokens)) return usage.total_tokens;
+  const counts = [usage?.input_tokens, usage?.output_tokens].filter(Number.isFinite);
+  return counts.length ? counts.reduce((sum, count) => sum + count, 0) : null;
+}
+
+function* recentTranscripts(folder, since) {
+  for (const entry of entries(folder)) {
+    const file = path.join(folder, entry.name);
+    if (entry.isDirectory()) yield* recentTranscripts(file, since);
+    if (entry.isFile() && entry.name.endsWith('.jsonl') &&
+        fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs >= since) yield file;
+  }
+}
+
+// Both wrappers append this line to the brief.
+const workerBriefRule = 'Rules: do not run git. Edit only the files named. End with a short report: files changed, checks run.';
+
+function codexUsage(root, folder, since) {
+  const sessions = new Map();
+  for (const file of recentTranscripts(root, since)) {
+    const rows = jsonLines(file);
+    const [meta] = rows.next().value ?? [];
+    if (meta?.type !== 'session_meta') continue;
+    const { cwd, source, originator, id, timestamp } = meta.payload ?? {};
+    if (typeof cwd !== 'string' || path.relative(folder, cwd) || (source !== 'exec' && originator !== 'codex_exec') ||
+        Date.parse(timestamp ?? meta.timestamp) < since) continue;
+    let tokens = null;
+    let prompt;
+    for (const [record] of rows) {
+      if (record?.type === 'event_msg' && record.payload?.type === 'user_message') {
+        prompt ??= record.payload.message;
+      }
+      const usage = record?.type === 'token_usage_record' ? record.payload?.thread_token_usage :
+        record?.type === 'event_msg' && record.payload?.type === 'token_count' ?
+          record.payload.info?.total_token_usage : null;
+      tokens = externalTokens(usage) ?? tokens;
+    }
+    if (typeof prompt === 'string' && !prompt.trimEnd().endsWith(workerBriefRule)) continue;
+    sessions.set(id || file, tokens);
+  }
+  return [...sessions.values()];
+}
+
+function agyUsage(root, folder, since, briefs) {
+  const sessions = [];
+  for (const entry of entries(root)) {
+    if (!entry.isDirectory()) continue;
+    const file = path.join(root, entry.name, '.system_generated', 'logs', 'transcript.jsonl');
+    const stat = fs.statSync(file, { throwIfNoEntry: false });
+    if (!stat?.isFile() || stat.mtimeMs < since) continue;
+    const rows = jsonLines(file);
+    const [input] = rows.next().value ?? [];
+    if (input?.type !== 'USER_INPUT' || !input.content || typeof input.content !== 'string' || Date.parse(input.created_at) < since) continue;
+    const prompt = input.content;
+    const workdir = /^Project folder: (.+?)\. Work ONLY inside it;/m.exec(prompt)?.[1];
+    const truncated = input.truncated_fields?.includes('content');
+    const matchesWorkdir = workdir && !path.relative(folder, workdir);
+    const matchesBrief = prompt.trimEnd().endsWith(workerBriefRule) &&
+      (matchesWorkdir || briefs.some(brief => prompt.startsWith(brief)));
+    if (!matchesBrief && !(truncated && briefs.some(brief => brief.startsWith(prompt)))) continue;
+    const steps = new Map();
+    for (const [record, line] of rows) {
+      if (record?.type !== 'PLANNER_RESPONSE') continue;
+      const tokens = externalTokens(record);
+      if (tokens !== null) steps.set(record.step_index ?? -line, tokens);
+    }
+    sessions.push(steps.size ? [...steps.values()].reduce((sum, tokens) => sum + tokens, 0) : null);
+  }
+  return sessions;
+}
+
+function externalWorkers(folder, startedAt, {
+  tmpDir = os.tmpdir(),
+  codexSessionsDir = path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'sessions'),
+  agyBrainDir = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain'),
+} = {}) {
+  const start = Date.parse(startedAt);
+  const since = Number.isFinite(start) ? start : -Infinity;
+  const suffix = `-${createHash('sha256').update(path.resolve(folder)).digest('hex').slice(0, 16)}.json`;
+  const byTier = {};
+  for (const tier of ['codex', 'agy']) {
+    const statusDir = path.join(tmpDir, `mc-${tier}`);
+    const statusFiles = entries(statusDir).filter(entry => entry.isFile() && entry.name.endsWith(suffix))
+      .map(entry => path.join(statusDir, entry.name))
+      .filter(file => fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs >= since);
+    const reports = statusFiles.map(file => readJson(file, null));
+    const briefs = tier === 'agy' ? statusFiles.map(file => file.slice(0, -5) + '.md')
+      .filter(file => fs.statSync(file, { throwIfNoEntry: false })?.isFile())
+      .map(file => fs.readFileSync(file, 'utf8').trim()).filter(Boolean) : [];
+    const native = tier === 'codex' ? codexUsage(codexSessionsDir, folder, since) :
+      agyUsage(agyBrainDir, folder, since, briefs);
+    const runs = Math.max(native.length, reports.length);
+    if (!runs) continue;
+    const nativeCounts = native.filter(Number.isFinite);
+    const reportCounts = reports.map(report => externalTokens(report?.tokens) ?? externalTokens(report?.usage))
+      .filter(Number.isFinite);
+    // Both sources can describe the same launches. Use the more complete token record.
+    const counts = nativeCounts.length >= reportCounts.length ? nativeCounts : reportCounts;
+    byTier[tier] = { runs, tokens: counts.length ? counts.reduce((sum, tokens) => sum + tokens, 0) : null,
+      usd: null, status: 'external, not priced', unmeteredRuns: runs - counts.length };
+  }
+  return byTier;
 }
 
 function readJson(file, fallback) {
@@ -228,4 +363,4 @@ function grade(task, source, folder, answer) {
   return results;
 }
 
-module.exports = { entries, newestTranscript, summarizeTranscript, readJson, grade };
+module.exports = { entries, newestTranscript, summarizeTranscript, externalWorkers, readJson, grade };
