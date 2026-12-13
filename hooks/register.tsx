@@ -8,7 +8,7 @@ import type { Budget, LaterItem, Reading } from './budget'
 import { reviewPhase } from './shipfinish'
 import { officeTick, type OfficeBridgeHost } from './officebridge'
 import { ensureRoles, refreshAgents, registerRoles, type AgentRefreshHost, type RoleSetupHost } from './rolesetup'
-import { dispatchCommand, finishShipCritic, loadBudget, proposePlanCommand, reviewCommand, saveBudget, shipBudgetPrompt, shipChecksCommand, shipStartCommand, shipWorkerReview, type ShipCommandHost, type ShipPlanRun } from './shipcmd'
+import { dispatchCommand, effectiveCodingOrder, finishShipCritic, loadBudget, proposePlanCommand, reviewCommand, saveBudget, shipBudgetPrompt, shipChecksCommand, shipStartCommand, shipWorkerReview, type ShipCommandHost, type ShipPlanRun } from './shipcmd'
 import { ledgerUsage, renderUsageTab, type UsageTabHost } from './usagetab'
 import type { Advice, CodingTier, AgentRow, Rules, Board, BoardView, BrowserEvent, LedgerTask, Now, OfficeCall, BreakerState, OfficeFloor, OfficeSel, Shared, SkillRow, Tab, Todo } from '../types'
 import { orchText, applyAgentDone, codexFallback, planTable, replayEvents, DEFAULT_CODING_ORDER, parseCodingOrder, codingOrderLine } from './board'
@@ -606,9 +606,10 @@ export const register: Register = on => {
     const extra: { id: string; text: string; scope: 'session' }[] = []
     if (await read(engine, planOnAtom)) extra.push({ id: 'mission-control:plan', text: PLAN_TEXT, scope: 'session' })
     if (await read(engine, orchestrateAtom)) {
-      const budgetLine = await budgetProtocolLine(host(engine))
+      const h = host(engine)
+      const budgetLine = await budgetProtocolLine(h)
       extra.push({ id: 'mission-control:orchestrate', text: orchText(await read(engine, rulesAtom)) + `
-${codingOrderLine(await read(engine, codingOrderAtom), engine.plugin.root)}` + (budgetLine ? `
+${codingOrderLine(await effectiveCodingOrder(h), engine.plugin.root)}` + (budgetLine ? `
 ${budgetLine}` : ''), scope: 'session' })
     }
     return extra.length === 0 ? r : { ...r, sections: [...r.sections, ...extra] }

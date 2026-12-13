@@ -3,7 +3,9 @@ import { expect, test } from 'claude-code/testing'
 import {
   canStart,
   codexFallback,
+  codingOrderLine,
   escalate,
+  escalateTier,
   estimateSavings,
   nextRunnable,
   normalizeItems,
@@ -17,6 +19,7 @@ import {
   tierModel,
   tierGate,
   mirrorEvents,
+  parseCodingOrder,
   parseProjectConfig,
   REWORK_CAP,
   SHIP_LIMIT_USD,
@@ -407,7 +410,7 @@ test('project config reads codingOrder only as an array of strings', () => {
 })
 
 test('tier gate refuses Sonnet builders and unassigned Sonnet items while the first tier is under 90%', () => {
-  expect(tierGate([mk('A', { role: 'builder' })], ['codex', 'agy'], 89)).toEqual({
+  expect(tierGate([mk('A', { role: 'builder' })], ['codex', 'agy', 'claude'], 89)).toEqual({
     ok: false,
     msg: 'Auto-approve refused: item A is on sonnet but codex usage is 89%. Re-propose with tier codex.',
   })
@@ -415,6 +418,32 @@ test('tier gate refuses Sonnet builders and unassigned Sonnet items while the fi
     ok: false,
     msg: 'Auto-approve refused: item B is on sonnet but agy usage is 0%. Re-propose with tier agy.',
   })
+})
+
+test('Claude-only projects refuse external coding tiers at proposal and dispatch', () => {
+  const config = parseProjectConfig('{"codingOrder":["claude"]}')
+  const order = parseCodingOrder(config.codingOrder)
+  for (const tier of ['codex', 'agy'] as const) {
+    const item = mk('A', { tier })
+    const msg = `Plan refused: item A is on ${tier} but this project's coding order is claude only. Re-propose on sonnet.`
+    expect(tierGate([item], order, undefined)).toEqual({ ok: false, msg })
+    expect(canStart([item], 'A', 4, order)).toBe(msg)
+    expect(escalateTier(item, order)).toBe('sonnet')
+  }
+  const allowed = [mk('S'), mk('H', { tier: 'haiku' }), mk('I', { tier: 'inline' })]
+  expect(tierGate(allowed, order, undefined)).toEqual({ ok: true })
+  expect(canStart(allowed, 'S', 4, order)).toBeNull()
+  expect(canStart(allowed, 'H', 4, order)).toBeNull()
+  expect(codingOrderLine(order, '/plugin')).toBe("Coding order: claude only, codex and agy are off ('claude' means sonnet). For raw coding use sonnet.")
+})
+
+test('the full coding order allows both external tiers and preserves escalation', () => {
+  const order = parseCodingOrder(['codex', 'agy', 'claude'])
+  const codex = mk('C', { tier: 'codex' })
+  const agy = mk('G', { tier: 'agy' })
+  expect(tierGate([codex, agy], order, 89)).toEqual({ ok: true })
+  expect(escalateTier(codex, order)).toBe('agy')
+  expect(escalateTier(agy, order)).toBe('agy')
 })
 
 test('tier gate allows fallback at the threshold or without a qualifying tier or item', () => {

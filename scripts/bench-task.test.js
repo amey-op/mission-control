@@ -135,6 +135,21 @@ test('collection chooses the newest session, deduplicates usage and includes its
   assert.equal(run('--status')[0].state, 'running');
 });
 
+test('collection prices each Haiku 5.5 request below 100K at the low rate', t => {
+  const { config, run } = fixture(t);
+  const [folder] = run('--task', 'S1');
+  const haiku = 'claude-haiku-5-5';
+  const usage = { input_tokens: 60_000, output_tokens: 100 };
+  writeTranscript(config, folder, 'session', [
+    assistant('first', 1, haiku, [], usage),
+    assistant('second', 2, haiku, [], usage),
+  ]);
+
+  const metrics = run('--collect', 'S1-A-r1');
+  assert.equal(metrics.byModel[haiku].usd, 0.0121);
+  assert.deepEqual(metrics.total, { tokens: 120_200, usd: 0.0121 });
+});
+
 test('arm B collection and scoring add Sonnet worker usage to the lead', t => {
   const { config, run } = fixture(t, 'M1');
   const [, folder] = run('--task', 'M1', '--model', 'sonnet');

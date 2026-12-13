@@ -1,5 +1,5 @@
 import type { Board, BoardView, Item, ShipRun, TierName } from '../types'
-import { MAX_PARALLEL_WORKERS, REWORK_CAP, canStart, escalateTier, nextRunnable, normalizeItems, parseProjectConfig, validatePlan, parseCodingOrder, tierGate } from './board'
+import { MAX_PARALLEL_WORKERS, REWORK_CAP, canStart, escalateTier, nextRunnable, normalizeItems, parseProjectConfig, validatePlan, parseCodingOrder, tierGate, tierRefusal, type ProjectConfig } from './board'
 import type { Budget, LaterItem } from './budget'
 import { readCodexUsage, type CodexUsage } from './codexusage'
 import { parseCritic, reworkNotes, routeReview } from './critic'
@@ -21,6 +21,20 @@ export type ShipCommandHost = OrchHost & BudgetStoreHost & {
   budgetState: Pick<BudgetCells, 'budget' | 'later'>
   budgetFor: Cell<string>
   fs: Host['fs'] & { exists: (path: string) => Promise<boolean> }
+}
+
+async function readChatConfig(h: ShipCommandHost, folder?: string): Promise<ProjectConfig> {
+  try {
+    const cwd = (folder ?? String(await h.session.cwd())).replace(/\\/g, '/').replace(/\/+$/, '')
+    return parseProjectConfig(String(await h.fs.read(`${cwd}/.mission-control.json`)))
+  } catch {
+    return {}
+  }
+}
+
+export async function effectiveCodingOrder(h: ShipCommandHost, config?: ProjectConfig) {
+  const project = config ?? await readChatConfig(h)
+  return parseCodingOrder(project.codingOrder ?? await h.st.codingOrder?.get())
 }
 
 /** The budget and later queue live in the store per project folder; the atoms hold the current project's copy. */
@@ -160,20 +174,13 @@ export async function proposePlanCommand(h: ShipCommandHost, e: unknown) {
   const cf = chatFolder.toLowerCase()
   const isElsewhere = !wd.startsWith(cf) && !cf.startsWith(wd)
   const ship = await h.ship.get()
-  let projectAutoApprove = false
-  if (ship === null && !isElsewhere) {
-    let config
-    try {
-      config = parseProjectConfig(String(await h.fs.read(`${chatFolder}/.mission-control.json`)))
-    } catch {}
-    if (config?.autoApprove === true) {
-      const tier = config.codingOrder?.[0]
-      const usagePct = tier === 'codex' || tier === 'agy' ? await codingUsagePct(h, tier, at) : undefined
-      const gate = tierGate(items, config.codingOrder, usagePct)
-      if (!gate.ok) return { deny: gate.msg }
-      projectAutoApprove = true
-    }
-  }
+  const config = await readChatConfig(h, chatFolder)
+  const order = await effectiveCodingOrder(h, config)
+  const projectAutoApprove = ship === null && !isElsewhere && config.autoApprove === true
+  const tier = order[0]
+  const usagePct = projectAutoApprove && (tier === 'codex' || tier === 'agy') ? await codingUsagePct(h, tier, at) : undefined
+  const gate = tierGate(items, order, usagePct)
+  if (!gate.ok) return { deny: gate.msg }
   const goal = typeof input.goal === 'string' ? input.goal.slice(0, 300) : 'Delegated job'
   await h.st.board.set(() => ({ goal, state: 'proposed' as const, items, createdAt: at, workdir }))
   await h.st.boardView.set(() => 'plan' as BoardView)
@@ -201,6 +208,22 @@ export async function proposePlanCommand(h: ShipCommandHost, e: unknown) {
   }
 }
 
+async function dispatchInCodingOrder(h: ShipCommandHost, ids: string[]): Promise<{ deny: string } | { lines: string[]; refused: string[] }> {
+  const order = await effectiveCodingOrder(h)
+  const board = await h.st.board.get()
+  const refused: string[] = []
+  const allowed = ids.filter(id => {
+    const item = board?.items.find(i => i.id === id)
+    const reason = item ? tierRefusal(item, order) : null
+    if (reason) refused.push(reason)
+    return reason === null
+  })
+  if (refused.length > 0 && allowed.length === 0) return { deny: refused.join('\n') }
+  const out = await dispatchWithBudget(h, allowed, (items, id) => canStart(items, id, MAX_PARALLEL_WORKERS, order))
+  if ('deny' in out) return { deny: [...refused, out.deny].join('\n') }
+  return { lines: out.lines, refused }
+}
+
 export async function dispatchCommand(h: ShipCommandHost, e: unknown) {
   const shipRun = await h.ship.get()
   const denied = dispatchDenied(shipRun === null ? null : { goal: shipRun.goal, phase: shipRun.phase as ShipPhase })
@@ -216,9 +239,9 @@ export async function dispatchCommand(h: ShipCommandHost, e: unknown) {
   const input = e as unknown as { ids?: unknown }
   const ids = Array.isArray(input.ids) ? input.ids.filter((x): x is string => typeof x === 'string') : []
   await loadBudget(h)
-  const out = await dispatchWithBudget(h, ids.slice(0, MAX_PARALLEL_WORKERS), (items, id) => canStart(items, id))
+  const out = await dispatchInCodingOrder(h, ids.slice(0, MAX_PARALLEL_WORKERS))
   if ('deny' in out) return out
-  const lines = out.lines
+  const lines = [...out.refused, ...out.lines]
   return { result: `${lines.join('\n')}\nNow stop and wait: the plugin will message you when workers finish.` }
 }
 
@@ -330,7 +353,7 @@ export async function finishShipCritic(h: ShipCommandHost, agentId: string, answ
   if (rework) {
     let failure: string
     try {
-      const out = await dispatchWithBudget(h, [item.id], canStart)
+      const out = await dispatchInCodingOrder(h, [item.id])
       if (!('deny' in out) && (await h.st.board.get())?.items.some(i => i.id === item.id && i.status !== 'todo')) return true
       failure = 'deny' in out ? out.deny : out.lines.join(' ')
     } catch (err) {
@@ -348,8 +371,8 @@ export async function finishShipCritic(h: ShipCommandHost, agentId: string, answ
       if (next.length > 0) {
         let failure = ''
         try {
-          const out = await dispatchWithBudget(h, next.slice(0, MAX_PARALLEL_WORKERS), canStart)
-          if ('deny' in out) failure = out.deny
+          const out = await dispatchInCodingOrder(h, next.slice(0, MAX_PARALLEL_WORKERS))
+          failure = 'deny' in out ? out.deny : out.refused.join(' ')
         } catch (err) {
           failure = String(err)
         }
@@ -404,7 +427,7 @@ export async function reviewCommand(h: ShipCommandHost, e: unknown) {
         lines.push(`${id}: rework cap (${REWORK_CAP}) reached. Accept it, or do it yourself and accept.`)
         continue
       }
-      const tier: TierName = r.verdict === 'escalate' ? escalateTier(cur, parseCodingOrder(await h.st.codingOrder?.get())) : cur.tier
+      const tier: TierName = r.verdict === 'escalate' ? escalateTier(cur, await effectiveCodingOrder(h)) : cur.tier
       await setItem(h, id, x => ({
         ...x, status: 'todo', tier, rework: x.rework + 1, notes, reviewAt: undefined, endedAt: undefined,
         ...(shipBuild && isVisible(x) ? { reviewerAgent: undefined, reviewNotes: undefined } : {}),

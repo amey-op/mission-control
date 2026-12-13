@@ -315,8 +315,8 @@ async function main() {
           const ok = await page.eval(`fetch('/api/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({username:${JSON.stringify(alice)},password:${JSON.stringify('pw-' + stamp + '-A1')}})}).then(r=>r.status)`);
           if (ok !== 200) { rec(`page login at ${w}px`, false, 'login status ' + ok); continue; }
           await page.goto(base + '/');
-          // open the seeded project if the UI needs a click
-          await page.eval(`(()=>{const el=[...document.querySelectorAll('a,button,li,[role=button]')].find(e=>e.textContent.includes(${JSON.stringify('Launch ' + stamp)}));if(el)el.click();})()`);
+          // open the seeded project if the UI needs a click (click the innermost match, not a wrapping li)
+          await page.eval(`(()=>{const n=${JSON.stringify('Launch ' + stamp)};const all=[...document.querySelectorAll('a,button,li,[role=button]')].filter(e=>e.textContent.includes(n));const el=all.find(e=>!all.some(o=>o!==e&&e.contains(o)));if(el)el.click();})()`);
           await sleep(1200);
           m = await measure();
           rec(`board at ${w}px has no side scroll`, m.sw <= m.iw && m.bw <= m.iw, `scrollWidth ${m.sw} / body ${m.bw} vs innerWidth ${m.iw}`);
