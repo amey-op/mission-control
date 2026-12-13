@@ -1,9 +1,10 @@
 import type { Board, BoardView, Item, ShipRun, TierName } from '../types'
-import { MAX_PARALLEL_WORKERS, REWORK_CAP, canStart, escalateTier, nextRunnable, normalizeItems, parseProjectConfig, validatePlan, parseCodingOrder } from './board'
+import { MAX_PARALLEL_WORKERS, REWORK_CAP, canStart, escalateTier, nextRunnable, normalizeItems, parseProjectConfig, validatePlan, parseCodingOrder, tierGate } from './board'
 import type { Budget, LaterItem } from './budget'
+import { readCodexUsage, type CodexUsage } from './codexusage'
 import { parseCritic, reworkNotes, routeReview } from './critic'
 import { budgetAllowsAuto, dispatchWithBudget, fileUsageSink, maybeWake, runIdFor, resetWake, runBudgetCommand, scheduleAutoApprove, setItem, type BudgetCells, type OrchHost } from './orch'
-import { openPane, setOrchestrate, type Cell, type Host, type KeyValueStore } from './shared'
+import { homeOf, openPane, setOrchestrate, type Cell, type Host, type KeyValueStore } from './shared'
 import { autoApprove, dispatchDenied, estimateUsd, nextPhase, shipReport, shipSkillText, stopShip, typedShip, type ShipPhase } from './ship'
 import { checksResult, finishEvent } from './shipfinish'
 import { runSummary } from './usage'
@@ -124,6 +125,22 @@ export async function shipBudgetPrompt(h: ShipCommandHost, e: {
   }
 }
 
+async function codingUsagePct(h: ShipCommandHost, tier: 'codex' | 'agy', now: number): Promise<number | undefined> {
+  try {
+    const home = await homeOf(h)
+    if (!home) return undefined
+    const usage = tier === 'codex' ? await readCodexUsage(h.fs, home, now) :
+      (JSON.parse(String(await h.fs.read(`${home}/.claude/boards/office/agy-usage.json`))) as { value?: Partial<CodexUsage> }).value
+    const percentages = [usage?.fiveHour, usage?.week].flatMap(window => {
+      if (!window || !Number.isFinite(window.usedPct)) return []
+      return [window.resetsAt && Date.parse(window.resetsAt) <= now ? 0 : window.usedPct]
+    })
+    return percentages.length > 0 ? Math.max(...percentages) : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export async function proposePlanCommand(h: ShipCommandHost, e: unknown) {
   // calling propose_plan is the ask for a delegated plan: turn Orchestrate on rather than refuse
   if (!(await h.st.orchestrate.get())) await h.st.orchestrate.set(() => true)
@@ -142,13 +159,27 @@ export async function proposePlanCommand(h: ShipCommandHost, e: unknown) {
   const wd = workdir.replace(/\\/g, '/').toLowerCase()
   const cf = chatFolder.toLowerCase()
   const isElsewhere = !wd.startsWith(cf) && !cf.startsWith(wd)
+  const ship = await h.ship.get()
+  let projectAutoApprove = false
+  if (ship === null && !isElsewhere) {
+    let config
+    try {
+      config = parseProjectConfig(String(await h.fs.read(`${chatFolder}/.mission-control.json`)))
+    } catch {}
+    if (config?.autoApprove === true) {
+      const tier = config.codingOrder?.[0]
+      const usagePct = tier === 'codex' || tier === 'agy' ? await codingUsagePct(h, tier, at) : undefined
+      const gate = tierGate(items, config.codingOrder, usagePct)
+      if (!gate.ok) return { deny: gate.msg }
+      projectAutoApprove = true
+    }
+  }
   const goal = typeof input.goal === 'string' ? input.goal.slice(0, 300) : 'Delegated job'
   await h.st.board.set(() => ({ goal, state: 'proposed' as const, items, createdAt: at, workdir }))
   await h.st.boardView.set(() => 'plan' as BoardView)
   await openPane(h, 'board')
   h.ui.toast(isElsewhere ? 'Plan ready. Its folder differs from this chat\'s folder, check it before approving.' : 'Plan ready: approve it in Mission Control')
   // a /ship run: approve by itself when the estimate is under the limit the user set
-  const ship = await h.ship.get()
   let shipNote = ''
   if (ship !== null && (ship.phase === 'scout' || ship.phase === 'plan')) {
     const estimate = estimateUsd(items)
@@ -161,16 +192,9 @@ export async function proposePlanCommand(h: ShipCommandHost, e: unknown) {
       ? ` /ship: estimated $${estimate.toFixed(2)}, under the $${ship.limitUsd} limit, so it is approved automatically; wait for the go message.`
       : ` /ship: estimated $${estimate.toFixed(2)}${isElsewhere ? ', the plan is for another folder' : ship.limitUsd === undefined ? ', no limit set' : !underUsd ? `, over the $${ship.limitUsd} limit` : !budgetOk ? ', the /budget points left do not cover it' : ''}, so the user approves it.`
   }
-  // a project that asks for it (.mission-control.json autoApprove) approves every plan by itself
-  if (ship === null && !isElsewhere) {
-    let auto = false
-    try {
-      auto = parseProjectConfig(String(await h.fs.read(`${chatFolder}/.mission-control.json`))).autoApprove === true
-    } catch {}
-    if (auto) {
-      scheduleAutoApprove(h)
-      return { result: `Plan recorded (${items.length} items), folder ${workdir}. This project approves plans automatically: wait for the approval message, then dispatch every runnable item.` }
-    }
+  if (projectAutoApprove) {
+    scheduleAutoApprove(h)
+    return { result: `Plan recorded (${items.length} items), folder ${workdir}. This project approves plans automatically: wait for the approval message, then dispatch every runnable item.` }
   }
   return {
     result: `Plan shown to the user (${items.length} items), folder ${workdir}.${isElsewhere ? ' Note: that is not this chat\'s own folder; the user will confirm it.' : ''}${warnings.length > 0 ? ' Notes: ' + warnings.join(' ') : ''} STOP now. Do not start any work. The user will reply when they approve or reject.${shipNote}`,

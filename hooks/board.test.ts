@@ -15,6 +15,7 @@ import {
   briefFor,
   reviewBriefFor,
   tierModel,
+  tierGate,
   mirrorEvents,
   parseProjectConfig,
   REWORK_CAP,
@@ -397,4 +398,29 @@ test('autoApprove is read only when it is exactly true', () => {
   expect(parseProjectConfig('{"autoApprove":true}').autoApprove).toBe(true)
   expect(parseProjectConfig('{"autoApprove":"yes"}').autoApprove).toBeUndefined()
   expect(parseProjectConfig('{}').autoApprove).toBeUndefined()
+})
+
+test('project config reads codingOrder only as an array of strings', () => {
+  expect(parseProjectConfig('{"codingOrder":["agy","codex","claude"]}').codingOrder).toEqual(['agy', 'codex', 'claude'])
+  expect(parseProjectConfig('{"codingOrder":["codex",1]}').codingOrder).toBeUndefined()
+  expect(parseProjectConfig('{}').codingOrder).toBeUndefined()
+})
+
+test('tier gate refuses Sonnet builders and unassigned Sonnet items while the first tier is under 90%', () => {
+  expect(tierGate([mk('A', { role: 'builder' })], ['codex', 'agy'], 89)).toEqual({
+    ok: false,
+    msg: 'Auto-approve refused: item A is on sonnet but codex usage is 89%. Re-propose with tier codex.',
+  })
+  expect(tierGate([mk('A', { role: 'reviewer' }), mk('B')], ['agy', 'codex'], 0)).toEqual({
+    ok: false,
+    msg: 'Auto-approve refused: item B is on sonnet but agy usage is 0%. Re-propose with tier agy.',
+  })
+})
+
+test('tier gate allows fallback at the threshold or without a qualifying tier or item', () => {
+  expect(tierGate([mk('A')], ['codex'], 90)).toEqual({ ok: true })
+  expect(tierGate([mk('A')], ['codex'], undefined)).toEqual({ ok: true })
+  expect(tierGate([mk('A')], ['claude', 'codex'], 10)).toEqual({ ok: true })
+  expect(tierGate([mk('A')], undefined, 10)).toEqual({ ok: true })
+  expect(tierGate([mk('A', { role: 'reviewer' }), mk('B', { tier: 'agy', role: 'builder' })], ['agy'], 10)).toEqual({ ok: true })
 })
