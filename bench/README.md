@@ -58,9 +58,27 @@ Each run is isolated in its own folder outside this project, `C:\dev\bench-runs\
 - After a run, the runner checks `git status` in the run folder and confirms nothing in this repo changed.
 - Run folders are kept for blind rating and review. Nothing is deleted without the user's go. Run folders are never committed.
 
-## Commands
+## Running
 
-From the repository root:
+A real run is unattended: one task at a time, its three arms in parallel in three Claude sessions, with no permission prompts. This is by design. Each run folder is created with bypass permission mode, a guard hook that blocks reads and writes of `bench/`, `memory/`, `CLAUDE.md` and this repo's `.claude/`, and a pre-trusted folder, so nothing waits for a click. The folders are outside this project (`C:\dev\bench-runs\<task>-<arm>-r<n>\`), and arms B and C also set `autoApprove` in their `.mission-control.json` so plans approve themselves.
+
+The lead chat (the one you are talking to) drives it from the repository root:
+
+1. **Prepare the task.** `node scripts/bench-task.js --task S1` builds the A, B and C sandboxes for that task and writes each run's prompt to `.bench/prompt.md` and `.bench/launch.json`. Only one task can be prepared at a time; a second call is refused while the first has unscored runs. `--repeat N` sets the starting repeat number, and `--model` picks the model (default `sonnet`).
+2. **Start three sessions**, one per printed folder, each opened in its folder:
+   - A: a plain Claude session, Mission Control off.
+   - B and C: Mission Control with orchestrate on. B is Claude-only workers (codex and agy off). C uses the full order codex > agy > Claude.
+   Paste the contents of the run's `.bench/prompt.md` as the first message. Nothing else should be typed into the sessions.
+3. **Watch.** `node scripts/bench-task.js --status` lists each run of the current task as `running`, `idle` or `done`, with its folder and last transcript time. `--status --task S1` selects a task.
+4. **Collect.** When a run is finished, `node scripts/bench-task.js --collect S1-A-r1` reads its Claude transcript (including subagents) and writes `.bench/metrics.json`: tokens, estimated USD, wall time, turns, worker calls and whether Mission Control dispatched.
+5. **Score.** `node scripts/bench-task.js --score S1-A-r1` collects again, copies in the hidden checks, grades the run, writes `.bench/answer.txt` and `.bench/checks.json`, and appends one row to `bench/raw.jsonl`. Hand-scored fields (critic, quality, blind) go in with `bench-score.js --set` as before.
+6. **Aggregate.** `node scripts/bench-aggregate.js` merges `bench/raw.jsonl` with each run's `.bench/metrics.json` and `bench/out/scores.json`, then writes `bench/out/results.json` and the dashboard data: `memory/bench-dashboard/runs.json` (one entry per scored run) and `memory/bench-dashboard/limits.json` (Codex and agy usage from `node scripts/codex.js usage` and `node scripts/agy.js usage`; a meter that cannot be read keeps its previous row, and `--skip-limits` leaves the file alone). Refresh the dashboard artifact to see the result.
+
+Do not start a real run without the user's go for that phase. Real runs spend money and tokens; L tasks and arms B and C spend the most. Check Claude, codex and agy limits first.
+
+### Older runner and dry runs
+
+`scripts/bench-all.js` still runs the earlier runner (`scripts/bench.js`) and then the aggregator. It can make dry runs, which build folders and log rows to `bench/out/raw.jsonl` without calling any model:
 
 ```
 node scripts/bench-all.js --dry-run
@@ -70,20 +88,9 @@ node scripts/bench-score.js --set run=S1-A-r1 quality=8
 node scripts/bench-score.js --reveal --task M3
 ```
 
-- `bench-all.js` runs `scripts/bench.js` (the runner), then `scripts/bench-aggregate.js`. Flags go to the runner. `--include-dry-run` is also passed to the aggregator.
-- `--tasks S1,S2` selects tasks. Default is all.
-- `--arms A,B,C` selects arms. Default is all three.
-- `--repeats N` runs each selected task and arm N times (a positive integer, default 1).
-- `--dry-run` builds the run folders and logs them without calling any model. It spends nothing beyond local work.
-- `--keep` also saves the raw Claude CLI result for live runs.
+- `--tasks S1,S2`, `--arms A,B,C` and `--repeats N` select what to run. `--keep` also saves the raw Claude CLI result.
+- Dry-run rows are left out of the dashboard unless `bench-aggregate.js --include-dry-run` is given. Arms B and C cannot run live in this runner (they need an interactive session), so use `bench-task.js` for them.
 - `-h` / `--help` prints usage for each script.
-
-### Dry run versus real run
-
-- **Dry run** (`--dry-run`): no model calls and no benchmark spend. It creates run folders, writes rows to `bench/out/raw.jsonl` and produces `bench/out/results.json` marked as dry-run. Use it to check sandboxing, logging and the aggregator.
-- **Real run** (no `--dry-run`): **this spends money and tokens.** L tasks and Mission Control arms (B, C) use the most. Before each real run, check usage (Claude and codex/agy limits) and confirm the expected cost with the user. Arms B and C need an interactive Mission Control session for `/mc-ship`; this checkout has no headless entry point, so the runner refuses them unless `--dry-run` is set. Only arm A can run live here.
-
-Do not start a real run without the user's go for that phase.
 
 ## Phases
 
@@ -118,12 +125,14 @@ Every run records tokens (by agent and tier), USD cost, wall time, turns and rew
 
 ## Outputs
 
-Everything generated goes under `bench/out/`, which is git-ignored:
+Generated files, mostly under `bench/out/` (git-ignored):
 
-- `bench/out/raw.jsonl`: one row per run (cost, time, tokens, status). Dry runs also append here.
+- `bench/raw.jsonl` (outside `bench/out/`): one row per scored run from `bench-task.js --score`.
+- `bench/out/raw.jsonl`: rows from the older runner, including dry runs.
 - `bench/out/scores.json`: critic, quality and blind scores recorded by `bench-score.js`.
 - `bench/out/results.json`: aggregated headline numbers per arm, grouped by size and kind (cost, time, pass rate, mean quality, cost per passed task).
 - `bench/out/dashboard/{runs,tasks,phases}.json`: data for the dashboard.
+- `memory/bench-dashboard/{runs,limits}.json`: what the dashboard page reads.
 - `bench/out/prompts/` and `bench/out/sheets/`: critic prompts and blind-rating sheets.
 
 Sealed blind-rating keys live in `bench/keys/`, also git-ignored. Do not share that folder before the blind rating is done.

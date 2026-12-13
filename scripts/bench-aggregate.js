@@ -4,6 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { parseArgs } = require('node:util');
+const { spawnSync } = require('node:child_process');
 const {
   ARM_NAMES,
   ARMS,
@@ -26,6 +27,7 @@ const {
 const resultsFile = path.join(OUT_DIR, 'results.json');
 const dashboardOutDir = path.join(OUT_DIR, 'dashboard');
 const dashboardSeedDir = path.join(REPO_DIR, 'memory', 'bench-dashboard');
+const taskRawFile = path.join(REPO_DIR, 'bench', 'raw.jsonl');
 
 const DEFAULT_PHASE_DEFS = [
   { phase: 'P0', what: 'Build the harness (B1-B5), dry run only', spend: 'build cost only', tasks: [] },
@@ -316,31 +318,99 @@ function buildResults(activeRuns, dryRunOnly) {
   };
 }
 
+// Fill gaps in a scored row from the run's own .bench/metrics.json.
+function withMetrics(row) {
+  if (!row.folder) return row;
+  const metrics = readJsonSafe(path.join(row.folder, '.bench', 'metrics.json'), null);
+  if (!metrics || typeof metrics !== 'object') return row;
+  const out = { ...row };
+  for (const key of ['tokens', 'usd', 'wallMs']) {
+    if ((out[key] === null || out[key] === undefined) && Number.isFinite(metrics[key])) out[key] = metrics[key];
+  }
+  if ((out.minutes === null || out.minutes === undefined) && Number.isFinite(out.wallMs)) out.minutes = out.wallMs / 60000;
+  if (out.reworks === undefined || out.reworks === null) out.reworks = 0;
+  return out;
+}
+
+// bench/raw.jsonl (bench-task.js) wins over older rows from bench/out/raw.jsonl (bench.js).
+function loadRawRuns(includeDryRun) {
+  const byRun = new Map();
+  if (fs.existsSync(RAW_FILE)) {
+    for (const row of readRawRuns(RAW_FILE)) {
+      if (row.status !== 'dry-run' || includeDryRun) byRun.set(row.run, row);
+    }
+  }
+  if (fs.existsSync(taskRawFile)) {
+    for (const row of readRawRuns(taskRawFile)) byRun.set(row.run, row);
+  }
+  return [...byRun.values()].map(withMetrics);
+}
+
+function runWorkerUsage(script) {
+  try {
+    const res = spawnSync(process.execPath, [path.join(__dirname, script), 'usage'], {
+      encoding: 'utf8', timeout: 45000, windowsHide: true,
+    });
+    if (res.status !== 0) return null;
+    const value = JSON.parse(res.stdout.trim().split('\n').pop());
+    return value && typeof value === 'object' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+// Same row shape as the seeded limits.json. Meters that cannot be read keep their old rows.
+function buildLimits(previous) {
+  const old = Array.isArray(previous) ? previous : [];
+  const checkedAt = new Date().toISOString();
+  const rows = [];
+  for (const [meter, script] of [['Codex', 'codex.js'], ['agy', 'agy.js']]) {
+    const usage = runWorkerUsage(script);
+    for (const [key, window] of [['fiveHour', '5 hours'], ['week', 'Week']]) {
+      const w = usage?.[key];
+      if (w && Number.isFinite(w.usedPct)) {
+        rows.push({ meter, window, usedPct: w.usedPct, resetsAt: w.resetsAt || '', checkedAt });
+      } else {
+        const prev = old.find((r) => r.meter === meter && r.window === window);
+        if (prev) rows.push(prev);
+      }
+    }
+  }
+  const claude = old.filter((r) => r.meter === 'Claude');
+  return [...claude, ...rows];
+}
+
+// Keep dashboard rows from earlier hand entry that this run has no data for.
+function mergeDashboardRuns(fresh, previous) {
+  const seen = new Set(fresh.map((r) => r.run));
+  const kept = (Array.isArray(previous) ? previous : []).filter((r) => r && r.run && !seen.has(r.run));
+  return [...fresh, ...kept].sort((a, b) =>
+    sortTaskIds(a.task, b.task) || (a.repeat ?? 0) - (b.repeat ?? 0) || ARMS.indexOf(a.arm) - ARMS.indexOf(b.arm));
+}
+
 function main() {
   const { values } = parseArgs({
     options: {
       'include-dry-run': { type: 'boolean' },
+      'skip-limits': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     },
   });
 
   if (values.help) {
-    console.log('Usage: node scripts/bench-aggregate.js [--include-dry-run]');
-    console.log('Reads bench/out/raw.jsonl and bench/out/scores.json.');
-    console.log('Writes bench/out/results.json and bench/out/dashboard/{runs,tasks,phases}.json.');
+    console.log('Usage: node scripts/bench-aggregate.js [--include-dry-run] [--skip-limits]');
+    console.log('Reads bench/raw.jsonl (plus older bench/out/raw.jsonl), <run>/.bench/metrics.json and bench/out/scores.json.');
+    console.log('Writes bench/out/results.json, bench/out/dashboard/{runs,tasks,phases}.json,');
+    console.log('and memory/bench-dashboard/{runs,limits}.json (limits from codex.js and agy.js usage).');
     return;
   }
 
-  if (!fs.existsSync(RAW_FILE)) {
-    throw new Error(`Missing raw runs file at ${path.relative(REPO_DIR, RAW_FILE)}`);
-  }
-
-  const rawRuns = readRawRuns(RAW_FILE);
+  const rawRuns = loadRawRuns(Boolean(values['include-dry-run']));
   const scores = readScores();
   const enriched = enrichRuns(rawRuns, scores);
   const liveRuns = enriched.filter((r) => r.status !== 'dry-run');
-  const dryRunOnly = liveRuns.length === 0;
-  const activeRuns = dryRunOnly || values['include-dry-run'] ? enriched : liveRuns;
+  const dryRunOnly = liveRuns.length === 0 && enriched.length > 0;
+  const activeRuns = values['include-dry-run'] ? enriched : liveRuns;
 
   const results = buildResults(activeRuns, dryRunOnly);
   const dashRuns = toDashboardRuns(activeRuns);
@@ -352,8 +422,18 @@ function main() {
   writeJsonFile(path.join(dashboardOutDir, 'tasks.json'), dashTasks);
   writeJsonFile(path.join(dashboardOutDir, 'phases.json'), dashPhases);
 
+  const runsFile = path.join(dashboardSeedDir, 'runs.json');
+  const limitsFile = path.join(dashboardSeedDir, 'limits.json');
+  const published = mergeDashboardRuns(dashRuns, readJsonSafe(runsFile, []));
+  writeJsonFile(runsFile, published);
+  const limits = values['skip-limits']
+    ? readJsonSafe(limitsFile, [])
+    : buildLimits(readJsonSafe(limitsFile, []));
+  writeJsonFile(limitsFile, limits);
+
   console.log(`Aggregated ${activeRuns.length} runs (${dryRunOnly ? 'dry-run' : 'live'}) -> ${path.relative(REPO_DIR, resultsFile)}`);
   console.log(`Dashboard written (${dashRuns.length} runs, ${dashTasks.length} tasks, ${dashPhases.length} phases) -> ${path.relative(REPO_DIR, dashboardOutDir)}`);
+  console.log(`Published ${published.length} runs and ${limits.length} limit rows -> ${path.relative(REPO_DIR, dashboardSeedDir)}`);
 }
 
 if (require.main === module) {

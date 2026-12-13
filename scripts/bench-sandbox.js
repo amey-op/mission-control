@@ -2,8 +2,11 @@
 'use strict';
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
+const { guardedTools } = require('./bench-guard');
 
 const repo = path.resolve(__dirname, '..');
 const tasksDir = path.join(repo, 'bench', 'tasks');
@@ -26,9 +29,36 @@ function writeJson(file, value) {
   fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n', { flag: 'wx' });
 }
 
-function absoluteRulePath(folder) {
-  const slashPath = folder.replace(/\\/g, '/').replace(/^([A-Z]):/i, (_, drive) => '/' + drive.toLowerCase());
-  return '/' + slashPath;
+function slashPath(file) {
+  return file.replace(/\\/g, '/');
+}
+
+function replaceFile(file, contents) {
+  const temp = `${file}.${randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(temp, contents, { flag: 'wx', mode: 0o600 });
+    fs.renameSync(temp, file);
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
+}
+
+function trustRunFolder(folder) {
+  const file = path.join(os.homedir(), '.claude.json');
+  let previous;
+  try {
+    previous = fs.readFileSync(file, 'utf8');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  const config = previous === undefined ? {} : JSON.parse(previous);
+  const project = slashPath(folder);
+  config.projects ??= {};
+  const settings = config.projects[project] ??= {};
+  if (settings.hasTrustDialogAccepted === true) return;
+  settings.hasTrustDialogAccepted = true;
+  if (previous !== undefined) replaceFile(`${file}.bench-backup`, previous);
+  replaceFile(file, JSON.stringify(config, null, 2) + '\n');
 }
 
 // Newest Claude Code CLI the desktop app installed (its folder name carries the version).
@@ -49,22 +79,18 @@ function claudeDir() {
 }
 
 function settingsFor(folder) {
-  // Only what could leak answers or plans: bench/ (hidden checks, keys), memory/ and CLAUDE.md. scripts/ stays
-  // readable so Mission Control workers can run scripts/codex.js and scripts/agy.js.
-  const blocked = [path.join(repo, 'bench'), path.join(repo, 'memory'), path.join(repo, 'CLAUDE.md'), path.join(repo, '.claude'),
-    ...['.bench', '.claude', '.git', 'hidden', 'bench/keys'].map(name => path.join(folder, name))];
-  for (const sibling of fs.readdirSync(runsDir)) {
-    if (sibling !== path.basename(folder)) blocked.push(path.join(runsDir, sibling));
-  }
-  // Read covers Glob and Grep. Absolute rules also work when loaded through --settings.
-  const deny = blocked.map(absoluteRulePath)
-    .flatMap(p => ['Read', 'Edit'].flatMap(tool => [`${tool}(${p})`, `${tool}(${p}/**)`]));
+  const guard = slashPath(path.join(__dirname, 'bench-guard.js'));
   return {
     permissions: {
       defaultMode: 'bypassPermissions',
       allow: ['Bash', 'PowerShell', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'Agent', 'mcp__mission-control__*'],
       additionalDirectories: ['C:/dev/severance-floor/scripts'],
-      deny: [...deny, 'Cd'],
+    },
+    hooks: {
+      PreToolUse: [{
+        matcher: guardedTools.join('|'),
+        hooks: [{ type: 'command', command: `node "${guard}" "${slashPath(folder)}"` }],
+      }],
     },
     // the claude CLI on PATH, so a run can execute `claude plugin test .` like a normal chat
     env: claudeDir() ? { PATH: claudeDir() + path.delimiter + (process.env.PATH || '') } : {},
@@ -117,6 +143,7 @@ function createSandbox(task, arm, firstRepeat) {
 
   try {
     prepareSandbox(task, arm, run, folder);
+    trustRunFolder(folder);
   } catch (error) {
     // Clean up only the directory reserved by this call, after checking its resolved path.
     if (path.relative(folder, fs.realpathSync(folder)) === '') {
@@ -156,4 +183,4 @@ function prepareSandbox(task, arm, run, folder) {
   }
 }
 
-module.exports = { createSandbox, git, repo, tasksDir };
+module.exports = { createSandbox, git, repo, settingsFor, tasksDir, trustRunFolder };
