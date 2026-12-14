@@ -158,10 +158,10 @@ test('collection splits one lead session and its worker events into two active w
   const metrics = run('--collect', id);
   assert.deepEqual(metrics.stages.map(stage => ({
     stage: stage.stage, lead: stage.lead.tokens, workers: stage.workers.tokens,
-    tokens: stage.total.tokens, wallMs: stage.wallMs,
+    tokens: stage.total.tokens, wallMs: stage.wallMs, idleMs: stage.idleMs,
   })), [
-    { stage: 1, lead: 10, workers: 5, tokens: 15, wallMs: 7000 },
-    { stage: 2, lead: 20, workers: 11, tokens: 31, wallMs: 6000 },
+    { stage: 1, lead: 10, workers: 5, tokens: 15, wallMs: 7000, idleMs: 0 },
+    { stage: 2, lead: 20, workers: 11, tokens: 31, wallMs: 6000, idleMs: 0 },
   ]);
   for (const stage of metrics.stages) {
     assert.equal(stage.total.usd, stage.lead.usd + stage.workers.usd);
@@ -180,6 +180,30 @@ test('collection splits one lead session and its worker events into two active w
   assert.deepEqual(scored.stageChecks.map(({ modules, pass }) => [modules, pass]), [
     [['contacts'], true], [['contacts', 'invoices'], true],
   ]);
+});
+
+test('collection subtracts a four-hour lead transcript gap from stage time', t => {
+  const { config, run, folders: [folder], at } = stagedFixture(t);
+  const id = 'L5-A-r1';
+  const idleSeconds = 4 * 60 * 60;
+  run('--next-stage', id);
+  at(idleSeconds + 40);
+  run('--stage-done', id);
+
+  writeTranscript(config, folder, 'lead', [
+    assistant('start', 10, 'claude-opus-5-5', []),
+    { type: 'progress', timestamp: timestamp(20) },
+    assistant('resume', idleSeconds + 30, 'claude-opus-5-5', []),
+    { type: 'progress', timestamp: timestamp(idleSeconds + 20) },
+  ]);
+  writeTranscript(config, folder, 'lead/subagents/worker', [
+    { type: 'progress', timestamp: timestamp(idleSeconds / 2) },
+  ]);
+
+  const metrics = run('--collect', id);
+  assert.equal(metrics.stages[0].wallMs, 30_000);
+  assert.equal(metrics.stages[0].idleMs, idleSeconds * 1000);
+  assert.equal(metrics.wallMs, 30_000);
 });
 
 test('launch reserves one fresh repeat for all arms and refuses a competing task', t => {

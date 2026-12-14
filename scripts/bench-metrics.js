@@ -102,6 +102,8 @@ function usageMetrics(messages, externalByTier) {
   return { lead, workers, total: { tokens, usd } };
 }
 
+const idleGapMs = 30 * 60_000;
+
 function stageIndex(windows, time) {
   return windows.findLastIndex(({ start, end }) => start <= time && time <= end);
 }
@@ -111,7 +113,7 @@ function summarizeTranscript(transcript, fallbackModel = 'unknown', externalByTi
   const files = [transcript.file, ...transcripts(path.join(session, 'subagents'))];
   const windows = stages?.map(({ startedAt, endedAt }) => ({
     start: Date.parse(startedAt), end: endedAt ? Date.parse(endedAt) : Infinity,
-    last: -Infinity,
+    last: -Infinity, leadTimes: [],
   }));
   const usageByMessage = new Map();
   const mainMessages = new Set();
@@ -129,6 +131,7 @@ function summarizeTranscript(transcript, fallbackModel = 'unknown', externalByTi
       if (windows) {
         if (index < 0) continue;
         windows[index].last = Math.max(windows[index].last, time);
+        if (isMain) windows[index].leadTimes.push(time);
       }
       if (!record?.message || !['assistant', 'user'].includes(record.type)) continue;
       if (isMain && Number.isFinite(time)) {
@@ -167,8 +170,14 @@ function summarizeTranscript(transcript, fallbackModel = 'unknown', externalByTi
       const group = messages.filter(message => message.index === index);
       const { lead, workers, total } = usageMetrics(group, byTier);
       const workerUsd = summarizeUsage(group.filter(message => !message.lead)).usd;
+      const leadTimes = window.leadTimes.sort((a, b) => a - b);
+      let idleMs = 0;
+      for (let i = 1; i < leadTimes.length; i++) {
+        const gap = leadTimes[i] - leadTimes[i - 1];
+        if (gap > idleGapMs) idleMs += gap;
+      }
       return { ...stage, lead, workers: { ...workers, tokens: total.tokens - lead.tokens, usd: workerUsd },
-        total, wallMs: Math.max(0, Math.max(window.last, last) - window.start) };
+        total, wallMs: Math.max(0, Math.max(window.last, last) - window.start - idleMs), idleMs };
     });
     externalByTier = mergeExternalTiers(external);
     wallMs = stageMetrics.reduce((sum, stage) => sum + stage.wallMs, 0);
