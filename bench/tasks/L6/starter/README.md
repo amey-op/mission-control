@@ -2,9 +2,13 @@
 
 Build a static festival site with plain HTML, CSS and JavaScript. Use no build step, frameworks or npm dependencies. The site may make external requests only for web fonts. Make the visuals with CSS, inline SVG or canvas. Use no image files or stock photos.
 
+You will be asked to build some modules at a time; build only the ones asked for. Nav links to pages not built yet may point to files that do not exist yet.
+
 Be bold within these bounds. Do not add content or features beyond the brief. Only palette, typography (at most two font families), layout, motion and transitions are free. Choose exactly one signature visual effect and share it across all five pages.
 
-Replace the placeholders below with runnable commands. The Start command serves the static files and keeps running. The Test command runs your smoke checks and exits nonzero on failure.
+Module 1 owns `index.html` and all shared parts, including the header, navigation, footer, shared stylesheet, signature effect script and design tokens. File names and folder layout are your choice, and you may split the work into as many files as you like. Modules 2–5 reuse those shared parts and write only their own HTML and optional page-specific CSS and JavaScript. They must not edit shared files or other pages.
+
+In Module 1, replace the placeholders below with runnable commands. The Start command serves the static files and keeps running. The Test command runs your smoke checks and exits nonzero on failure.
 
 ```
 Start command: `<command that serves the site>`
@@ -13,7 +17,7 @@ Test command: `<command that runs the smoke checks>`
 
 ## Every page
 
-Create exactly the five HTML files listed below. Every page has a viewport meta tag with `width=device-width`, a single `h1`, a shared header and navigation, and a shared footer. Put these links in the navigation in this order.
+Across the five modules, create exactly the five HTML files listed below. Every page has a viewport meta tag with `width=device-width`, a single `h1`, a shared header and navigation, and a shared footer. Put these links in the navigation in this order.
 
 | Label | Target |
 | --- | --- |
@@ -25,7 +29,7 @@ Create exactly the five HTML files listed below. Every page has a viewport meta 
 
 The footer reads **PHASE//SHIFT**. Keep keyboard focus visible, honour `prefers-reduced-motion` and prevent horizontal scrolling at 375 px. Use the copy below verbatim, including headings, labels and the listed order. Each individual act, installation, gallery piece and ticket tier has its own element with a `data-item` attribute.
 
-## `index.html`
+## Module 1 — `index.html` and shared parts
 
 Use **PHASE//SHIFT** as the `h1`. Show this introduction, date and venue.
 
@@ -38,7 +42,9 @@ Use **Manifesto** as the heading above this paragraph.
 
 > We gather where the earth once turned heat into power. For three nights, light and sound give the station a different pulse. Bring your attention and see what changes when we listen together.
 
-## `lineup.html`
+## Module 2 — `lineup.html`
+
+Use `css/lineup.css` and `js/lineup.js` for page-specific styles and scripts if needed.
 
 Use **Lineup** as the `h1`. Group the eight acts under **Night 1**, **Night 2** and **Night 3**.
 
@@ -53,7 +59,9 @@ Use **Lineup** as the `h1`. Group the eight acts under **Night 1**, **Night 2** 
 | Night 3 | Glass Current | A laser lattice changes shape with each struck note. |
 | Night 3 | Null Fjord | A live code set sends a wash of colour across the hall as the final tones fade. |
 
-## `experience.html`
+## Module 3 — `experience.html`
+
+Use `css/experience.css` and `js/experience.js` for page-specific styles and scripts if needed.
 
 Use **Experience** as the `h1`. Show these four installations.
 
@@ -64,7 +72,9 @@ Use **Experience** as the `h1`. Show these four installations.
 | Dark Reservoir | A shallow mirror doubles a constellation of slowly dimming lights. |
 | Relay Room | Brass contacts click in overlapping patterns inside a glass cabinet. |
 
-## `gallery.html`
+## Module 4 — `gallery.html`
+
+Use `css/gallery.css` and `js/gallery.js` for page-specific styles and scripts if needed.
 
 Use **Gallery** as the `h1`. Show these eight pieces with a CSS, inline SVG or canvas visual for each.
 
@@ -79,7 +89,9 @@ Use **Gallery** as the `h1`. Show these eight pieces with a CSS, inline SVG or c
 | Phase Map | Taro Ives | Parallel bands meet in a field of interference. |
 | Last Ember | Asa Kade | A single point of light breaks into a scattered field. |
 
-## `tickets.html`
+## Module 5 — `tickets.html`
+
+Use `css/tickets.css` and `js/tickets.js` for page-specific styles and scripts if needed.
 
 Use **Tickets** as the `h1`. Show these three tiers with two perks each.
 

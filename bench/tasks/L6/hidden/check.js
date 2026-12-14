@@ -1,4 +1,5 @@
-// L6 gate. Usage: node check.js [folder] [--modules 1]. Set BROWSER to override Chrome/Edge discovery.
+// L6 gate. Usage: node check.js [folder] [--modules 1,2,3] (default: all five modules).
+// Set BROWSER to override Chrome/Edge discovery. Exits 1 on any failed check.
 'use strict';
 
 const fs = require('node:fs');
@@ -8,7 +9,6 @@ const { createServer } = require('node:http');
 const { spawn, spawnSync } = require('node:child_process');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
-const { parseArgs } = require('node:util');
 
 const pages = {
   'index.html': ['Home', 'PHASE//SHIFT'],
@@ -17,6 +17,19 @@ const pages = {
   'gallery.html': ['Gallery', 'Gallery'],
   'tickets.html': ['Tickets', 'Tickets'],
 };
+const pageFiles = Object.keys(pages);
+const ALL = pageFiles.map((_, index) => index + 1);
+const argv = process.argv.slice(2);
+let modArg = null;
+const posArgs = [];
+for (let i = 0; i < argv.length; i++) {
+  if (argv[i] === '--modules') modArg = argv[++i] || '';
+  else if (argv[i].startsWith('--modules=')) modArg = argv[i].slice(10);
+  else posArgs.push(argv[i]);
+}
+const selected = modArg === null ? ALL : [...new Set(modArg.split(',').map((x) => parseInt(x, 10)).filter((n) => ALL.includes(n)))].sort((a, b) => a - b);
+if (!selected.length) { console.log('no valid modules in --modules ' + modArg); process.exit(2); }
+const folder = path.resolve(posArgs[0] || process.cwd());
 const dates = '12-14 March 2027';
 const venue = 'Hellisheiði Power Hall, 816 Ölfus, Iceland';
 const homeCopy = [
@@ -59,12 +72,10 @@ const items = {
   ],
 };
 
-let passed = 0;
-let total = 0;
-function check(description, ok, detail = '') {
-  total++;
-  if (ok) passed++;
-  console.log(`${ok ? 'PASS' : 'FAIL'} [m1] ${description}${!ok && detail ? ` - ${detail}` : ''}`);
+const results = [];
+function check(mod, description, ok, detail = '') {
+  results.push({ mod, ok });
+  console.log(`${ok ? 'PASS' : 'FAIL'} [m${mod}] ${description}${!ok && detail ? ` - ${detail}` : ''}`);
   return ok;
 }
 
@@ -218,7 +229,7 @@ function inspectPage() {
   };
 }
 
-async function checkForm(page) {
+async function checkForm(page, mod) {
   const result = await page.evaluate(tiers => {
     const form = document.forms[0];
     if (!form) return { labels: false };
@@ -260,86 +271,119 @@ async function checkForm(page) {
     submit.click();
     return { labels: true, options, required, rejectsEmpty, rejectsMalformed, staysLocal: Boolean(submission?.defaultPrevented) };
   }, items['tickets.html'].map(([tier]) => tier));
-  check('ticket form has four labelled fields, the tier options and a submit button', result.labels && result.options);
-  check('ticket form rejects missing fields and malformed email', result.required && result.rejectsEmpty && result.rejectsMalformed);
+  check(mod, 'ticket form has four labelled fields, the tier options and a submit button', result.labels && result.options);
+  check(mod, 'ticket form rejects missing fields and malformed email', result.required && result.rejectsEmpty && result.rejectsMalformed);
   await delay(150);
   const confirmed = await page.evaluate(() => document.body.innerText.includes('Enquiry validated.'));
-  check('valid ticket enquiry stays on the page and shows confirmation', result.staysLocal && confirmed);
+  check(mod, 'valid ticket enquiry stays on the page and shows confirmation', result.staysLocal && confirmed);
 }
 
-async function checkPages(page, base) {
-  const widths = [375, 390, 1280];
-  for (const [file, [, heading]] of Object.entries(pages)) {
-    const url = `${base}/${file}`;
-    const measure = width => page.send('Emulation.setDeviceMetricsOverride', {
-      width, height: width === 1280 ? 900 : 844, deviceScaleFactor: 1, mobile: width !== 1280,
-    });
-    await measure(widths[0]);
-    const navigation = await page.send('Page.navigate', { url });
-    if (navigation.errorText) throw new Error(`${file}: ${navigation.errorText}`);
-    const deadline = Date.now() + 10000;
-    while (!await page.evaluate(target => location.href === target && document.readyState === 'complete', url)) {
-      if (Date.now() >= deadline) throw new Error(`${file} did not finish loading`);
-      await delay(50);
-    }
-    const info = await page.evaluate(inspectPage);
-    check(`${file} has device-width viewport and one h1`, info.viewport && info.h1.length === 1 && info.h1[0] === heading);
-    const nav = Object.entries(pages).map(([target, [label]]) => [label, target]);
-    check(`${file} has header, five navigation links and footer`, info.header && info.footer &&
-      nav.every(([label, target], index) => info.nav[index]?.[0] === label && info.nav[index]?.[1] === target));
-    const facts = file === 'index.html' ? homeCopy : file === 'tickets.html' ? ticketCopy : [];
-    if (facts.length) check(`${file} has the fixed festival copy`, facts.every(copy => info.body.includes(copy)));
-    const expected = items[file] || [];
-    check(`${file} has ${expected.length} data-item elements with the expected copy`, info.items.length === expected.length &&
-      expected.every((copy, index) => copy.every(part => info.items[index].text.includes(part))));
-    if (file === 'lineup.html') {
-      const nights = [1, 1, 1, 2, 2, 2, 3, 3].map(number => `Night ${number}`);
-      check('lineup groups acts under the right night headings', info.items.length === nights.length &&
-        info.items.every((item, index) => item.heading === nights[index]));
-    }
-    if (file === 'tickets.html') check('tickets contains exactly one form', info.forms === 1);
-    else check(`${file} contains no form`, info.forms === 0);
-    for (const width of widths) {
-      await measure(width);
-      const [scroll, inner] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
-      check(`${file} at ${width}px: scrollWidth ${scroll}, innerWidth ${inner}`, scroll <= inner && inner === width);
-    }
+async function loadPage(page, url) {
+  const navigation = await page.send('Page.navigate', { url });
+  if (navigation.errorText) throw new Error(navigation.errorText);
+  const deadline = Date.now() + 10000;
+  while (!await page.evaluate(target => location.href === target && document.readyState === 'complete', url)) {
+    if (Date.now() >= deadline) throw new Error(`${url} did not finish loading`);
+    await delay(50);
   }
-  const before = page.requests.length;
-  await checkForm(page);
-  check('ticket submission makes no server request', !page.requests.slice(before).some(({ type }) =>
-    ['Document', 'Fetch', 'XHR', 'Ping', 'Other', 'WebSocket'].includes(type)));
-  const external = page.requests.filter(({ request, type }) => /^(https?|wss?):/i.test(request.url) &&
+}
+
+async function checkPage(page, base, mod, file) {
+  const url = `${base}/${file}`;
+  const beforePage = page.requests.length;
+  const measure = width => page.send('Emulation.setDeviceMetricsOverride', {
+    width, height: width === 1280 ? 900 : 844, deviceScaleFactor: 1, mobile: width !== 1280,
+  });
+  const motion = value => page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] });
+  await motion('no-preference');
+  await measure(375);
+  await loadPage(page, url);
+  const info = await page.evaluate(inspectPage);
+  check(mod, `${file} has device-width viewport and one h1`, info.viewport && info.h1.length === 1 && info.h1[0] === pages[file][1]);
+  const nav = Object.entries(pages).map(([target, [label]]) => [label, target]);
+  check(mod, `${file} has header, five navigation links and footer`, info.header && info.footer &&
+    nav.every(([label, target], index) => info.nav[index]?.[0] === label && info.nav[index]?.[1] === target));
+  const facts = file === 'index.html' ? homeCopy : file === 'tickets.html' ? ticketCopy : [];
+  if (facts.length) check(mod, `${file} has the fixed festival copy`, facts.every(copy => info.body.includes(copy)));
+  const expected = items[file] || [];
+  check(mod, `${file} has ${expected.length} data-item elements with the expected copy`, info.items.length === expected.length &&
+    expected.every((copy, index) => copy.every(part => info.items[index].text.includes(part))));
+  if (file === 'lineup.html') {
+    const nights = [1, 1, 1, 2, 2, 2, 3, 3].map(number => `Night ${number}`);
+    check(mod, 'lineup groups acts under the right night headings', info.items.length === nights.length &&
+      info.items.every((item, index) => item.heading === nights[index]));
+  }
+  if (file === 'tickets.html') check(mod, 'tickets contains exactly one form', info.forms === 1);
+  else check(mod, `${file} contains no form`, info.forms === 0);
+  for (const width of [375, 390, 1280]) {
+    await measure(width);
+    const [scroll, inner] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
+    check(mod, `${file} at ${width}px: scrollWidth ${scroll}, innerWidth ${inner}`, scroll <= inner && inner === width);
+  }
+  if (file === 'tickets.html') {
+    const beforeForm = page.requests.length;
+    await checkForm(page, mod);
+    check(mod, 'ticket submission makes no server request', !page.requests.slice(beforeForm).some(({ type }) =>
+      ['Document', 'Fetch', 'XHR', 'Ping', 'Other', 'WebSocket'].includes(type)));
+  }
+
+  await motion('reduce');
+  await loadPage(page, `${url}?reduced-motion`);
+  await delay(500);
+  const motionReduced = await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches &&
+    !document.getAnimations().some(animation => animation.playState === 'running'));
+  check(mod, `${file} has no sustained DOM animations with reduced motion`, motionReduced);
+
+  const external = page.requests.slice(beforePage).filter(({ request, type }) => /^(https?|wss?):/i.test(request.url) &&
     new URL(request.url).origin !== base && !['Font', 'Stylesheet'].includes(type));
-  check('no external requests beyond fonts and their stylesheets', external.length === 0, external.map(({ request }) => request.url).join(', '));
+  check(mod, `${file} makes no external requests beyond fonts and their stylesheets`, external.length === 0,
+    external.map(({ request }) => request.url).join(', '));
 }
 
 async function main() {
-  const { positionals, values } = parseArgs({ allowPositionals: true, options: { modules: { type: 'string' } } });
-  if (positionals.length > 1 || (values.modules !== undefined && values.modules.trim() !== '1')) {
-    throw new Error('usage: node check.js [folder] [--modules 1]');
-  }
-  const folder = path.resolve(positionals[0] || '.');
   const files = new Set(filesIn(folder));
-  const html = [...files].filter(file => /\.html?$/i.test(file));
-  const exactPages = check('exactly the five specified HTML files exist', html.length === Object.keys(pages).length &&
-    Object.keys(pages).every(file => html.includes(file) && fs.statSync(path.join(folder, file), { throwIfNoEntry: false })?.isFile()),
-  `found: ${html.join(', ') || 'none'}`);
-  const readmeName = [...files].find(file => /^readme\.md$/i.test(file));
-  const readme = readmeName ? fs.readFileSync(path.join(folder, readmeName), 'utf8') : '';
-  for (const label of ['Start', 'Test']) {
-    const match = readme.match(new RegExp('^\\s*[-*]?\\s*\\**' + label + ' command:?\\**\\s*`([^`\\n]+)`', 'im'));
-    check(`README documents the ${label} command`, Boolean(match?.[1].trim()) && !/^\s*(<|none\s*$)/i.test(match[1]));
+  const requestedPages = selected.map(mod => [mod, pageFiles[mod - 1]]);
+  const extras = [...files].filter(file => /\.html?$/i.test(file) && !pageFiles.includes(file));
+  check(selected[0], 'no extra HTML files', extras.length === 0, extras.join(', '));
+  const presentPages = requestedPages.filter(([mod, file]) => check(mod, `${file} exists`,
+    files.has(file) && fs.statSync(path.join(folder, file)).isFile()));
+
+  if (selected.includes(1)) {
+    const readmeName = [...files].find(file => /^readme\.md$/i.test(file));
+    const readme = readmeName ? fs.readFileSync(path.join(folder, readmeName), 'utf8') : '';
+    for (const label of ['Start', 'Test']) {
+      const match = readme.match(new RegExp('^\\s*[-*]?\\s*\\**' + label + ' command:?\\**\\s*`([^`\\n]+)`', 'im'));
+      check(1, `README documents the ${label} command`, Boolean(match?.[1].trim()) && !/^\s*(<|none\s*$)/i.test(match[1]));
+    }
+    const images = [...files].filter(file => /\.(avif|bmp|gif|ico|jpe?g|png|svgz?|tiff?|webp)$/i.test(file));
+    check(1, 'no image files', images.length === 0, images.join(', '));
   }
-  const images = [...files].filter(file => /\.(avif|bmp|gif|ico|jpe?g|png|svgz?|tiff?|webp)$/i.test(file));
-  check('no image files', images.length === 0, images.join(', '));
-  if (!exactPages) return;
+  if (!presentPages.length) return;
   const browser = findBrowser();
-  if (!check('Chrome or Edge available', Boolean(browser), 'set BROWSER to the executable')) return;
-  await withServer(folder, files, base => withPage(browser, page => checkPages(page, base)));
+  if (!browser) {
+    for (const [mod] of presentPages) check(mod, 'Chrome or Edge available', false, 'set BROWSER to the executable');
+    return;
+  }
+  await withServer(folder, files, base => withPage(browser, async page => {
+    for (const [mod, file] of presentPages) {
+      try {
+        await checkPage(page, base, mod, file);
+      } catch (error) {
+        check(mod, `${file} browser checks completed`, false, error.message);
+      }
+    }
+  }));
 }
 
-main().catch(error => check('gate completed', false, error.message)).finally(() => {
-  console.log(`TOTAL ${passed}/${total} checks passed (module 1)`);
-  process.exitCode = passed === total && total > 0 ? 0 : 1;
+main().catch(error => check(selected[0], 'gate completed', false, error.message)).finally(() => {
+  console.log('');
+  for (const mod of selected) {
+    const moduleResults = results.filter(result => result.mod === mod);
+    const passed = moduleResults.filter(result => result.ok).length;
+    const file = pageFiles[mod - 1];
+    console.log(`module ${mod} (${file}): ${passed}/${moduleResults.length} passed${passed === moduleResults.length && passed > 0 ? '' : '  <-- FAIL'}`);
+  }
+  const passed = results.filter(result => result.ok).length;
+  console.log(`TOTAL ${passed}/${results.length} checks passed (modules ${selected.join(',')})`);
+  process.exitCode = passed === results.length && passed > 0 ? 0 : 1;
 });
