@@ -208,7 +208,7 @@ async function withPage(exe, run) {
 
 function inspectPage() {
   const clean = text => text.trim().replace(/\s+/g, ' ');
-  const text = element => clean(element.innerText || '');
+  const text = element => clean(element.textContent || '');
   const headings = [...document.querySelectorAll('h2, h3, h4, h5, h6')];
   return {
     body: text(document.body),
