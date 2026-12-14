@@ -86,7 +86,8 @@ function loadStages(directory, id) {
   return Object.fromEntries(['perModule', 'batched'].map(key => {
     if (!Array.isArray(stages[key]) || !stages[key].length) throw new Error(`Missing ${key} stages for ${id}`);
     const plan = stages[key].map((entry, index) => {
-      const { stage = index + 1, modules, prompt } = entry ?? {};
+      const { stage = index + 1, modules: rawModules, prompt } = entry ?? {};
+      const modules = Array.isArray(rawModules) ? rawModules.map(m => typeof m === 'number' ? String(m) : m) : rawModules;
       if (!(Number.isSafeInteger(stage) && stage > 0) && !(typeof stage === 'string' && stage.trim())) {
         throw new Error(`Invalid ${key} stage number or name for ${id}`);
       }
