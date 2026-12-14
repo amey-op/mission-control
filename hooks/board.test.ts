@@ -48,13 +48,24 @@ const mk = (id: string, extra: Partial<Item> = {}): Item => ({
   ...extra,
 })
 
-test('Codex fallback uses the handoff status or an unavailable issue', () => {
+test('Coding tier fallback uses a blocked handoff or a matching unavailable prefix', () => {
   const handoff = parseHandoff('HANDOFF\nstatus: blocked\nsummary: could not start\nissues: none')
   const codex = mk('A', { tier: 'codex', handoff })
+  const done = { ...handoff, status: 'done' }
+
   expect(codexFallback(codex)).toBe(true)
   expect(codexFallback({ ...codex, tier: 'sonnet' })).toBe(false)
-  expect(codexFallback({ ...codex, handoff: { ...handoff, status: 'done', issues: 'Codex unavailable: usage limit' } })).toBe(true)
-  expect(codexFallback({ ...codex, handoff: { ...handoff, status: 'done' } })).toBe(false)
+  expect(codexFallback({ ...codex, handoff: { ...done, issues: 'codex unavailable: usage at 95%' } })).toBe(true)
+  expect(codexFallback({ ...codex, handoff: { ...done, issues: '  Codex Unavailable: usage limit  ' } })).toBe(true)
+  expect(codexFallback({ tier: 'agy', handoff: { ...done, issues: 'agy unavailable' } })).toBe(true)
+  expect(codexFallback({ ...codex, handoff: { ...done, issues: 'agy unavailable' } })).toBe(false)
+  expect(codexFallback({
+    ...codex,
+    handoff: { ...done, issues: 'none. Codex exitCode 0, status done, no codex unavailable. Brief file deleted.' },
+  })).toBe(false)
+  expect(codexFallback({ ...codex, handoff: { ...done, issues: 'Status done. Earlier issue: codex unavailable.' } })).toBe(false)
+  expect(codexFallback({ ...codex, handoff: { ...done, issues: 'not codex unavailable' } })).toBe(false)
+  expect(codexFallback({ ...codex, handoff: done })).toBe(false)
   expect(codexFallback(mk('B', { tier: 'codex' }))).toBe(false)
 })
 

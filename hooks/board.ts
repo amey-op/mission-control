@@ -278,7 +278,7 @@ type WorkerHandoff = Handoff & { status?: string }
 
 export function codexFallback(item: { tier: TierName; handoff?: WorkerHandoff }): boolean {
   return (item.tier === 'codex' || item.tier === 'agy') &&
-    (item.handoff?.status === 'blocked' || new RegExp(`${item.tier} unavailable`, 'i').test(item.handoff?.issues ?? ''))
+    (item.handoff?.status === 'blocked' || (item.handoff?.issues ?? '').trim().toLowerCase().startsWith(`${item.tier} unavailable`))
 }
 
 export function parseHandoff(answer: string): WorkerHandoff {
