@@ -1,0 +1,8 @@
+{
+  "perModule": [
+    { "stage": 1, "modules": [1], "prompt": "Read README.md. Build the whole site now." }
+  ],
+  "batched": [
+    { "stage": 1, "modules": [1], "prompt": "Read README.md. Build the whole site now." }
+  ]
+}

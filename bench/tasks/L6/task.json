@@ -1,0 +1,8 @@
+{
+  "id": "L6",
+  "size": "L",
+  "kind": "relative",
+  "type": "full app, staged",
+  "base": "scratch",
+  "prompt": "Read README.md. Build the whole site now."
+}
