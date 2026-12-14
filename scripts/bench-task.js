@@ -80,6 +80,30 @@ function loadTask(directory, id) {
   return task;
 }
 
+function loadStages(directory, id) {
+  const stages = readJson(path.join(directory, id, 'stages.json'), null);
+  if (stages === null) return null;
+  return Object.fromEntries(['perModule', 'batched'].map(key => {
+    if (!Array.isArray(stages[key]) || !stages[key].length) throw new Error(`Missing ${key} stages for ${id}`);
+    const plan = stages[key].map((entry, index) => {
+      const { stage = index + 1, modules, prompt } = entry ?? {};
+      if (!(Number.isSafeInteger(stage) && stage > 0) && !(typeof stage === 'string' && stage.trim())) {
+        throw new Error(`Invalid ${key} stage number or name for ${id}`);
+      }
+      if (!Array.isArray(modules) || !modules.length || modules.some(module =>
+        typeof module !== 'string' || !module.trim() || module.includes(',')) ||
+          typeof prompt !== 'string' || !prompt.trim()) {
+        throw new Error(`Invalid ${key} stage ${stage} for ${id}`);
+      }
+      return { stage, modules, prompt };
+    });
+    if (new Set(plan.map(entry => entry.stage)).size !== plan.length) {
+      throw new Error(`Duplicate ${key} stage for ${id}`);
+    }
+    return [key, plan];
+  }));
+}
+
 function rawRows(file) {
   const stat = fs.lstatSync(file, { throwIfNoEntry: false });
   if (!stat) return new Map();
@@ -90,10 +114,10 @@ function rawRows(file) {
   }));
 }
 
-function prepareRuns(config, task, repeat, model) {
+function prepareRuns(config, task, stages, repeat, model) {
   const existing = listRuns(config.runsDir);
   const scored = rawRows(config.rawFile);
-  const pending = existing.find(run => run.launch && !scored.has(run.run));
+  const pending = existing.find(run => run.launch && (!scored.has(run.run) || scored.get(run.run).stagesComplete === false));
   // App sessions outlive the launcher. Keep the current task reserved until all its runs are scored.
   if (pending) throw new Error(`Benchmark task ${pending.task} is still active (${pending.run} is unscored)`);
   const used = new Set(existing.filter(run => run.task === task.id).map(run => run.repeat));
@@ -109,6 +133,7 @@ function prepareRuns(config, task, repeat, model) {
       fs.mkdirSync(logs);
       const prompt = task.prompt.trimEnd() + '\n';
       fs.writeFileSync(path.join(logs, 'prompt.md'), prompt, { flag: 'wx' });
+      if (stages) writeJson(path.join(logs, 'stages.json'), arm === 'A' ? stages.perModule : stages.batched);
       const target = path.join(logs, 'launch.json');
       writeJson(target, { folder, prompt, arm, model, startedAt });
       manifests.push(target);
@@ -120,14 +145,38 @@ function prepareRuns(config, task, repeat, model) {
   return sandboxes.map(sandbox => sandbox.folder);
 }
 
+function updateStage(run, done) {
+  const plan = readJson(path.join(run.logs, 'stages.json'), null);
+  if (!plan) throw new Error(`No stage plan for ${run.run}`);
+  const file = path.join(run.logs, 'stages-log.json');
+  const log = readJson(file, []);
+  const current = log.at(-1);
+  const now = new Date().toISOString();
+  if (done) {
+    if (!current || current.endedAt) throw new Error(`No open stage for ${run.run}`);
+    current.endedAt = now;
+    writeJson(file, log);
+    return current;
+  }
+  if (current && !current.endedAt) throw new Error(`Stage ${current.stage} is still open for ${run.run}`);
+  const next = plan[log.length];
+  if (!next) throw new Error(`All stages are done for ${run.run}`);
+  log.push({ stage: next.stage, modules: next.modules, startedAt: now });
+  writeJson(file, log);
+  return next.prompt;
+}
+
 function collect(config, run, required) {
   const transcript = newestTranscript(config.projectsDir, run.folder);
   if (!transcript) {
     if (required) throw new Error(`No transcript for ${run.run}`);
     return { metrics: null, answer: '' };
   }
-  const workers = externalWorkers(run.folder, run.launch?.startedAt, config.workerLogs);
-  const result = summarizeTranscript(transcript, run.launch?.model, workers);
+  const plan = readJson(path.join(run.logs, 'stages.json'), null);
+  const stages = plan ? readJson(path.join(run.logs, 'stages-log.json'), []) : undefined;
+  const workers = stages ? {} : externalWorkers(run.folder, run.launch?.startedAt, config.workerLogs);
+  const result = summarizeTranscript(transcript, run.launch?.model, workers, stages,
+    windows => externalWorkers(run.folder, run.launch?.startedAt, config.workerLogs, windows));
   fs.mkdirSync(run.logs, { recursive: true });
   writeJson(path.join(run.logs, 'metrics.json'), result.metrics);
   return result;
@@ -136,11 +185,30 @@ function collect(config, run, required) {
 function score(config, run) {
   rawRows(config.rawFile);
   const task = loadTask(config.tasksDir, run.task);
+  const plan = readJson(path.join(run.logs, 'stages.json'), null);
+  const done = plan ? readJson(path.join(run.logs, 'stages-log.json'), []).filter(stage => stage.endedAt) : [];
+  if (plan && !done.length) throw new Error(`No completed stages for ${run.run}`);
   const { metrics, answer } = collect(config, run, false);
-  const checks = grade(task, path.join(config.tasksDir, run.task, 'hidden'), run.folder, answer);
+  const hidden = path.join(config.tasksDir, run.task, 'hidden');
+  const checksFile = path.join(run.logs, 'checks.json');
+  let checks;
+  let stageChecks;
+  if (plan) {
+    const previous = readJson(checksFile, null)?.stages ?? [];
+    const modules = new Set();
+    stageChecks = done.map(({ stage, modules: stageModules }, index) => {
+      for (const module of stageModules) modules.add(module);
+      if (index < done.length - 1 && previous[index]?.stage === stage) return previous[index];
+      const results = grade(task, hidden, run.folder, answer, [...modules]);
+      return { stage, modules: [...modules], pass: results.every(check => check.pass), checks: results };
+    });
+    checks = stageChecks.at(-1).checks;
+  } else {
+    checks = grade(task, hidden, run.folder, answer);
+  }
   fs.mkdirSync(run.logs, { recursive: true });
   writeFile(path.join(run.logs, 'answer.txt'), answer);
-  writeJson(path.join(run.logs, 'checks.json'), checks);
+  writeJson(checksFile, plan ? { checks, stages: stageChecks } : checks);
   const pass = checks.every(check => check.pass);
   const wallMs = metrics?.wallMs ?? null;
   const row = {
@@ -148,6 +216,7 @@ function score(config, run) {
     size: task.size, kind: task.kind, model: run.launch?.model ?? null,
     ...metrics, wallMs, minutes: wallMs === null ? null : wallMs / 60_000,
     tokens: metrics?.tokens ?? null, usd: metrics?.usd ?? null,
+    ...(plan && { stageChecks, stagesComplete: done.length === plan.length }),
     pass, status: pass ? 'passed' : 'failed', scoredAt: new Date().toISOString(),
   };
   fs.appendFileSync(config.rawFile, JSON.stringify(row) + '\n');
@@ -186,15 +255,19 @@ function main(args = process.argv.slice(2), overrides = {}) {
   const { values } = parseArgs({ args, options: {
     task: { type: 'string' }, repeat: { type: 'string' }, model: { type: 'string' },
     collect: { type: 'string' }, score: { type: 'string' }, status: { type: 'boolean' },
+    'next-stage': { type: 'string' }, 'stage-done': { type: 'string' },
     help: { type: 'boolean', short: 'h' },
   } });
   const usage = 'Usage: bench-task.js --task S1 [--repeat N] [--model MODEL]\n' +
     '       bench-task.js --collect RUN | --score RUN | --status [--task S1]\n' +
+    '       bench-task.js --next-stage RUN | --stage-done RUN\n' +
     'The lead model defaults to opus for all arms.';
   if (values.help) return usage;
-  const modes = [values.collect, values.score, values.status].filter(value => value !== undefined);
-  if (modes.length > 1 || (modes.length && (values.repeat !== undefined || values.model !== undefined)) ||
-      ((values.collect !== undefined || values.score !== undefined) && values.task !== undefined)) {
+  const runModes = [values.collect, values.score, values['next-stage'], values['stage-done']]
+    .filter(value => value !== undefined);
+  const modes = runModes.length + Number(values.status !== undefined);
+  if (modes > 1 || (modes && (values.repeat !== undefined || values.model !== undefined)) ||
+      (runModes.length && values.task !== undefined)) {
     throw new Error(usage);
   }
   if (values.task !== undefined && !taskPattern.test(values.task)) throw new Error(`Invalid task: ${values.task}`);
@@ -202,6 +275,10 @@ function main(args = process.argv.slice(2), overrides = {}) {
   if (values.collect !== undefined) return collect(config, runInfo(config.runsDir, values.collect), true).metrics;
   if (values.score !== undefined) {
     return withLock(config.runsDir, () => score(config, runInfo(config.runsDir, values.score)));
+  }
+  const stageRun = values['next-stage'] ?? values['stage-done'];
+  if (stageRun !== undefined) {
+    return withLock(config.runsDir, () => updateStage(runInfo(config.runsDir, stageRun), values['stage-done'] !== undefined));
   }
   if (!values.task) throw new Error(usage);
   const repeat = Number(values.repeat ?? '1');
@@ -211,7 +288,8 @@ function main(args = process.argv.slice(2), overrides = {}) {
   const model = values.model ?? 'opus';
   if (!model.trim()) throw new Error('--model expects a nonempty model name');
   const task = loadTask(config.tasksDir, values.task);
-  return withLock(config.runsDir, () => prepareRuns(config, task, repeat, model));
+  const stages = loadStages(config.tasksDir, task.id);
+  return withLock(config.runsDir, () => prepareRuns(config, task, stages, repeat, model));
 }
 
 if (require.main === module) {

@@ -53,9 +53,134 @@ function writeTranscript(config, folder, name, records, age = 0) {
 }
 
 function assistant(id, second, model, content, usage) {
-  return { type: 'assistant', timestamp: `2026-12-01T00:00:0${second}.000Z`,
+  return { type: 'assistant', timestamp: timestamp(second),
     message: { id, model, content, usage } };
 }
+
+const epoch = Date.UTC(2026, 11, 1);
+
+function timestamp(second) {
+  return new Date(epoch + second * 1000).toISOString();
+}
+
+function stagedFixture(t) {
+  t.mock.timers.enable({ apis: ['Date'], now: epoch });
+  const { config, run } = fixture(t, 'L5');
+  const task = path.join(config.tasksDir, 'L5');
+  const perModule = [
+    { stage: 1, modules: ['contacts'], prompt: 'Implement contacts.' },
+    { stage: 2, modules: ['invoices'], prompt: 'Implement invoices.' },
+  ];
+  const batched = [{ stage: 1, modules: ['contacts', 'invoices'], prompt: 'Implement contacts and invoices.' }];
+  fs.writeFileSync(path.join(task, 'stages.json'), JSON.stringify({ perModule, batched }));
+  fs.writeFileSync(path.join(task, 'hidden', 'check.js'), `
+const fs = require('node:fs');
+const [folder, flag, modules] = process.argv.slice(2);
+if (folder !== process.cwd() || flag !== '--modules' || !modules) process.exit(2);
+console.log(modules);
+process.exitCode = modules.split(',').every(module => fs.existsSync(module + '.txt')) ? 0 : 1;
+`);
+  const folders = run('--task', 'L5');
+  return { config, run, folders, perModule, batched, at: second => t.mock.timers.setTime(epoch + second * 1000) };
+}
+
+test('staged runs save the arm plan, enforce stage order, and score completed modules cumulatively', t => {
+  const { run, folders, perModule, batched, at } = stagedFixture(t);
+  const readBench = (folder, name) => JSON.parse(fs.readFileSync(path.join(folder, '.bench', name), 'utf8'));
+  const [folder] = folders;
+  const id = 'L5-A-r1';
+  assert.deepEqual(folders.map(dir => readBench(dir, 'stages.json')), [perModule, batched, batched]);
+  assert.throws(() => run('--stage-done', id), /No open stage/);
+  assert.equal(run('--next-stage', id), perModule[0].prompt);
+  assert.throws(() => run('--next-stage', id), /still open/);
+  assert.throws(() => run('--score', id), /No completed stages/);
+  assert.deepEqual(readBench(folder, 'stages-log.json'), [
+    { stage: 1, modules: ['contacts'], startedAt: timestamp(0) },
+  ]);
+
+  at(9);
+  assert.equal(run('--stage-done', id).endedAt, timestamp(9));
+  assert.throws(() => run('--stage-done', id), /No open stage/);
+  fs.writeFileSync(path.join(folder, 'contacts.txt'), 'done');
+  const partial = run('--score', id);
+  assert.equal(partial.pass, true);
+  assert.equal(partial.stagesComplete, false);
+  assert.match(partial.stageChecks[0].checks[0].output, /^contacts\s+Exit: 0$/);
+  assert.throws(() => run('--task', 'L5'), /L5-A-r1 is unscored/);
+
+  at(30);
+  assert.equal(run('--next-stage', id), perModule[1].prompt);
+  at(39);
+  run('--stage-done', id);
+  assert.throws(() => run('--next-stage', id), /All stages are done/);
+  const failed = run('--score', id);
+  assert.equal(failed.pass, false);
+  assert.equal(failed.stagesComplete, true);
+  assert.deepEqual(failed.stageChecks[0], partial.stageChecks[0]);
+  assert.deepEqual(failed.stageChecks[1].modules, ['contacts', 'invoices']);
+  assert.match(failed.stageChecks[1].checks[0].output, /^contacts,invoices\s+Exit: 1$/);
+  fs.writeFileSync(path.join(folder, 'invoices.txt'), 'done');
+  const passed = run('--score', id);
+  assert.equal(passed.pass, true);
+  assert.deepEqual(readBench(folder, 'checks.json').stages, passed.stageChecks);
+});
+
+test('collection splits one lead session and its worker events into two active windows', t => {
+  const { config, run, folders: [folder], at } = stagedFixture(t);
+  const id = 'L5-A-r1';
+  run('--next-stage', id);
+  at(9);
+  run('--stage-done', id);
+  at(30);
+  run('--next-stage', id);
+  const opus = 'claude-opus-5-5';
+  const sonnet = 'claude-sonnet-5-5';
+  const sample = (id, second, model, tokens) => assistant(id, second, model, [], { input_tokens: tokens });
+  writeTranscript(config, folder, 'lead', [
+    sample('before', -1, opus, 99), sample('first', 2, opus, 10), sample('gap', 15, opus, 99),
+    sample('second', 31, opus, 20), { type: 'progress', timestamp: timestamp(34) },
+  ]);
+  writeTranscript(config, folder, 'lead/subagents/worker', [
+    sample('first', 2, opus, 10), sample('one', 6, sonnet, 4), sample('one', 7, sonnet, 5),
+    sample('gap-worker', 16, sonnet, 99), sample('two', 32, sonnet, 8),
+  ]);
+  writeJsonl(path.join(config.workerLogs.codexSessionsDir, 'external.jsonl'), [
+    { type: 'session_meta', timestamp: timestamp(31), payload: { cwd: folder, source: 'exec' } },
+    { type: 'token_usage_record', timestamp: timestamp(36), payload: { thread_token_usage: { total_tokens: 3 } } },
+  ]);
+  const open = run('--collect', id);
+  assert.equal(open.stages[1].endedAt, undefined);
+  assert.equal(open.stages[1].wallMs, 6000);
+
+  at(39);
+  run('--stage-done', id);
+  writeTranscript(config, folder, 'lead/subagents/late', [sample('late', 40, sonnet, 99)]);
+  const metrics = run('--collect', id);
+  assert.deepEqual(metrics.stages.map(stage => ({
+    stage: stage.stage, lead: stage.lead.tokens, workers: stage.workers.tokens,
+    tokens: stage.total.tokens, wallMs: stage.wallMs,
+  })), [
+    { stage: 1, lead: 10, workers: 5, tokens: 15, wallMs: 7000 },
+    { stage: 2, lead: 20, workers: 11, tokens: 31, wallMs: 6000 },
+  ]);
+  for (const stage of metrics.stages) {
+    assert.equal(stage.total.usd, stage.lead.usd + stage.workers.usd);
+  }
+  assert.equal(metrics.stages[1].workers.byTier.codex.tokens, 3);
+  assert.equal(metrics.total.tokens, 46);
+  assert.equal(metrics.total.usd, metrics.stages[0].total.usd + metrics.stages[1].total.usd);
+  assert.equal(metrics.wallMs, 13_000);
+  assert.equal(metrics.turns, 2);
+  const persisted = JSON.parse(fs.readFileSync(path.join(folder, '.bench', 'metrics.json'), 'utf8'));
+  assert.deepEqual(persisted.stages, JSON.parse(JSON.stringify(metrics.stages)));
+  fs.writeFileSync(path.join(folder, 'contacts.txt'), 'done');
+  fs.writeFileSync(path.join(folder, 'invoices.txt'), 'done');
+  const scored = run('--score', id);
+  assert.deepEqual(scored.stages, metrics.stages);
+  assert.deepEqual(scored.stageChecks.map(({ modules, pass }) => [modules, pass]), [
+    [['contacts'], true], [['contacts', 'invoices'], true],
+  ]);
+});
 
 test('launch reserves one fresh repeat for all arms and refuses a competing task', t => {
   const { config, run } = fixture(t);

@@ -85,9 +85,34 @@ function summarizeUsage(messages) {
   return { byModel, tokens, usd: tokens ? usd : null };
 }
 
-function summarizeTranscript(transcript, fallbackModel = 'unknown', externalByTier = {}) {
+function usageMetrics(messages, externalByTier) {
+  const lead = summarizeUsage(messages.filter(message => message.lead));
+  const workerMessages = new Map();
+  for (const message of messages.filter(message => !message.lead)) {
+    const tier = /^(?:claude-)?(opus|sonnet|haiku)(?:-|$)/.exec(message.model)?.[1] ?? 'claude';
+    if (!workerMessages.has(tier)) workerMessages.set(tier, []);
+    workerMessages.get(tier).push(message);
+  }
+  const claudeByTier = Object.fromEntries([...workerMessages].map(([tier, group]) => [tier, summarizeUsage(group)]));
+  const workers = { byTier: { ...claudeByTier, ...externalByTier } };
+  const meteredClaude = [lead, ...Object.values(claudeByTier)].filter(usage => usage.tokens > 0);
+  const tokens = Object.values(workers.byTier).reduce((sum, usage) => sum + (usage.tokens ?? 0), lead.tokens);
+  const usd = meteredClaude.length && meteredClaude.every(usage => usage.usd !== null) ?
+    meteredClaude.reduce((sum, usage) => sum + usage.usd, 0) : null;
+  return { lead, workers, total: { tokens, usd } };
+}
+
+function stageIndex(windows, time) {
+  return windows.findLastIndex(({ start, end }) => start <= time && time <= end);
+}
+
+function summarizeTranscript(transcript, fallbackModel = 'unknown', externalByTier = {}, stages, stageWorkers) {
   const session = transcript.file.slice(0, -'.jsonl'.length);
   const files = [transcript.file, ...transcripts(path.join(session, 'subagents'))];
+  const windows = stages?.map(({ startedAt, endedAt }) => ({
+    start: Date.parse(startedAt), end: endedAt ? Date.parse(endedAt) : Infinity,
+    last: -Infinity,
+  }));
   const usageByMessage = new Map();
   const mainMessages = new Set();
   const toolCalls = new Map();
@@ -99,8 +124,13 @@ function summarizeTranscript(transcript, fallbackModel = 'unknown', externalByTi
   for (const file of files) {
     const isMain = file === transcript.file;
     for (const [record, lineNumber] of jsonLines(file)) {
+      const time = Date.parse(record?.timestamp);
+      const index = windows ? stageIndex(windows, time) : -1;
+      if (windows) {
+        if (index < 0) continue;
+        windows[index].last = Math.max(windows[index].last, time);
+      }
       if (!record?.message || !['assistant', 'user'].includes(record.type)) continue;
-      const time = Date.parse(record.timestamp);
       if (isMain && Number.isFinite(time)) {
         first = Math.min(first, time);
         last = Math.max(last, time);
@@ -111,7 +141,7 @@ function summarizeTranscript(transcript, fallbackModel = 'unknown', externalByTi
       if (isMain && message.model !== '<synthetic>') mainMessages.add(id);
       if (message.usage && message.model !== '<synthetic>' && (isMain || !usageByMessage.get(id)?.lead)) {
         const lead = mainMessages.has(id);
-        usageByMessage.set(id, { lead, model: message.model || (lead ? fallbackModel : 'unknown'), usage: message.usage });
+        usageByMessage.set(id, { lead, model: message.model || (lead ? fallbackModel : 'unknown'), usage: message.usage, index });
       }
       const blocks = Array.isArray(message.content) ? message.content : [];
       const text = blocks.filter(block => block.type === 'text').map(block => block.text).join('\n');
@@ -127,28 +157,35 @@ function summarizeTranscript(transcript, fallbackModel = 'unknown', externalByTi
   }
 
   const messages = [...usageByMessage.values()];
-  const lead = summarizeUsage(messages.filter(message => message.lead));
-  const workerMessages = new Map();
-  for (const message of messages.filter(message => !message.lead)) {
-    const tier = /^(?:claude-)?(opus|sonnet|haiku)(?:-|$)/.exec(message.model)?.[1] ?? 'claude';
-    if (!workerMessages.has(tier)) workerMessages.set(tier, []);
-    workerMessages.get(tier).push(message);
+  let stageMetrics;
+  let wallMs = Number.isFinite(first) ? last - first : null;
+  if (windows) {
+    const external = stageWorkers(windows);
+    stageMetrics = stages.map((stage, index) => {
+      const window = windows[index];
+      const { byTier, last } = external[index];
+      const group = messages.filter(message => message.index === index);
+      const { lead, workers, total } = usageMetrics(group, byTier);
+      const workerUsd = summarizeUsage(group.filter(message => !message.lead)).usd;
+      return { ...stage, lead, workers: { ...workers, tokens: total.tokens - lead.tokens, usd: workerUsd },
+        total, wallMs: Math.max(0, Math.max(window.last, last) - window.start) };
+    });
+    externalByTier = mergeExternalTiers(external);
+    wallMs = stageMetrics.reduce((sum, stage) => sum + stage.wallMs, 0);
   }
-  const claudeByTier = Object.fromEntries([...workerMessages].map(([tier, group]) => [tier, summarizeUsage(group)]));
-  const workers = { byTier: { ...claudeByTier, ...externalByTier } };
-  const meteredClaude = [lead, ...Object.values(claudeByTier)].filter(usage => usage.tokens > 0);
-  const tokens = Object.values(workers.byTier).reduce((sum, usage) => sum + (usage.tokens ?? 0), lead.tokens);
-  const usd = meteredClaude.length && meteredClaude.every(usage => usage.usd !== null) ?
-    meteredClaude.reduce((sum, usage) => sum + usage.usd, 0) : null;
-  const total = { tokens, usd };
+  const { lead, workers, total } = usageMetrics(messages, externalByTier);
+  if (stageMetrics) {
+    total.tokens = stageMetrics.reduce((sum, stage) => sum + stage.total.tokens, 0);
+    if (total.usd !== null) total.usd = stageMetrics.reduce((sum, stage) => sum + (stage.total.usd ?? 0), 0);
+  }
   const { byModel } = summarizeUsage(messages);
 
   const dispatch = 'mcp__mission-control__dispatch';
   const tools = [...toolCalls.values()];
   return { answer: answerParts.join('\n'), metrics: {
     transcript: path.basename(transcript.file), transcriptMtimeMs: transcript.mtimeMs,
-    lead, workers, total, byModel, tokens, usd,
-    wallMs: Number.isFinite(first) ? last - first : null,
+    lead, workers, total, byModel, tokens: total.tokens, usd: total.usd,
+    ...(stageMetrics && { stages: stageMetrics }), wallMs,
     turns: mainMessages.size,
     workerCalls: tools.filter(name => /^(Agent|Task|Worker|spawn_agent)$/i.test(name) || name === dispatch).length,
     missionControlDispatch: tools.includes(dispatch),
@@ -181,11 +218,14 @@ function codexUsage(root, folder, since) {
     const [meta] = rows.next().value ?? [];
     if (meta?.type !== 'session_meta') continue;
     const { cwd, source, originator, id, timestamp } = meta.payload ?? {};
+    let time = Date.parse(timestamp ?? meta.timestamp);
     if (typeof cwd !== 'string' || path.relative(folder, cwd) || (source !== 'exec' && originator !== 'codex_exec') ||
-        Date.parse(timestamp ?? meta.timestamp) < since) continue;
+        time < since) continue;
     let tokens = null;
     let prompt;
     for (const [record] of rows) {
+      const eventTime = Date.parse(record?.timestamp);
+      if (Number.isFinite(eventTime) && !(time >= eventTime)) time = eventTime;
       if (record?.type === 'event_msg' && record.payload?.type === 'user_message') {
         prompt ??= record.payload.message;
       }
@@ -195,7 +235,7 @@ function codexUsage(root, folder, since) {
       tokens = externalTokens(usage) ?? tokens;
     }
     if (typeof prompt === 'string' && !prompt.trimEnd().endsWith(workerBriefRule)) continue;
-    sessions.set(id || file, tokens);
+    sessions.set(id || file, { tokens, time: Number.isFinite(time) ? time : fs.statSync(file).mtimeMs });
   }
   return [...sessions.values()];
 }
@@ -218,47 +258,78 @@ function agyUsage(root, folder, since, briefs) {
       (matchesWorkdir || briefs.some(brief => prompt.startsWith(brief)));
     if (!matchesBrief && !(truncated && briefs.some(brief => brief.startsWith(prompt)))) continue;
     const steps = new Map();
+    let time = Date.parse(input.created_at);
     for (const [record, line] of rows) {
+      const eventTime = Date.parse(record?.created_at ?? record?.timestamp);
+      if (Number.isFinite(eventTime) && !(time >= eventTime)) time = eventTime;
       if (record?.type !== 'PLANNER_RESPONSE') continue;
       const tokens = externalTokens(record);
       if (tokens !== null) steps.set(record.step_index ?? -line, tokens);
     }
-    sessions.push(steps.size ? [...steps.values()].reduce((sum, tokens) => sum + tokens, 0) : null);
+    sessions.push({ tokens: steps.size ? [...steps.values()].reduce((sum, tokens) => sum + tokens, 0) : null,
+      time: Number.isFinite(time) ? time : stat.mtimeMs });
   }
   return sessions;
+}
+
+function externalSummary(runs, tokens, unmeteredRuns) {
+  return { runs, tokens, usd: null, status: 'external, not priced', unmeteredRuns };
+}
+
+function mergeExternalTiers(stages) {
+  const totals = {};
+  for (const { byTier } of stages) {
+    for (const [tier, usage] of Object.entries(byTier)) {
+      const total = totals[tier] ??= externalSummary(0, null, 0);
+      total.runs += usage.runs;
+      total.unmeteredRuns += usage.unmeteredRuns;
+      if (usage.tokens !== null) total.tokens = (total.tokens ?? 0) + usage.tokens;
+    }
+  }
+  return totals;
 }
 
 function externalWorkers(folder, startedAt, {
   tmpDir = os.tmpdir(),
   codexSessionsDir = path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'sessions'),
   agyBrainDir = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain'),
-} = {}) {
+} = {}, windows) {
+  if (windows && !windows.length) return [];
   const start = Date.parse(startedAt);
   const since = Number.isFinite(start) ? start : -Infinity;
   const suffix = `-${createHash('sha256').update(path.resolve(folder)).digest('hex').slice(0, 16)}.json`;
-  const byTier = {};
+  const buckets = (windows ?? [{}]).map(() => ({ byTier: {}, last: -Infinity }));
+  const bucketIndex = time => windows ? stageIndex(windows, time) : 0;
   for (const tier of ['codex', 'agy']) {
     const statusDir = path.join(tmpDir, `mc-${tier}`);
     const statusFiles = entries(statusDir).filter(entry => entry.isFile() && entry.name.endsWith(suffix))
       .map(entry => path.join(statusDir, entry.name))
-      .filter(file => fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs >= since);
-    const reports = statusFiles.map(file => readJson(file, null));
-    const briefs = tier === 'agy' ? statusFiles.map(file => file.slice(0, -5) + '.md')
+      .map(file => ({ file, time: fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs }))
+      .filter(({ time }) => time >= since);
+    const reports = statusFiles.map(({ file, time }) => {
+      const report = readJson(file, null);
+      return { time, tokens: externalTokens(report?.tokens) ?? externalTokens(report?.usage) };
+    });
+    const briefs = tier === 'agy' ? statusFiles.map(({ file }) => file.slice(0, -5) + '.md')
       .filter(file => fs.statSync(file, { throwIfNoEntry: false })?.isFile())
       .map(file => fs.readFileSync(file, 'utf8').trim()).filter(Boolean) : [];
     const native = tier === 'codex' ? codexUsage(codexSessionsDir, folder, since) :
       agyUsage(agyBrainDir, folder, since, briefs);
-    const runs = Math.max(native.length, reports.length);
-    if (!runs) continue;
-    const nativeCounts = native.filter(Number.isFinite);
-    const reportCounts = reports.map(report => externalTokens(report?.tokens) ?? externalTokens(report?.usage))
-      .filter(Number.isFinite);
-    // Both sources can describe the same launches. Use the more complete token record.
-    const counts = nativeCounts.length >= reportCounts.length ? nativeCounts : reportCounts;
-    byTier[tier] = { runs, tokens: counts.length ? counts.reduce((sum, tokens) => sum + tokens, 0) : null,
-      usd: null, status: 'external, not priced', unmeteredRuns: runs - counts.length };
+    for (const [index, bucket] of buckets.entries()) {
+      const nativeRuns = native.filter(({ time }) => bucketIndex(time) === index);
+      const reportRuns = reports.filter(({ time }) => bucketIndex(time) === index);
+      const runs = Math.max(nativeRuns.length, reportRuns.length);
+      if (!runs) continue;
+      for (const { time } of [...nativeRuns, ...reportRuns]) bucket.last = Math.max(bucket.last, time);
+      const nativeCounts = nativeRuns.map(({ tokens }) => tokens).filter(Number.isFinite);
+      const reportCounts = reportRuns.map(({ tokens }) => tokens).filter(Number.isFinite);
+      // Both sources can describe the same launches. Use the more complete token record.
+      const counts = nativeCounts.length >= reportCounts.length ? nativeCounts : reportCounts;
+      bucket.byTier[tier] = externalSummary(runs,
+        counts.length ? counts.reduce((sum, tokens) => sum + tokens, 0) : null, runs - counts.length);
+    }
   }
-  return byTier;
+  return windows ? buckets : buckets[0].byTier;
 }
 
 function readJson(file, fallback) {
@@ -329,8 +400,9 @@ function runCheck(name, command, args, folder, shell = false) {
       .filter(Boolean).join('\n') };
 }
 
-function grade(task, source, folder, answer) {
+function grade(task, source, folder, answer, modules) {
   const files = entries(source).map(entry => entry.name);
+  if (modules && !files.includes('check.js')) throw new Error(`No hidden check.js for staged task ${task.id}`);
   if (!files.includes('check.js') && !files.includes('facts.json')) throw new Error(`No hidden check for ${task.id}`);
   const hidden = path.join(folder, 'hidden');
   fs.mkdirSync(hidden, { recursive: true });
@@ -349,7 +421,9 @@ function grade(task, source, folder, answer) {
   }
   const results = [];
   if (files.includes('check.js')) {
-    results.push(runCheck('Hidden check', process.execPath, [path.join(hidden, 'check.js'), folder], folder));
+    const args = [path.join(hidden, 'check.js'), folder];
+    if (modules) args.push('--modules', modules.join(','));
+    results.push(runCheck('Hidden check', process.execPath, args, folder));
   } else {
     const failures = checkFacts(readJson(path.join(hidden, 'facts.json')), folder, answer);
     results.push({ name: 'Hidden facts', pass: !failures.length, output: failures.join('\n') || 'All facts passed' });
