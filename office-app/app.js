@@ -183,10 +183,11 @@
   var pick = $('chatpick');
 
   function chatLabel(c) {
+    var title = String(c.title || '').trim();
     var goal = String(c.goal || '').trim();
     var folder = String(c.cwd || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || c.sessionId;
     var d = new Date(Number(c.updatedAt) || 0);
-    return (goal || folder) + ' · ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+    return (title || goal || folder) + ' · ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
   }
   function renderPicker(chats, id) {
     $('chatpicker').hidden = !chats.length;

@@ -69,6 +69,23 @@ type FinishedRun = BridgeLedgerRun & { runId: string; turns: number }
 type TranscriptHandoffs = BridgeRoleHandoffs & { workers: Record<string, { owner: string; summary: string; at: number }> }
 const safeId = /^[\w-]+$/
 
+async function readChatTitle(fs: BridgeFs, root: string, cwd: string, chat: string): Promise<string | undefined> {
+  const raw = await fs.read(`${root}/${projectFolder(cwd)}/${chat}.jsonl`)
+  if (!raw) return
+  for (let end = raw.length; end > 0;) {
+    const start = raw.lastIndexOf('\n', end - 1) + 1
+    const line = raw.slice(start, end)
+    end = start - 1
+    if (!line.includes('"custom-title"')) continue
+    try {
+      const row = JSON.parse(line)
+      if (row?.type === 'custom-title' && row.sessionId === chat && typeof row.customTitle === 'string') return row.customTitle
+    } catch {
+      // The transcript may end in a partial line.
+    }
+  }
+}
+
 function lastAnswer(raw: string | null, since: number, marker?: RegExp) {
   const lines = (raw ?? '').trimEnd().split('\n')
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -211,7 +228,8 @@ export async function officeTick(h: OfficeBridgeHost) {
       memos: (((await h.store.get('memos')) as { from: string; to: string; text: string; at: number }[] | undefined) ?? []).slice(-20),
     }
     const run = board !== null || ship !== null ? await officeRun(h, sessionId, board, ship, at) : null
-    const key = JSON.stringify({ input, run })
+    const title = run && chat ? await readChatTitle(fs, `${home}/.claude/projects`, cwd, chat) : undefined
+    const key = JSON.stringify({ input, run, title })
     const officeKey = 'officeKey:' + sessionId
     // only a chat with a board or a /ship run writes, so idle chats do not blank the app
     if (run && (await h.store.get(officeKey)) !== key) {
@@ -226,7 +244,7 @@ export async function officeTick(h: OfficeBridgeHost) {
       }
       await writeState(stateFs, dir, { at, ...input, ...run })
       try {
-        await writeChatState(stateFs, dir, chat, cwd, { at, ...input, ...run })
+        await writeChatState(stateFs, dir, chat, cwd, { at, ...input, ...run, title })
         await h.store.set(officeKey, key)
       } catch (err) {
         // per-chat file is extra; state.json above is the fallback. Keep the reason where it can be read.

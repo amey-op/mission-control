@@ -89,13 +89,17 @@ test('there is one Reviewer for every reviewer; done or chat-owned items add nob
   expect(q.filter(x => x.role === 'reviewer').length).toBe(1)
 })
 
-test('a worker is one person through doing, review and rework, waiting in review', () => {
+test('a worker is one person through doing, review and rework, and only reworks while doing', () => {
   const doing = mk('A', { role: 'writer', owner: 'w1', ownerKind: 'agent' })
   const review = { ...doing, status: 'review' as const, reviewerAgent: 'r1' }
   const rework = { ...doing, rework: 1, owner: 'w2' }
-  const [a, b, c] = [doing, review, rework].map(it => buildPeople({ items: [it] }).find(x => x.role === 'writer'))
-  expect([a?.id, b?.id, c?.id]).toEqual(['worker:A', 'worker:A', 'worker:A'])
+  const reviewedAgain = { ...review, rework: 1 }
+  const done = { ...rework, status: 'done' as const }
+  const [a, b, c, d, e] = [doing, review, rework, reviewedAgain, done]
+    .map(it => buildPeople({ items: [it], accepted: ['A'] }).find(x => x.role === 'writer'))
+  expect([a?.id, b?.id, c?.id, d?.id, e?.id]).toEqual(Array(5).fill('worker:A'))
   expect([a?.waiting, b?.waiting, c?.waiting]).toEqual([undefined, true, undefined])
+  expect([a?.reworking, b?.reworking, c?.reworking, d?.reworking, e?.reworking]).toEqual([undefined, undefined, true, undefined, undefined])
   expect(b?.activity).toBe('idle')
   expect(c?.agentId).toBe('w2')
   expect(buildPeople({ items: [{ ...doing, status: 'done' }] }).length).toBe(1)
@@ -148,9 +152,16 @@ test('a rework spawn is matched to its item, but an unrelated agent stays a visi
     { id: 'new', type: 'mission-control:worker-sonnet', description: 'U3: Per-chat ledger data', status: 'running' },
     { id: 'gp', type: 'general-purpose', description: 'U3: something else', status: 'running' },
   ]
-  const p = buildPeople({ items: [mk('U3', { status: 'todo', rework: 1, owner: 'old', ownerKind: 'agent' })], agents })
-  expect(p.find(x => x.agentId === 'new')?.id).toBe('worker:U3')
+  const queued = mk('U3', { status: 'todo', rework: 1, owner: 'old', ownerKind: 'agent' })
+  const p = buildPeople({ items: [queued], agents })
+  const dispatched = p.find(x => x.agentId === 'new')
+  expect(dispatched?.id).toBe('worker:U3')
+  expect(dispatched?.reworking).toBeUndefined()
   expect(p.find(x => x.agentId === 'gp')?.id).toBe('agent:gp')
+  const doing = buildPeople({ items: [{ ...queued, status: 'doing', owner: 'new' }], agents })
+  const working = doing.find(x => x.agentId === 'new')
+  expect(working?.id).toBe(dispatched?.id)
+  expect(working?.reworking).toBe(true)
 })
 
 test('the plugin reviewer agent type is folded into Reviewer', () => {

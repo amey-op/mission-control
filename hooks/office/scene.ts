@@ -240,7 +240,12 @@ function sceneItems(seats: readonly Seat[], tracks: readonly Track[], clock: num
     let markup = seatSvg(quiet, st.x, st.y, clock, i * 1.7)
     // someone still walking appears here, at the right depth (behind the desk, in front of the chair back), once their walk ends
     markup = afterWalk(seat.id, tracks, clock, markup)
-    const chair = st.seat ? PLACED_BY_ID.get(st.seat) : undefined
+    let chair = st.seat ? PLACED_BY_ID.get(st.seat) : undefined
+    if (!chair && st.seat && st.kind === 'break') {
+      const base = PLACED_BY_ID.get('break.chair.0') as Placed
+      chair = { ...base, id: st.seat, x: st.x - base.w / 2, y: st.y - 14 }
+      add(bottomOf(chair), draw(chair))
+    }
     // at a cubicle the worker faces the screen, back to us, so the chair back is drawn over them
     add(chair ? bottomOf(chair) + (seat.frame === 'back' ? -0.25 : 0.25) : st.y, markup)
   })
