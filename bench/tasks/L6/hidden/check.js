@@ -223,7 +223,7 @@ function inspectPage() {
     items: [...document.querySelectorAll('[data-item]')].map(item => ({
       text: text(item),
       heading: headings.findLast(heading => /^Night [123]$/.test(text(heading)) &&
-        (heading.compareDocumentPosition(item) & Node.DOCUMENT_POSITION_FOLLOWING))?.innerText.trim(),
+        (heading.compareDocumentPosition(item) & Node.DOCUMENT_POSITION_FOLLOWING))&& text(headings.findLast(heading => /^Night [123]$/.test(text(heading)) && (heading.compareDocumentPosition(item) & Node.DOCUMENT_POSITION_FOLLOWING))),
     })),
     forms: document.forms.length,
   };
@@ -245,7 +245,7 @@ async function checkForm(page, mod) {
     const email = control('Email', field => field.matches('input[type=email]'));
     const message = control('Message', field => field.matches('textarea, input[type=text]'));
     const tier = control('Tier', field => field.matches('select'));
-    const submit = inputs.find(field => field.type === 'submit' && (field.innerText || field.value).trim() === 'Send enquiry');
+    const submit = inputs.find(field => field.type === 'submit' && (field.textContent || field.value).trim() === 'Send enquiry');
     if (!name || !email || !message || !tier || !submit) return { labels: false };
 
     const selectOptions = [...tier.options].map(option => option.text.trim());
@@ -274,7 +274,7 @@ async function checkForm(page, mod) {
   check(mod, 'ticket form has four labelled fields, the tier options and a submit button', result.labels && result.options);
   check(mod, 'ticket form rejects missing fields and malformed email', result.required && result.rejectsEmpty && result.rejectsMalformed);
   await delay(150);
-  const confirmed = await page.evaluate(() => document.body.innerText.includes('Enquiry validated.'));
+  const confirmed = await page.evaluate(() => document.body.textContent.includes('Enquiry validated.'));
   check(mod, 'valid ticket enquiry stays on the page and shows confirmation', result.staysLocal && confirmed);
 }
 
