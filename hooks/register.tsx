@@ -8,7 +8,7 @@ import type { Budget, LaterItem, Reading } from './budget'
 import { reviewPhase } from './shipfinish'
 import { officeTick, type OfficeBridgeHost } from './officebridge'
 import { ensureRoles, refreshAgents, registerRoles, type AgentRefreshHost, type RoleSetupHost } from './rolesetup'
-import { dispatchCommand, finishShipCritic, loadBudget, proposePlanCommand, reviewCommand, saveBudget, shipBudgetPrompt, shipChecksCommand, shipStartCommand, shipWorkerReview, type ShipCommandHost, type ShipPlanRun } from './shipcmd'
+import { dispatchCommand, effectiveCodingOrder, finishShipCritic, loadBudget, proposePlanCommand, reviewCommand, saveBudget, shipBudgetPrompt, shipChecksCommand, shipStartCommand, shipWorkerReview, type ShipCommandHost, type ShipPlanRun } from './shipcmd'
 import { ledgerUsage, renderUsageTab, type UsageTabHost } from './usagetab'
 import type { Advice, CodingTier, AgentRow, Rules, Board, BoardView, BrowserEvent, LedgerTask, Now, OfficeCall, BreakerState, OfficeFloor, OfficeSel, Shared, SkillRow, Tab, Todo } from '../types'
 import { orchText, applyAgentDone, codexFallback, planTable, replayEvents, DEFAULT_CODING_ORDER, parseCodingOrder, codingOrderLine } from './board'
@@ -65,6 +65,7 @@ const rulesAtom = atom({ plugin: 'mission-control', key: 'rules' } as const, { g
 
 const MAX_PARALLEL = 4
 const HEAVY_AT_TOOLS = 25
+const FILE_EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 const PINNED = ['project-memory', 'commit'] as const
 const AGENT_TYPES = ['Explore', 'general-purpose', 'Plan'] as const
 
@@ -452,6 +453,11 @@ export const register: Register = on => {
       }
     }
 
+    // Orchestrate is binding: the lead plans, dispatches and reviews; only workers edit files.
+    if (isMain && FILE_EDIT_TOOLS.has(tool) && (await read(engine, orchestrateAtom))) {
+      return { deny: 'Mission Control orchestrate mode is on: the lead does not edit files. Put this change in a plan item (mcp__mission-control__propose_plan) and dispatch it to a worker. Turn Orchestrate off to edit directly.' }
+    }
+
     // a worker the breaker stopped gets no more tool calls
     if (!isMain && e.agentId !== undefined && (await read(engine, breakerAtom)).acted[e.agentId] === 'stop') {
       return { deny: 'Mission Control stopped this worker (circuit breaker). Stop and reply with a HANDOFF block saying what you tried.' }
@@ -600,9 +606,10 @@ export const register: Register = on => {
     const extra: { id: string; text: string; scope: 'session' }[] = []
     if (await read(engine, planOnAtom)) extra.push({ id: 'mission-control:plan', text: PLAN_TEXT, scope: 'session' })
     if (await read(engine, orchestrateAtom)) {
-      const budgetLine = await budgetProtocolLine(host(engine))
+      const h = host(engine)
+      const budgetLine = await budgetProtocolLine(h)
       extra.push({ id: 'mission-control:orchestrate', text: orchText(await read(engine, rulesAtom)) + `
-${codingOrderLine(await read(engine, codingOrderAtom), engine.plugin.root)}` + (budgetLine ? `
+${codingOrderLine(await effectiveCodingOrder(h), engine.plugin.root)}` + (budgetLine ? `
 ${budgetLine}` : ''), scope: 'session' })
     }
     return extra.length === 0 ? r : { ...r, sections: [...r.sections, ...extra] }

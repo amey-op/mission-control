@@ -1,9 +1,10 @@
 import type { Board, BoardView, Item, ShipRun, TierName } from '../types'
-import { MAX_PARALLEL_WORKERS, REWORK_CAP, canStart, escalateTier, nextRunnable, normalizeItems, parseProjectConfig, validatePlan, parseCodingOrder } from './board'
+import { MAX_PARALLEL_WORKERS, REWORK_CAP, canStart, escalateTier, nextRunnable, normalizeItems, parseProjectConfig, validatePlan, parseCodingOrder, tierGate, tierRefusal, type ProjectConfig } from './board'
 import type { Budget, LaterItem } from './budget'
+import { readCodexUsage, type CodexUsage } from './codexusage'
 import { parseCritic, reworkNotes, routeReview } from './critic'
 import { budgetAllowsAuto, dispatchWithBudget, fileUsageSink, maybeWake, runIdFor, resetWake, runBudgetCommand, scheduleAutoApprove, setItem, type BudgetCells, type OrchHost } from './orch'
-import { openPane, setOrchestrate, type Cell, type Host, type KeyValueStore } from './shared'
+import { homeOf, openPane, setOrchestrate, type Cell, type Host, type KeyValueStore } from './shared'
 import { autoApprove, dispatchDenied, estimateUsd, nextPhase, shipReport, shipSkillText, stopShip, typedShip, type ShipPhase } from './ship'
 import { checksResult, finishEvent } from './shipfinish'
 import { runSummary } from './usage'
@@ -20,6 +21,20 @@ export type ShipCommandHost = OrchHost & BudgetStoreHost & {
   budgetState: Pick<BudgetCells, 'budget' | 'later'>
   budgetFor: Cell<string>
   fs: Host['fs'] & { exists: (path: string) => Promise<boolean> }
+}
+
+async function readChatConfig(h: ShipCommandHost, folder?: string): Promise<ProjectConfig> {
+  try {
+    const cwd = (folder ?? String(await h.session.cwd())).replace(/\\/g, '/').replace(/\/+$/, '')
+    return parseProjectConfig(String(await h.fs.read(`${cwd}/.mission-control.json`)))
+  } catch {
+    return {}
+  }
+}
+
+export async function effectiveCodingOrder(h: ShipCommandHost, config?: ProjectConfig) {
+  const project = config ?? await readChatConfig(h)
+  return parseCodingOrder(project.codingOrder ?? await h.st.codingOrder?.get())
 }
 
 /** The budget and later queue live in the store per project folder; the atoms hold the current project's copy. */
@@ -124,6 +139,22 @@ export async function shipBudgetPrompt(h: ShipCommandHost, e: {
   }
 }
 
+async function codingUsagePct(h: ShipCommandHost, tier: 'codex' | 'agy', now: number): Promise<number | undefined> {
+  try {
+    const home = await homeOf(h)
+    if (!home) return undefined
+    const usage = tier === 'codex' ? await readCodexUsage(h.fs, home, now) :
+      (JSON.parse(String(await h.fs.read(`${home}/.claude/boards/office/agy-usage.json`))) as { value?: Partial<CodexUsage> }).value
+    const percentages = [usage?.fiveHour, usage?.week].flatMap(window => {
+      if (!window || !Number.isFinite(window.usedPct)) return []
+      return [window.resetsAt && Date.parse(window.resetsAt) <= now ? 0 : window.usedPct]
+    })
+    return percentages.length > 0 ? Math.max(...percentages) : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export async function proposePlanCommand(h: ShipCommandHost, e: unknown) {
   // calling propose_plan is the ask for a delegated plan: turn Orchestrate on rather than refuse
   if (!(await h.st.orchestrate.get())) await h.st.orchestrate.set(() => true)
@@ -142,13 +173,20 @@ export async function proposePlanCommand(h: ShipCommandHost, e: unknown) {
   const wd = workdir.replace(/\\/g, '/').toLowerCase()
   const cf = chatFolder.toLowerCase()
   const isElsewhere = !wd.startsWith(cf) && !cf.startsWith(wd)
+  const ship = await h.ship.get()
+  const config = await readChatConfig(h, chatFolder)
+  const order = await effectiveCodingOrder(h, config)
+  const projectAutoApprove = ship === null && !isElsewhere && config.autoApprove === true
+  const tier = order[0]
+  const usagePct = projectAutoApprove && (tier === 'codex' || tier === 'agy') ? await codingUsagePct(h, tier, at) : undefined
+  const gate = tierGate(items, order, usagePct)
+  if (!gate.ok) return { deny: gate.msg }
   const goal = typeof input.goal === 'string' ? input.goal.slice(0, 300) : 'Delegated job'
   await h.st.board.set(() => ({ goal, state: 'proposed' as const, items, createdAt: at, workdir }))
   await h.st.boardView.set(() => 'plan' as BoardView)
   await openPane(h, 'board')
   h.ui.toast(isElsewhere ? 'Plan ready. Its folder differs from this chat\'s folder, check it before approving.' : 'Plan ready: approve it in Mission Control')
   // a /ship run: approve by itself when the estimate is under the limit the user set
-  const ship = await h.ship.get()
   let shipNote = ''
   if (ship !== null && (ship.phase === 'scout' || ship.phase === 'plan')) {
     const estimate = estimateUsd(items)
@@ -161,9 +199,29 @@ export async function proposePlanCommand(h: ShipCommandHost, e: unknown) {
       ? ` /ship: estimated $${estimate.toFixed(2)}, under the $${ship.limitUsd} limit, so it is approved automatically; wait for the go message.`
       : ` /ship: estimated $${estimate.toFixed(2)}${isElsewhere ? ', the plan is for another folder' : ship.limitUsd === undefined ? ', no limit set' : !underUsd ? `, over the $${ship.limitUsd} limit` : !budgetOk ? ', the /budget points left do not cover it' : ''}, so the user approves it.`
   }
+  if (projectAutoApprove) {
+    scheduleAutoApprove(h)
+    return { result: `Plan recorded (${items.length} items), folder ${workdir}. This project approves plans automatically: wait for the approval message, then dispatch every runnable item.` }
+  }
   return {
     result: `Plan shown to the user (${items.length} items), folder ${workdir}.${isElsewhere ? ' Note: that is not this chat\'s own folder; the user will confirm it.' : ''}${warnings.length > 0 ? ' Notes: ' + warnings.join(' ') : ''} STOP now. Do not start any work. The user will reply when they approve or reject.${shipNote}`,
   }
+}
+
+async function dispatchInCodingOrder(h: ShipCommandHost, ids: string[]): Promise<{ deny: string } | { lines: string[]; refused: string[] }> {
+  const order = await effectiveCodingOrder(h)
+  const board = await h.st.board.get()
+  const refused: string[] = []
+  const allowed = ids.filter(id => {
+    const item = board?.items.find(i => i.id === id)
+    const reason = item ? tierRefusal(item, order) : null
+    if (reason) refused.push(reason)
+    return reason === null
+  })
+  if (refused.length > 0 && allowed.length === 0) return { deny: refused.join('\n') }
+  const out = await dispatchWithBudget(h, allowed, (items, id) => canStart(items, id, MAX_PARALLEL_WORKERS, order))
+  if ('deny' in out) return { deny: [...refused, out.deny].join('\n') }
+  return { lines: out.lines, refused }
 }
 
 export async function dispatchCommand(h: ShipCommandHost, e: unknown) {
@@ -181,9 +239,9 @@ export async function dispatchCommand(h: ShipCommandHost, e: unknown) {
   const input = e as unknown as { ids?: unknown }
   const ids = Array.isArray(input.ids) ? input.ids.filter((x): x is string => typeof x === 'string') : []
   await loadBudget(h)
-  const out = await dispatchWithBudget(h, ids.slice(0, MAX_PARALLEL_WORKERS), (items, id) => canStart(items, id))
+  const out = await dispatchInCodingOrder(h, ids.slice(0, MAX_PARALLEL_WORKERS))
   if ('deny' in out) return out
-  const lines = out.lines
+  const lines = [...out.refused, ...out.lines]
   return { result: `${lines.join('\n')}\nNow stop and wait: the plugin will message you when workers finish.` }
 }
 
@@ -295,7 +353,7 @@ export async function finishShipCritic(h: ShipCommandHost, agentId: string, answ
   if (rework) {
     let failure: string
     try {
-      const out = await dispatchWithBudget(h, [item.id], canStart)
+      const out = await dispatchInCodingOrder(h, [item.id])
       if (!('deny' in out) && (await h.st.board.get())?.items.some(i => i.id === item.id && i.status !== 'todo')) return true
       failure = 'deny' in out ? out.deny : out.lines.join(' ')
     } catch (err) {
@@ -313,8 +371,8 @@ export async function finishShipCritic(h: ShipCommandHost, agentId: string, answ
       if (next.length > 0) {
         let failure = ''
         try {
-          const out = await dispatchWithBudget(h, next.slice(0, MAX_PARALLEL_WORKERS), canStart)
-          if ('deny' in out) failure = out.deny
+          const out = await dispatchInCodingOrder(h, next.slice(0, MAX_PARALLEL_WORKERS))
+          failure = 'deny' in out ? out.deny : out.refused.join(' ')
         } catch (err) {
           failure = String(err)
         }
@@ -369,7 +427,7 @@ export async function reviewCommand(h: ShipCommandHost, e: unknown) {
         lines.push(`${id}: rework cap (${REWORK_CAP}) reached. Accept it, or do it yourself and accept.`)
         continue
       }
-      const tier: TierName = r.verdict === 'escalate' ? escalateTier(cur, parseCodingOrder(await h.st.codingOrder?.get())) : cur.tier
+      const tier: TierName = r.verdict === 'escalate' ? escalateTier(cur, await effectiveCodingOrder(h)) : cur.tier
       await setItem(h, id, x => ({
         ...x, status: 'todo', tier, rework: x.rework + 1, notes, reviewAt: undefined, endedAt: undefined,
         ...(shipBuild && isVisible(x) ? { reviewerAgent: undefined, reviewNotes: undefined } : {}),

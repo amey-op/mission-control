@@ -8,15 +8,21 @@
 // (writes only inside <dir>) with approvals off. Exit code 2 = Codex is over its limit or failed: do the work in Claude.
 const { spawn } = require('child_process')
 const { createHash } = require('crypto')
+const { once } = require('events')
 const fs = require('fs')
 const path = require('path')
 const os = require('os')
 const { createInterface } = require('readline')
 const { setTimeout: delay } = require('timers/promises')
 
-// The Codex app's folder name carries its version, so it moves on every app update: look it up each run.
+// Fallback: the Codex app's folder name carries its version, so it moves on every app update: look it up each run.
 function resolveExe() {
   if (process.env.CODEX_EXE) return process.env.CODEX_EXE
+  // The npm CLI first: it ships the Windows sandbox helper next to it. The app's own codex.exe (26.12+) does not,
+  // so its workspace-write sandbox cannot start and every file write fails.
+  const npmExe = path.join(process.env.APPDATA || '', 'npm', 'node_modules', '@openai', 'codex', 'node_modules',
+    '@openai', 'codex-win32-x64', 'vendor', 'x86_64-pc-windows-msvc', 'bin', 'codex.exe')
+  if (fs.existsSync(npmExe)) return npmExe
   try {
     const out = require('child_process').execFileSync('powershell', ['-NoProfile', '-Command',
       "(Get-AppxPackage -Name 'OpenAI.Codex' | Sort-Object Version -Descending | Select-Object -First 1).InstallLocation"],
@@ -24,9 +30,6 @@ function resolveExe() {
     const exe = out && path.join(out, 'app', 'resources', 'codex.exe')
     if (exe && fs.existsSync(exe)) return exe
   } catch {}
-  const npmExe = path.join(process.env.APPDATA || '', 'npm', 'node_modules', '@openai', 'codex', 'node_modules',
-    '@openai', 'codex-win32-x64', 'vendor', 'x86_64-pc-windows-msvc', 'bin', 'codex.exe')
-  if (fs.existsSync(npmExe)) return npmExe
   return 'codex'
 }
 const EXE = resolveExe()
@@ -81,17 +84,38 @@ function writeStatus(file, status) {
   fs.renameSync(tmp, file)
 }
 
+function runnerDied({ runnerPid, heartbeatAt }) {
+  const heartbeat = typeof heartbeatAt === 'string' ? Date.parse(heartbeatAt) : heartbeatAt
+  if (Number.isFinite(heartbeat) && Date.now() - heartbeat > 120_000) return true
+  if (!Number.isInteger(runnerPid) || runnerPid <= 0) return false
+  try {
+    process.kill(runnerPid, 0)
+    return false
+  } catch (err) {
+    return err.code === 'ESRCH'
+  }
+}
+
 async function waitForStatus(file, seconds) {
   const deadline = performance.now() + seconds * 1000
   for (;;) {
-    const status = JSON.parse(fs.readFileSync(file, 'utf8'))
+    const snapshot = fs.readFileSync(file, 'utf8')
+    const status = JSON.parse(snapshot)
+    if (status.status !== 'running') return status
+    if (runnerDied(status)) {
+      // The runner may have written its final report during the liveness check.
+      if (fs.readFileSync(file, 'utf8') !== snapshot) continue
+      const failed = { ...status, status: 'failed', error: 'worker process died without a report' }
+      writeStatus(file, failed)
+      return failed
+    }
     const remaining = deadline - performance.now()
-    if (status.status !== 'running' || remaining <= 0) return status
+    if (remaining <= 0) return status
     await delay(Math.min(500, remaining))
   }
 }
 
-async function runCodex(dir, briefFile, onReport) {
+async function runCodex(dir, briefFile, onReport, onChild) {
   const before = usage()
   if (before && !before.ok) {
     return { exitCode: null, report: { ok: false, reason: 'codex over limit', usage: before } }
@@ -105,6 +129,7 @@ async function runCodex(dir, briefFile, onReport) {
   child.stderr.setEncoding('utf8').on('data', chunk => { stderr = (stderr + chunk).slice(-500) })
   const closed = new Promise(resolve => child.once('close', (code, signal) => resolve({ code, signal })))
   child.stdin.end(brief)
+  if (child.pid) onChild?.(child.pid)
 
   try {
     for await (const line of createInterface({ input: child.stdout, crlfDelay: Infinity })) {
@@ -149,31 +174,48 @@ async function main([cmd, arg, briefFile, mode, file]) {
       ? path.join(RUN_ROOT, `${brief.name}.json`)
       : runPaths(dir, brief.name.replace(/^\.codex-brief-/, '')).statusFile
     fs.mkdirSync(RUN_ROOT, { recursive: true })
-    writeStatus(statusFile, running)
     const worker = spawn(process.execPath, [__filename, 'run', dir, path.resolve(briefFile), '--detached-worker', statusFile], {
-      detached: true, stdio: 'ignore', windowsHide: true,
+      detached: true, stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true,
     })
+    worker.stdin.on('error', () => {})
     try {
-      await new Promise((resolve, reject) => {
-        worker.once('spawn', resolve)
-        worker.once('error', reject)
-      })
+      await once(worker, 'spawn')
+      writeStatus(statusFile, { ...running, runnerPid: worker.pid, heartbeatAt: Date.now() })
+      // Release the worker only after its initial status is on disk.
+      worker.stdin.end('start')
       worker.unref()
     } catch (err) {
+      worker.stdin.destroy()
       writeStatus(statusFile, { ...running, status: 'failed', error: err.message })
     }
     return console.log(JSON.stringify({ statusFile }))
   }
 
   if (mode === '--detached-worker') {
+    const { done } = await process.stdin[Symbol.asyncIterator]().next()
+    if (done) return
+    running.runnerPid = process.pid
+    const updateStatus = updates => {
+      const current = JSON.parse(fs.readFileSync(file, 'utf8'))
+      if (current.status === 'running' && current.runnerPid === running.runnerPid) {
+        writeStatus(file, { ...running, ...updates, heartbeatAt: Date.now() })
+      }
+    }
+    const heartbeat = setInterval(updateStatus, 30_000)
+    heartbeat.unref()
     try {
       const { exitCode, report } = await runCodex(dir, briefFile, lastReport => {
         running.lastReport = lastReport
-        writeStatus(file, running)
+        updateStatus()
+      }, childPid => {
+        running.childPid = childPid
+        updateStatus()
       })
-      writeStatus(file, { ...running, status: report.ok ? 'done' : 'failed', exitCode, error: report.reason || report.error })
+      updateStatus({ status: report.ok ? 'done' : 'failed', exitCode, error: report.reason || report.error })
     } catch (err) {
-      writeStatus(file, { ...running, status: 'failed', error: err.message })
+      updateStatus({ status: 'failed', error: err.message })
+    } finally {
+      clearInterval(heartbeat)
     }
     return
   }

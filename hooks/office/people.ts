@@ -14,6 +14,8 @@ export type Person = {
   agentId?: string
   /** the item is with the reviewer: the worker has handed in the folder and waits in the reviewer's room */
   waiting?: boolean
+  /** the worker sits in the break room while doing an item that was sent back for changes */
+  reworking?: boolean
   /** a sign over the head: the raised hand (the board needs the human) or the review stamp (the item was just accepted) */
   signal?: 'hand' | 'stamp'
   /** the head only: a plan waits for the human's approval, so the Manager presents it in the head's office */
@@ -162,6 +164,7 @@ export function buildPeople({ items, agents = [], calls = [], planState, accepte
         agentId: owner,
       }
       if (it.status === 'review') p.waiting = true
+      if (it.status === 'doing' && it.rework > 0) p.reworking = true
       out.push(p)
     }
     if (owner && it.status === 'done' && accepted.includes(it.id)) {

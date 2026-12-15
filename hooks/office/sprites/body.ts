@@ -454,34 +454,47 @@ function legsSide(g: Grid, look: Look, dy: number, mode: Legs) {
     for (const [y, a, b] of shoe) g.run(y, a, b, 'k')
   }
   if (mode === 'strideA' || mode === 'strideB') {
-    const fwd: Seg3[] = [[hip, 11, 13], [hip + 1, 11, 13], [26, 12, 14], [27, 12, 14], [28, 13, 15]]
-    const bwd: Seg3[] = [[hip, 9, 11], [hip + 1, 9, 11], [26, 8, 10], [27, 8, 10], [28, 7, 9]]
+    const gap: Seg3[] = hip < 24 ? [[25, 11, 13]] : []
+    const gapB: Seg3[] = hip < 24 ? [[25, 9, 11]] : []
+    const fwd: Seg3[] = [[hip, 11, 13], [hip + 1, 11, 13], ...gap, [26, 12, 14], [27, 12, 14], [28, 13, 15]]
+    const bwd: Seg3[] = [[hip, 9, 11], [hip + 1, 9, 11], ...gapB, [26, 8, 10], [27, 8, 10], [28, 7, 9]]
+    const fwdFar: Seg3[] = [[hip, 11, 13], [hip + 1, 11, 13], ...gap, [26, 12, 14], [27, 13, 15]]
+    const bwdFar: Seg3[] = [[hip, 9, 11], [hip + 1, 9, 11], ...gapB, [26, 8, 10], [27, 7, 9]]
     const fShoe: Seg3[] = [[29, 13, 16], [30, 13, 17]]
     const bShoe: Seg3[] = [[29, 6, 9], [30, 6, 8]]
+    const fShoeFar: Seg3[] = [[28, 13, 16], [29, 13, 17]]
+    const bShoeFar: Seg3[] = [[28, 6, 9], [29, 6, 8]]
     if (mode === 'strideA') {
-      draw(bwd, 'P', bShoe)
+      draw(bwdFar, 'P', bShoeFar)
       draw(fwd, 'p', fShoe)
+      g.px(14, 29, 'K')
     } else {
-      draw(fwd, 'P', fShoe)
+      draw(fwdFar, 'P', fShoeFar)
       draw(bwd, 'p', bShoe)
+      g.px(7, 29, 'K')
     }
-    g.px(14, 29, 'K')
     return
   }
   const stand: Seg3[] = []
   for (let y = hip; y <= 28; y++) stand.push([y, 10, 13])
   const standShoe: Seg3[] = [[29, 10, 14], [30, 10, 15]]
   if (mode === 'passA' || mode === 'passB') {
-    const lifted: Seg3[] = []
-    for (let y = hip; y <= 26; y++) lifted.push([y, 11, 13])
-    lifted.push([27, 12, 14])
-    const liftShoe: Seg3[] = [[28, 12, 15], [29, 12, 16]]
     if (mode === 'passA') {
-      draw(lifted, 'P', liftShoe)
+      const liftedFar: Seg3[] = []
+      for (let y = hip; y <= 25; y++) liftedFar.push([y, 11, 13])
+      liftedFar.push([26, 12, 14])
+      draw(liftedFar, 'P', [[27, 12, 15], [28, 12, 16]])
       draw(stand, 'p', standShoe)
+      g.px(13, 29, 'K')
     } else {
-      draw(stand, 'P', standShoe)
-      draw(lifted, 'p', liftShoe)
+      const standFar: Seg3[] = []
+      for (let y = hip; y <= 27; y++) standFar.push([y, 10, 13])
+      const lifted: Seg3[] = []
+      for (let y = hip; y <= 26; y++) lifted.push([y, 11, 13])
+      lifted.push([27, 12, 14])
+      draw(standFar, 'P', [[28, 10, 14], [29, 10, 15]])
+      draw(lifted, 'p', [[28, 12, 15], [29, 12, 16]])
+      g.px(13, 28, 'K')
     }
     return
   }

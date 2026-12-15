@@ -176,12 +176,12 @@ async function writeStateFile(fs: BridgeFs, file: string, input: BridgeInput, ca
   return state
 }
 
-export type ChatIndexEntry = { sessionId: string; cwd: string; updatedAt: number; goal?: string; active?: boolean }
+export type ChatIndexEntry = { sessionId: string; cwd: string; updatedAt: number; goal?: string; title?: string; active?: boolean }
 export const CHAT_LIMIT = 50
 const SESSION_ID = /^[A-Za-z0-9_-]{1,100}$/
 
 /** Write state-<sessionId>.json (same shape and cap as state.json) and refresh index.json, newest first. Both writes go through tmp+rename. */
-export async function writeChatState(fs: BridgeFs, dir: string, sessionId: string, cwd: string, input: BridgeInput & Pick<ChatIndexEntry, 'goal' | 'active'>, cap = STATE_CAP): Promise<BridgeState> {
+export async function writeChatState(fs: BridgeFs, dir: string, sessionId: string, cwd: string, input: BridgeInput & Pick<ChatIndexEntry, 'goal' | 'title' | 'active'>, cap = STATE_CAP): Promise<BridgeState> {
   if (!SESSION_ID.test(sessionId)) throw new Error('bad sessionId')
   const state = await writeStateFile(fs, join(dir, `state-${sessionId}.json`), input, cap)
   const file = join(dir, 'index.json')
@@ -197,9 +197,11 @@ export async function writeChatState(fs: BridgeFs, dir: string, sessionId: strin
   } catch {
     list = []
   }
+  const title = input.title?.trim().slice(0, 60).replace(/[\uD800-\uDBFF]$/, '')
   const entry: ChatIndexEntry = {
     sessionId, cwd, updatedAt: input.at,
     ...(input.goal !== undefined ? { goal: input.goal.slice(0, 60).replace(/[\uD800-\uDBFF]$/, '') } : {}),
+    ...(title ? { title } : {}),
     ...(input.active !== undefined ? { active: input.active } : {}),
   }
   list = [entry, ...list.filter(e => e.sessionId !== sessionId)].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, CHAT_LIMIT)

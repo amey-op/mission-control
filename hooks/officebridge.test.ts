@@ -37,6 +37,23 @@ function officeHost(board: Board, sessionLog?: string) {
   return { h, files, current, read: (name: string) => JSON.parse(files.get(officeDir + '/' + name)!) }
 }
 
+test('Office indexes the latest custom chat title even when the run is unchanged', async () => {
+  const { h, files, read } = officeHost({ goal: 'First prompt', state: 'approved', createdAt: 0, items: [] })
+  const path = '/home/.claude/projects/-project/test.jsonl'
+  const titleRow = (customTitle: string, sessionId = 'test') => JSON.stringify({ type: 'custom-title', customTitle, sessionId })
+
+  await officeTick(h)
+  expect(read('index.json')[0].title).toBeUndefined()
+  expect(read('index.json')[0].goal).toBe('First prompt')
+
+  const latest = 'Renamed chat '.repeat(6).slice(0, 60)
+  files.set(path, [titleRow('Old name'), titleRow(`  ${latest} continued  `), titleRow('Other chat', 'other'), '{"type":"custom-title",'].join('\n'))
+  await officeTick(h)
+
+  expect(read('index.json')[0].title).toBe(latest)
+  expect(read('index.json')[0].goal).toBe('First prompt')
+})
+
 test('Office state writes cast labels without agent ids for doing, review and done owners', async () => {
   const item = (id: string, status: Item['status'], role: Item['role'], owner?: string): Item => ({
     id, status, role, owner, title: id, goal: '', files: [], deps: [], tier: 'sonnet', size: 'S', check: '', rework: 0, notes: '',

@@ -1,0 +1,18 @@
+{
+  "perModule": [
+    { "stage": 1, "modules": [1], "prompt": "Read README.md. Build module 1 now, on top of what is already in this folder. Do not start other modules." },
+    { "stage": 2, "modules": [8], "prompt": "Read README.md. Build module 8 now, on top of what is already in this folder. Do not start other modules." },
+    { "stage": 3, "modules": [2], "prompt": "Read README.md. Build module 2 now, on top of what is already in this folder. Do not start other modules." },
+    { "stage": 4, "modules": [3], "prompt": "Read README.md. Build module 3 now, on top of what is already in this folder. Do not start other modules." },
+    { "stage": 5, "modules": [4], "prompt": "Read README.md. Build module 4 now, on top of what is already in this folder. Do not start other modules." },
+    { "stage": 6, "modules": [5], "prompt": "Read README.md. Build module 5 now, on top of what is already in this folder. Do not start other modules." },
+    { "stage": 7, "modules": [6], "prompt": "Read README.md. Build module 6 now, on top of what is already in this folder. Do not start other modules." },
+    { "stage": 8, "modules": [7], "prompt": "Read README.md. Build module 7 now, on top of what is already in this folder. Do not start other modules." },
+    { "stage": 9, "modules": [9], "prompt": "Read README.md. Build module 9 now, on top of what is already in this folder. Do not start other modules." }
+  ],
+  "batched": [
+    { "stage": 1, "modules": [1, 8, 9], "prompt": "Read README.md. Build modules 1, 8 and 9 now, on top of what is already in this folder. Do not start other modules." },
+    { "stage": 2, "modules": [2, 3, 7], "prompt": "Read README.md. Build modules 2, 3 and 7 now, on top of what is already in this folder. Do not start other modules." },
+    { "stage": 3, "modules": [4, 5, 6], "prompt": "Read README.md. Build modules 4, 5 and 6 now, on top of what is already in this folder. Do not start other modules." }
+  ]
+}

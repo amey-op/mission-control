@@ -11,6 +11,7 @@ import {
   cycleDef,
   cyclesOfTrack,
   facing,
+  framesOfCycle,
   framesOfTrack,
   lookAt,
   planMoves,
@@ -173,11 +174,11 @@ test('dispatch, hand-off and rework move people without teleporting, even when t
   expect(hand[1]!.spans.some(s => s.look.startsWith('c'))).toBe(true)
   expect(hand[1]!.spans.some(s => s.b.x === st('inbox').x && s.b.y === st('inbox').y)).toBe(true)
 
-  // rework: a new worker on the item goes by the break room first
-  const b3: Board = { items: [item('A', { status: 'doing', rework: 1, owner: 'w' })], people: [head, worker('w', 'A')], seats: p2.seats }
+  // rework: a new worker on the item goes to the break room
+  const b3: Board = { items: [item('A', { status: 'doing', rework: 1, owner: 'w' })], people: [head, { ...worker('w', 'A'), reworking: true }], seats: p2.seats }
   const p3 = planMoves({ ...b2, seats: p2.seats }, b3, 40, p2.tracks)
   const t3 = p3.tracks.find(t => t.id === 'agent:w' && t.start >= 40) as Track
-  expect(t3.spans.some(s => s.b.x === st('break.0').x && s.b.y === st('break.0').y)).toBe(true)
+  expect(t3.to).toBe('break.0')
 
   // sample everyone the whole way through: nobody moves faster than walking speed
   const phases: [number, Board['seats'], Track[]][] = [
@@ -200,7 +201,7 @@ test('dispatch, hand-off and rework move people without teleporting, even when t
   }
 })
 
-test('one worker hands the folder in, waits in the reviewer room, reads the notes in the break room, and goes back', () => {
+test('a worker stays seated and works in the break room until handing off again', () => {
   const reviewer: Person = { id: 'reviewer', name: '', role: 'reviewer', activity: 'read', itemId: 'A', agentId: 'r' }
   const me = (waiting: boolean): Person => ({ ...worker('a', 'A', 'writer'), id: 'worker:A', ...(waiting ? { waiting: true, activity: 'idle' as const } : {}) })
   const doing = item('A', { role: 'writer', owner: 'a', ownerKind: 'agent' })
@@ -223,23 +224,58 @@ test('one worker hands the folder in, waits in the reviewer room, reads the note
   // a second worker in review waits in the reviewer's room too
   const two = stage([head, me(true), { ...worker('b', 'B'), id: 'worker:B', waiting: true }])
   expect(two.find(s => s.id === 'worker:B')?.station).toBe('door.reviewer')
-  // rework: same person, by the break room to read the notes, then back to the same desk
-  const b3: Board = { items: [{ ...doing, rework: 1 }], people: [head, me(false)] }
+  const b3: Board = { items: [{ ...doing, rework: 1 }], people: [head, { ...me(false), reworking: true }] }
   const p3 = planMoves({ ...b2, seats: p2.seats }, b3, 3, p2.tracks)
   const back = p3.tracks.filter(t => t.id === 'worker:A')
   const rework = back[back.length - 1] as Track
   expect(rework.start).toBe(trackEnd(hand))
-  expect([rework.from, rework.to]).toEqual(['inbox', 'desk.4'])
-  const read = rework.spans.find(s => Math.abs(s.t1 - s.t0 - NOTES_SECONDS) < 1e-9)
-  expect(read?.a).toEqual(st('break.0'))
-  expect(read?.look).toBe('p:carryF1')
-  expect(p3.seats.find(s => s.id === 'worker:A')?.station).toBe('desk.4')
+  expect([rework.from, rework.to, rework.end]).toEqual(['inbox', 'break.0', 'type0'])
+  const chair = p3.seats.find(s => s.id === 'worker:A')
+  expect([chair?.station, chair?.desk, chair?.frame, chair?.loop]).toEqual(['break.0', 'desk.4', 'type0', 'type'])
+  const stillWorking: Board = { ...b3, people: [head, { ...me(false), reworking: true, activity: 'edit' }] }
+  const later = planMoves({ ...b3, seats: p3.seats }, stillWorking, 100, p3.tracks)
+  expect(later.tracks).toEqual([])
+  expect(later.seats.find(s => s.id === 'worker:A')?.loop).toBe('type')
+  expect(drawnAt('worker:A', later.seats, later.tracks, 100)).toEqual(st('break.0'))
+
+  const reviewAgain: Board = { ...b2, items: [{ ...b2.items[0]!, rework: 1 }] }
+  const handed = planMoves({ ...stillWorking, seats: later.seats }, reviewAgain, 101)
+  const nextHand = handed.tracks.find(t => t.id === 'worker:A') as Track
+  expect([nextHand.from, nextHand.to]).toEqual(['break.0', 'inbox'])
+  expect(nextHand.spans.some(s => s.look.startsWith('c'))).toBe(true)
   // accepted: the worker walks from the inbox back to the desk and sits down as the idle writer
   const b4: Board = { items: [{ ...doing, status: 'done', rework: 1 }], people: [head] }
-  const p4 = planMoves({ ...b2, seats: p2.seats }, b4, 100)
+  const p4 = planMoves({ ...reviewAgain, seats: handed.seats }, b4, 200)
   const home = p4.tracks.find(t => t.id === 'idle:writer') as Track
   expect([home.from, home.to]).toEqual(['inbox', 'desk.4'])
   expect(home.spans.some(s => s.look.startsWith('c'))).toBe(false)
+})
+
+test('parallel reworkers keep distinct chairs when the board order changes and a newcomer takes a free chair', () => {
+  const people = [worker('a', 'A'), worker('b', 'B', 'writer'), worker('c', 'C', 'designer'), worker('d', 'D', 'analyst')]
+    .map(p => ({ ...p, reworking: true }))
+  const items = people.map(p => item(p.itemId!, { rework: 1 }))
+  const first = { people, items, seats: stage(people) }
+  expect(first.seats.slice(0, 4).map(s => s.station)).toEqual(['break.0', 'break.1', 'break.rework.0', 'break.rework.1'])
+  expect(STATION_BY_ID.has('break.2')).toBe(false)
+
+  const newcomer = { ...worker('e', 'E', 'researcher'), reworking: true }
+  const continuing = people.slice(1).reverse()
+  const next = {
+    people: [newcomer, ...continuing],
+    items: [{ ...items[0]!, status: 'done' as const }, ...items.slice(1), item('E', { rework: 1 })],
+  }
+  const moved = planMoves(first, next, 100)
+  expect(moved.seats.slice(0, 4).map(s => s.station)).toEqual(['break.0', 'break.rework.1', 'break.rework.0', 'break.1'])
+  expect(moved.tracks.find(t => t.id === newcomer.id)?.to).toBe('break.0')
+  expect(moved.tracks.some(t => continuing.some(p => p.id === t.id))).toBe(false)
+  const done = moved.tracks.find(t => t.id === 'idle:builder') as Track
+  expect(done.from).toBe('break.0')
+  expect(done.spans.some(s => s.look.startsWith('c') && s.b.x === st('inbox').x && s.b.y === st('inbox').y)).toBe(true)
+
+  const review = { people: [{ ...people[3]!, reworking: false, waiting: true }], items: [{ ...items[3]!, status: 'review' as const }] }
+  const hand = planMoves(first, review, 100).tracks.find(t => t.id === 'agent:d') as Track
+  expect([hand.from, hand.to, hand.spans[0]?.a]).toEqual(['break.rework.1', 'inbox', st('break.rework.1')])
 })
 
 test('a new extra worker comes in by the door and a leaving one walks out of it', () => {
@@ -304,13 +340,12 @@ test('an accepted worker has a coffee on the work floor; a sent-back one reads t
   const cup = home.spans.find(sp => Math.abs(sp.t1 - sp.t0 - COFFEE_SECONDS) < 1e-9)
   expect(STATION_BY_ID.get(['coffee.0', 'coffee.1'].find(c => st(c).x === cup?.a.x && st(c).y === cup?.a.y) ?? '')?.room).toBe('work')
   // sent back: the worker reads the notes in the break room, and the Manager walks to break.watch and stays until they are done
-  const back = planMoves({ ...review, seats }, { items: [item('A', { status: 'doing', owner: 'a', ownerKind: 'agent', rework: 1 })], people: [head, me(false)] }, 0)
+  const back = planMoves({ ...review, seats }, { items: [item('A', { status: 'doing', owner: 'a', ownerKind: 'agent', rework: 1 })], people: [head, { ...me(false), reworking: true }] }, 0)
   const reader = back.tracks.find(t => t.id === 'worker:A') as Track
-  const read = reader.spans.find(sp => Math.abs(sp.t1 - sp.t0 - NOTES_SECONDS) < 1e-9) as (typeof reader.spans)[number]
   const boss = back.tracks.find(t => t.role === 'manager') as Track
   const watch = boss.spans.find(sp => sp.a.x === st('break.watch').x && sp.a.y === st('break.watch').y && sp.a.x === sp.b.x && sp.a.y === sp.b.y && sp.t1 - sp.t0 >= PAUSE_SECONDS - 1e-9)
   expect(watch).toBeDefined()
-  expect(boss.start + (watch?.t1 ?? 0) >= reader.start + read.t1 - 1e-9).toBe(true)
+  expect(boss.start + (watch?.t1 ?? 0) >= trackEnd(reader) + NOTES_SECONDS - 1e-9).toBe(true)
   expect(boss.to).toBe('whiteboard')
 })
 
@@ -340,4 +375,19 @@ test('a worker whose stamp runs out mid-coffee stays one person: the walk carrie
   // the coffee walk is now the stand-in's, so the scene hides the seat until it ends instead of drawing two
   expect(later.tracks.some(t => t.id === 'worker:A')).toBe(false)
   expect(trackFor('idle:builder', later.tracks, 7)?.spans).toEqual(coffee.spans)
+})
+
+test('walk cycles alternate opposite strides at both 4-frame and 2-frame detail', () => {
+  for (const c of ['S', 'B', 'F', 'cS', 'cB', 'cF']) {
+    const f4 = framesOfCycle(c, 4)
+    const f2 = framesOfCycle(c, 2)
+    expect(f4.length).toBe(4)
+    expect(f2).toEqual([f4[0]!, f4[2]!])
+    const def2 = cycleDef('builder', c, 0, 2)
+    expect(def2.includes(`#sp-builder-${f4[0]}"`)).toBe(true)
+    expect(def2.includes(`#sp-builder-${f4[2]}"`)).toBe(true)
+    expect(def2.includes('values="1;0"')).toBe(true)
+    expect(def2.includes('values="0;1"')).toBe(true)
+    expect(def2.includes('keyTimes="0;0.5"')).toBe(true)
+  }
 })

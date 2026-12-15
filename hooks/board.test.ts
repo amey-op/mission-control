@@ -3,7 +3,9 @@ import { expect, test } from 'claude-code/testing'
 import {
   canStart,
   codexFallback,
+  codingOrderLine,
   escalate,
+  escalateTier,
   estimateSavings,
   nextRunnable,
   normalizeItems,
@@ -15,7 +17,9 @@ import {
   briefFor,
   reviewBriefFor,
   tierModel,
+  tierGate,
   mirrorEvents,
+  parseCodingOrder,
   parseProjectConfig,
   REWORK_CAP,
   SHIP_LIMIT_USD,
@@ -44,13 +48,24 @@ const mk = (id: string, extra: Partial<Item> = {}): Item => ({
   ...extra,
 })
 
-test('Codex fallback uses the handoff status or an unavailable issue', () => {
+test('Coding tier fallback uses a blocked handoff or a matching unavailable prefix', () => {
   const handoff = parseHandoff('HANDOFF\nstatus: blocked\nsummary: could not start\nissues: none')
   const codex = mk('A', { tier: 'codex', handoff })
+  const done = { ...handoff, status: 'done' }
+
   expect(codexFallback(codex)).toBe(true)
   expect(codexFallback({ ...codex, tier: 'sonnet' })).toBe(false)
-  expect(codexFallback({ ...codex, handoff: { ...handoff, status: 'done', issues: 'Codex unavailable: usage limit' } })).toBe(true)
-  expect(codexFallback({ ...codex, handoff: { ...handoff, status: 'done' } })).toBe(false)
+  expect(codexFallback({ ...codex, handoff: { ...done, issues: 'codex unavailable: usage at 95%' } })).toBe(true)
+  expect(codexFallback({ ...codex, handoff: { ...done, issues: '  Codex Unavailable: usage limit  ' } })).toBe(true)
+  expect(codexFallback({ tier: 'agy', handoff: { ...done, issues: 'agy unavailable' } })).toBe(true)
+  expect(codexFallback({ ...codex, handoff: { ...done, issues: 'agy unavailable' } })).toBe(false)
+  expect(codexFallback({
+    ...codex,
+    handoff: { ...done, issues: 'none. Codex exitCode 0, status done, no codex unavailable. Brief file deleted.' },
+  })).toBe(false)
+  expect(codexFallback({ ...codex, handoff: { ...done, issues: 'Status done. Earlier issue: codex unavailable.' } })).toBe(false)
+  expect(codexFallback({ ...codex, handoff: { ...done, issues: 'not codex unavailable' } })).toBe(false)
+  expect(codexFallback({ ...codex, handoff: done })).toBe(false)
   expect(codexFallback(mk('B', { tier: 'codex' }))).toBe(false)
 })
 
@@ -391,4 +406,61 @@ test('defaults: /ship auto-approves under $20, breaker allowStop is on, one rewo
   expect(d.budgets?.allowStop).toBe(true)
   expect(REWORK_CAP).toBe(1)
   expect(SHIP_LIMIT_USD).toBe(20)
+})
+
+test('autoApprove is read only when it is exactly true', () => {
+  expect(parseProjectConfig('{"autoApprove":true}').autoApprove).toBe(true)
+  expect(parseProjectConfig('{"autoApprove":"yes"}').autoApprove).toBeUndefined()
+  expect(parseProjectConfig('{}').autoApprove).toBeUndefined()
+})
+
+test('project config reads codingOrder only as an array of strings', () => {
+  expect(parseProjectConfig('{"codingOrder":["agy","codex","claude"]}').codingOrder).toEqual(['agy', 'codex', 'claude'])
+  expect(parseProjectConfig('{"codingOrder":["codex",1]}').codingOrder).toBeUndefined()
+  expect(parseProjectConfig('{}').codingOrder).toBeUndefined()
+})
+
+test('tier gate refuses Sonnet builders and unassigned Sonnet items while the first tier is under 90%', () => {
+  expect(tierGate([mk('A', { role: 'builder' })], ['codex', 'agy', 'claude'], 89)).toEqual({
+    ok: false,
+    msg: 'Auto-approve refused: item A is on sonnet but codex usage is 89%. Re-propose with tier codex.',
+  })
+  expect(tierGate([mk('A', { role: 'reviewer' }), mk('B')], ['agy', 'codex'], 0)).toEqual({
+    ok: false,
+    msg: 'Auto-approve refused: item B is on sonnet but agy usage is 0%. Re-propose with tier agy.',
+  })
+})
+
+test('Claude-only projects refuse external coding tiers at proposal and dispatch', () => {
+  const config = parseProjectConfig('{"codingOrder":["claude"]}')
+  const order = parseCodingOrder(config.codingOrder)
+  for (const tier of ['codex', 'agy'] as const) {
+    const item = mk('A', { tier })
+    const msg = `Plan refused: item A is on ${tier} but this project's coding order is claude only. Re-propose on sonnet.`
+    expect(tierGate([item], order, undefined)).toEqual({ ok: false, msg })
+    expect(canStart([item], 'A', 4, order)).toBe(msg)
+    expect(escalateTier(item, order)).toBe('sonnet')
+  }
+  const allowed = [mk('S'), mk('H', { tier: 'haiku' }), mk('I', { tier: 'inline' })]
+  expect(tierGate(allowed, order, undefined)).toEqual({ ok: true })
+  expect(canStart(allowed, 'S', 4, order)).toBeNull()
+  expect(canStart(allowed, 'H', 4, order)).toBeNull()
+  expect(codingOrderLine(order, '/plugin')).toBe("Coding order: claude only, codex and agy are off ('claude' means sonnet). For raw coding use sonnet.")
+})
+
+test('the full coding order allows both external tiers and preserves escalation', () => {
+  const order = parseCodingOrder(['codex', 'agy', 'claude'])
+  const codex = mk('C', { tier: 'codex' })
+  const agy = mk('G', { tier: 'agy' })
+  expect(tierGate([codex, agy], order, 89)).toEqual({ ok: true })
+  expect(escalateTier(codex, order)).toBe('agy')
+  expect(escalateTier(agy, order)).toBe('agy')
+})
+
+test('tier gate allows fallback at the threshold or without a qualifying tier or item', () => {
+  expect(tierGate([mk('A')], ['codex'], 90)).toEqual({ ok: true })
+  expect(tierGate([mk('A')], ['codex'], undefined)).toEqual({ ok: true })
+  expect(tierGate([mk('A')], ['claude', 'codex'], 10)).toEqual({ ok: true })
+  expect(tierGate([mk('A')], undefined, 10)).toEqual({ ok: true })
+  expect(tierGate([mk('A', { role: 'reviewer' }), mk('B', { tier: 'agy', role: 'builder' })], ['agy'], 10)).toEqual({ ok: true })
 })

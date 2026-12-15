@@ -1,0 +1,13 @@
+{
+  "perModule": [
+    { "stage": 1, "modules": [1], "prompt": "Read README.md. Build module 1 now, on top of what is already in this folder. Do not start other modules." },
+    { "stage": 2, "modules": [2], "prompt": "Read README.md. Build module 2 now, on top of what is already in this folder. Do not start other modules." },
+    { "stage": 3, "modules": [3], "prompt": "Read README.md. Build module 3 now, on top of what is already in this folder. Do not start other modules." },
+    { "stage": 4, "modules": [4], "prompt": "Read README.md. Build module 4 now, on top of what is already in this folder. Do not start other modules." },
+    { "stage": 5, "modules": [5], "prompt": "Read README.md. Build module 5 now, on top of what is already in this folder. Do not start other modules." }
+  ],
+  "batched": [
+    { "stage": 1, "modules": [1], "prompt": "Read README.md. Build module 1 now, on top of what is already in this folder. Do not start other modules." },
+    { "stage": 2, "modules": [2, 3, 4, 5], "prompt": "Read README.md. Build modules 2, 3, 4 and 5 now, on top of what is already in this folder. Do not start other modules." }
+  ]
+}

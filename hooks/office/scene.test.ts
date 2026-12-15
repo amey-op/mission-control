@@ -5,8 +5,8 @@ import { measureText } from './pixeltext'
 import { ROOM_TITLES } from './props/index'
 import { FLICKER_SECONDS, IDLE_SEATS, SIGN_FONT, compactRects, floorFrames, floorSvg, litScreens, shareBodies, wallNotes } from './scene'
 import { sayWidth } from './bubbles'
-import { spriteDefs } from './sprites/index'
-import { STEP_PX, STEP_SECONDS, SPEED, buildTrack, clipTrack, cycleDef, planMoves, positionAt, settle, spansIn, trackEnd } from './anim'
+import { spriteDefs, spriteMap } from './sprites/index'
+import { STEP_PX, STEP_SECONDS, SPEED, buildTrack, clipTrack, cycleDef, framesOfCycle, planMoves, positionAt, settle, spansIn, trackEnd } from './anim'
 import type { Span } from './anim'
 import type { Person } from './people'
 import type { Item, Status } from '../../types'
@@ -337,5 +337,45 @@ test('a walk that starts later leaves the person seated until it begins, and idl
   for (let t = 0; t <= 60; t += 2) {
     const tracks = idleErrands(IDLE_SEATS, [], t)
     for (const f of floorFrames({ clock: t, seats: IDLE_SEATS, tracks })) expect(f.length < 131072).toBe(true)
+  }
+})
+
+test('walk frames 0 and 2 swap legs across every direction and role, and stay distinct at 2-frame detail and after body sharing', () => {
+  const legSlice = (rows: string[]) => rows.slice(26)
+  const roles = ['head', 'manager', 'researcher', 'marketer', 'designer', 'builder', 'analyst', 'writer', 'reviewer'] as const
+  for (const role of roles) {
+    for (const c of ['S', 'B', 'F', 'cS', 'cB', 'cF']) {
+      const f4 = framesOfCycle(c, 4)
+      const f2 = framesOfCycle(c, 2)
+      expect(f2).toEqual([f4[0]!, f4[2]!])
+      const m0 = legSlice(spriteMap(role, f2[0]!))
+      const m2 = legSlice(spriteMap(role, f2[1]!))
+      expect(m0).not.toEqual(m2)
+      if (c.endsWith('S')) {
+        // Side contact strides swap front/back ground contact (y=30 shoe pixels shift from front half to back half)
+        const row30_0 = spriteMap(role, f2[0]!)[30]!
+        const row30_2 = spriteMap(role, f2[1]!)[30]!
+        expect(row30_0.slice(12).includes('k')).toBe(true)
+        expect(row30_0.slice(0, 12).includes('k')).toBe(false)
+        expect(row30_2.slice(0, 12).includes('k')).toBe(true)
+        expect(row30_2.slice(12).includes('k')).toBe(false)
+      } else {
+        // Front/back strides lift opposite feet (left vs right at y=30)
+        const row30_0 = spriteMap(role, f2[0]!)[30]!
+        const row30_2 = spriteMap(role, f2[1]!)[30]!
+        expect(row30_0.slice(0, 12).includes('k')).toBe(true)
+        expect(row30_0.slice(12).includes('k')).toBe(false)
+        expect(row30_2.slice(12).includes('k')).toBe(true)
+        expect(row30_2.slice(0, 12).includes('k')).toBe(false)
+      }
+      // 2-frame shareBodies preserves every differing leg pixel
+      const plain = spriteDefs([role], [...f2])
+      const shared = shareBodies(plain)
+      const r0 = raster(shared, `sp-${role}-${f2[0]}`)
+      const r2 = raster(shared, `sp-${role}-${f2[1]}`)
+      expect(r0).toEqual(raster(plain, `sp-${role}-${f2[0]}`))
+      expect(r2).toEqual(raster(plain, `sp-${role}-${f2[1]}`))
+      expect(r0.slice(26 * 24)).not.toEqual(r2.slice(26 * 24))
+    }
   }
 })

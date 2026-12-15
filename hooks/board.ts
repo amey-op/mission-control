@@ -137,9 +137,11 @@ export function nextRunnable(items: readonly Item[], cap = MAX_PARALLEL_WORKERS)
   return chosen.map(i => i.id)
 }
 
-export function canStart(items: readonly Item[], id: string, cap = MAX_PARALLEL_WORKERS): string | null {
+export function canStart(items: readonly Item[], id: string, cap = MAX_PARALLEL_WORKERS, order: readonly CodingTier[] = DEFAULT_CODING_ORDER): string | null {
   const it = items.find(i => i.id === id)
   if (!it) return `${id}: no such item.`
+  const refusal = tierRefusal(it, order)
+  if (refusal) return refusal
   if (it.status !== 'todo') return `${id}: is ${it.status}, not todo.`
   if (it.tier === 'inline') return `${id}: is marked inline, do it yourself and then call review accept.`
   const open = it.deps.filter(d => items.find(x => x.id === d)?.status !== 'done')
@@ -155,6 +157,32 @@ export const escalate = (tier: TierName): TierName =>
   tier === 'haiku' || tier === 'codex' || tier === 'agy' ? 'sonnet' : tier === 'sonnet' ? 'opus' : 'inline'
 
 export const DEFAULT_CODING_ORDER: CodingTier[] = ['codex', 'agy', 'claude']
+
+function describeCodingOrder(order: readonly CodingTier[]): string {
+  return order.length === 1 ? `${order[0]} only` : order.join(' -> ')
+}
+
+export function tierRefusal(item: Pick<Item, 'id' | 'tier'>, order: readonly CodingTier[]): string | null {
+  const { id, tier } = item
+  if ((tier !== 'codex' && tier !== 'agy') || order.includes(tier)) return null
+  return `Plan refused: item ${id} is on ${tier} but this project's coding order is ${describeCodingOrder(order)}. Re-propose on sonnet.`
+}
+
+export function tierGate(
+  items: readonly Pick<Item, 'id' | 'tier' | 'role'>[],
+  codingOrder: readonly CodingTier[] | undefined,
+  usagePct: number | undefined,
+): { ok: true } | { ok: false; msg: string } {
+  for (const item of items) {
+    const msg = tierRefusal(item, codingOrder ?? DEFAULT_CODING_ORDER)
+    if (msg) return { ok: false, msg }
+  }
+  const tier = codingOrder?.[0]
+  if ((tier !== 'codex' && tier !== 'agy') || usagePct === undefined || !Number.isFinite(usagePct) || usagePct >= 90) return { ok: true }
+  const item = items.find(i => i.tier === 'sonnet' && (i.role === 'builder' || i.role === undefined))
+  if (!item) return { ok: true }
+  return { ok: false, msg: `Auto-approve refused: item ${item.id} is on sonnet but ${tier} usage is ${usagePct}%. Re-propose with tier ${tier}.` }
+}
 
 /** A stored coding order, checked: known tiers only, no repeats, at least one; anything else gives the default. */
 export function parseCodingOrder(v: unknown): CodingTier[] {
@@ -177,7 +205,7 @@ export const agyLevel = (it: Pick<Item, 'size' | 'rework'>): 'high' | 'xhigh' =>
 /** The tier for an 'escalate' verdict. A codex or agy item that is unavailable moves to the next tier in the order. An agy item that
  *  merely did poorly reruns once at xhigh (its rework count rises) before it falls back. */
 export function escalateTier(it: Pick<Item, 'tier' | 'rework' | 'handoff'>, order: readonly CodingTier[] = DEFAULT_CODING_ORDER): TierName {
-  if (it.tier === 'agy' && it.rework === 0 && !codexFallback({ tier: it.tier, handoff: it.handoff })) return 'agy'
+  if (it.tier === 'agy' && order.includes('agy') && it.rework === 0 && !codexFallback({ tier: it.tier, handoff: it.handoff })) return 'agy'
   if (it.tier === 'codex' || it.tier === 'agy') return nextCodingTier(it.tier, order)
   return escalate(it.tier)
 }
@@ -250,7 +278,7 @@ type WorkerHandoff = Handoff & { status?: string }
 
 export function codexFallback(item: { tier: TierName; handoff?: WorkerHandoff }): boolean {
   return (item.tier === 'codex' || item.tier === 'agy') &&
-    (item.handoff?.status === 'blocked' || new RegExp(`${item.tier} unavailable`, 'i').test(item.handoff?.issues ?? ''))
+    (item.handoff?.status === 'blocked' || (item.handoff?.issues ?? '').trim().toLowerCase().startsWith(`${item.tier} unavailable`))
 }
 
 export function parseHandoff(answer: string): WorkerHandoff {
@@ -503,9 +531,15 @@ export const orchText = (rules: Rules): string => `${ORCH_TEXT}\n${rulesText(rul
 
 /** The lead's coding-tier rule for the user's order (codex, agy, claude), with both usage commands when a root is given. */
 export function codingOrderLine(order: readonly CodingTier[], pluginRoot?: string): string {
-  const cmds = pluginRoot ? ` Usage: node "${pluginRoot}/scripts/codex.js" usage; node "${pluginRoot}/scripts/agy.js" usage.` : ''
-  return `Coding order: ${order.join(' -> ')} ('claude' means sonnet). For raw coding use the first tier in that order whose usage is ok.${cmds} ` +
-    `Review: a 'codex unavailable' or 'agy unavailable' hand-off escalates to the next tier in the order, ending at sonnet.`
+  const external = order.filter(tier => tier !== 'claude')
+  const off = (['codex', 'agy'] as const).filter(tier => !external.includes(tier))
+  const disabled = off.length > 0 ? `, ${off.join(' and ')} ${off.length === 1 ? 'is' : 'are'} off` : ''
+  const line = `Coding order: ${describeCodingOrder(order)}${disabled} ('claude' means sonnet).`
+  if (external.length === 0) return line + ' For raw coding use sonnet.'
+  const cmds = pluginRoot ? ` Usage: ${external.map(tier => `node "${pluginRoot}/scripts/${tier}.js" usage`).join('; ')}.` : ''
+  const handoffs = external.map(tier => `'${tier} unavailable'`).join(' or ')
+  return `${line} For raw coding use the first tier in that order whose usage is ok.${cmds} ` +
+    `Review: a ${handoffs} hand-off escalates to the next tier in the order, ending at sonnet.`
 }
 
 export const ORCH_TEXT = [
@@ -668,7 +702,7 @@ export function mirrorEvents(
 /** Budgets for the circuit breaker (hooks/breaker.ts): context tokens a worker or the whole run may add, and whether a
  *  worker past every warning may be stopped. */
 export type Budgets = { agentTokens?: number; runTokens?: number; allowStop?: boolean }
-export type ProjectConfig = { board?: string; git?: GitMode; orchestrate?: boolean; budgets?: Budgets; shipLimitUsd?: number }
+export type ProjectConfig = { board?: string; git?: GitMode; orchestrate?: boolean; autoApprove?: boolean; codingOrder?: string[]; budgets?: Budgets; shipLimitUsd?: number }
 
 /** Reads the text of .mission-control.json; anything malformed is ignored. */
 export function parseProjectConfig(text: string): ProjectConfig {
@@ -684,6 +718,8 @@ export function parseProjectConfig(text: string): ProjectConfig {
   if (typeof o.board === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(o.board.trim())) out.board = o.board.trim()
   if (o.git === 'leave' || o.git === 'commit' || o.git === 'branch' || o.git === 'pr' || o.git === 'items') out.git = o.git
   if (typeof o.orchestrate === 'boolean') out.orchestrate = o.orchestrate
+  if (o.autoApprove === true) out.autoApprove = true
+  if (Array.isArray(o.codingOrder) && o.codingOrder.every(t => typeof t === 'string')) out.codingOrder = o.codingOrder
   const pos = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined)
   const budgets: Budgets = { allowStop: true }
   if (typeof o.budgets === 'object' && o.budgets !== null) {

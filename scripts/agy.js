@@ -7,6 +7,7 @@
 // The brief must say: exact files, what done looks like, no git. Exit code 2 = agy is over its limit or failed: fall back to Claude.
 const { spawn, execFileSync } = require('child_process')
 const { createHash } = require('crypto')
+const { once } = require('events')
 const fs = require('fs')
 const path = require('path')
 const os = require('os')
@@ -70,17 +71,38 @@ function writeStatus(file, status) {
   fs.renameSync(tmp, file)
 }
 
+function runnerDied({ runnerPid, heartbeatAt }) {
+  const heartbeat = typeof heartbeatAt === 'string' ? Date.parse(heartbeatAt) : heartbeatAt
+  if (Number.isFinite(heartbeat) && Date.now() - heartbeat > 120_000) return true
+  if (!Number.isInteger(runnerPid) || runnerPid <= 0) return false
+  try {
+    process.kill(runnerPid, 0)
+    return false
+  } catch (err) {
+    return err.code === 'ESRCH'
+  }
+}
+
 async function waitForStatus(file, seconds) {
   const deadline = performance.now() + seconds * 1000
   for (;;) {
-    const status = JSON.parse(fs.readFileSync(file, 'utf8'))
+    const snapshot = fs.readFileSync(file, 'utf8')
+    const status = JSON.parse(snapshot)
+    if (status.status !== 'running') return status
+    if (runnerDied(status)) {
+      // The runner may have written its final report during the liveness check.
+      if (fs.readFileSync(file, 'utf8') !== snapshot) continue
+      const failed = { ...status, status: 'failed', error: 'worker process died without a report' }
+      writeStatus(file, failed)
+      return failed
+    }
     const remaining = deadline - performance.now()
-    if (status.status !== 'running' || remaining <= 0) return status
+    if (remaining <= 0) return status
     await delay(Math.min(500, remaining))
   }
 }
 
-function runAgy(dir, briefFile, level) {
+function runAgy(dir, briefFile, level, onChild) {
   const before = usage()
   if (before && !before.ok) return Promise.resolve({ exitCode: null, report: { ok: false, reason: 'agy over limit', usage: before } })
   const brief = fs.readFileSync(briefFile, 'utf8') + '\n\nRules: do not run git. Edit only the files named. End with a short report: files changed, checks run.'
@@ -100,6 +122,7 @@ function runAgy(dir, briefFile, level) {
       const ok = code === 0 && !error
       resolve({ exitCode: code, report: { ok, message, error: error || (ok ? null : err || `agy exited with ${signal || code}`) } })
     })
+    if (child.pid) onChild?.(child.pid)
   })
 }
 
@@ -140,29 +163,48 @@ async function main([cmd, ...rest]) {
       ? path.join(RUN_ROOT, `${brief.name}.json`)
       : runPaths(dir, brief.name).statusFile
     fs.mkdirSync(RUN_ROOT, { recursive: true })
-    writeStatus(statusFile, running)
     saveUsage()
     const child = spawn(process.execPath, [__filename, 'run', dir, briefFile, '--level', level, '--detached-worker', statusFile], {
-      detached: true, stdio: 'ignore', windowsHide: true,
+      detached: true, stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true,
     })
+    child.stdin.on('error', () => {})
     try {
-      await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject) })
+      await once(child, 'spawn')
+      writeStatus(statusFile, { ...running, runnerPid: child.pid, heartbeatAt: Date.now() })
+      // Release the worker only after its initial status is on disk.
+      child.stdin.end('start')
       child.unref()
     } catch (err) {
+      child.stdin.destroy()
       writeStatus(statusFile, { ...running, status: 'failed', error: err.message })
     }
     return console.log(JSON.stringify({ statusFile }))
   }
 
   if (worker) {
-    try {
-      const { exitCode, report } = await runAgy(dir, briefFile, level)
-      writeStatus(worker, { status: report.ok ? 'done' : 'failed', exitCode, lastReport: report.message || '', error: report.reason || report.error })
-      saveUsage()
-    } catch (err) {
-      writeStatus(worker, { ...running, status: 'failed', error: err.message })
-      saveUsage()
+    const { done } = await process.stdin[Symbol.asyncIterator]().next()
+    if (done) return
+    running.runnerPid = process.pid
+    const updateStatus = updates => {
+      const current = JSON.parse(fs.readFileSync(worker, 'utf8'))
+      if (current.status === 'running' && current.runnerPid === running.runnerPid) {
+        writeStatus(worker, { ...running, ...updates, heartbeatAt: Date.now() })
+      }
     }
+    const heartbeat = setInterval(updateStatus, 30_000)
+    heartbeat.unref()
+    try {
+      const { exitCode, report } = await runAgy(dir, briefFile, level, childPid => {
+        running.childPid = childPid
+        updateStatus()
+      })
+      updateStatus({ status: report.ok ? 'done' : 'failed', exitCode, lastReport: report.message || '', error: report.reason || report.error })
+    } catch (err) {
+      updateStatus({ status: 'failed', error: err.message })
+    } finally {
+      clearInterval(heartbeat)
+    }
+    saveUsage()
     return
   }
 
