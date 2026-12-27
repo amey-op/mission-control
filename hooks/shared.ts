@@ -44,7 +44,7 @@ export type Host = {
   st: State
   agent: { register: Fn<'agent', 'register'>; spawn: Fn<'agent', 'spawn'> }
   clock: { after: Fn<'clock', 'after'>; now: Fn<'clock', 'now'> }
-  /** USERPROFILE, the one variable the modules read */
+  /** the home folder: USERPROFILE, or HOME where that is unset (macOS) */
   env: { profile: () => Promise<string | undefined> }
   fs: { list: Fn<'fs', 'list'>; read: (path: string) => Promise<unknown>; write: (path: string, data: string) => Promise<unknown>; exists: Fn<'fs', 'exists'>; rename: Fn<'fs', 'rename'> }
   prompt: { submit: Fn<'prompt', 'submit'> }

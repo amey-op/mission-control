@@ -69,6 +69,28 @@ claude plugin install mission-control@mission-control
 
 Then start a new Claude Code session. The band appears above the prompt. Mission Control's pane, band and Office need Claude Code; claude.ai chat cannot show them.
 
+### macOS
+
+macOS support is new. It passes simulated macOS tests but has not been tried on a real Mac yet, so please [report](https://github.com/amey-op/mission-control/issues) anything that breaks.
+
+1. Install [Claude Code](https://code.claude.com/docs/en/setup), [Node.js](https://nodejs.org) and git. Node runs the Codex, agy and Office scripts.
+2. Run the two install commands above in Terminal, then start a new Claude Code session.
+3. Type `/mc`. The pane should open, and the band should show above the prompt.
+4. Optional, for the cheaper coding tiers: install the [Codex CLI](https://github.com/openai/codex) or the [Antigravity CLI](https://antigravity.google/docs/cli/install) (`agy`) and sign in to each once in Terminal. Without them, coding falls back to Claude.
+5. Optional, for the Office app with live data:
+
+   ```
+   git clone https://github.com/amey-op/mission-control.git
+   cd mission-control
+   node scripts/serve-office.js
+   ```
+
+   Then open `http://localhost:8769/`.
+
+Boards, usage and Office data are kept in `~/.claude`, the same as on Windows.
+
+If Codex or agy is reported as unavailable, Claude may not see your Terminal's `PATH`, which can happen when it is opened from the Dock. Both are also looked for in `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin` and `~/.npm-global/bin`. If yours is somewhere else, find it with `which codex` or `which agy`, add that full path to `~/.claude/settings.json` as `"env": { "CODEX_EXE": "/full/path/to/codex" }` (or `AGY_EXE`), and restart Claude.
+
 ## Quick start (60 seconds)
 
 1. `/mc` opens the pane. Turn on Orchestrate from the band, or set `"orchestrate": true` in the project's `.mission-control.json`.

@@ -1,10 +1,10 @@
 const { spawnSync } = require('node:child_process');
 const { existsSync, readdirSync } = require('node:fs');
-const { homedir } = require('node:os');
 const { join, resolve } = require('node:path');
+const { npxCacheDir } = require('./platform');
 
 const root = resolve(__dirname, '..');
-const cache = join(homedir(), 'AppData', 'Local', 'npm-cache', '_npx');
+const cache = npxCacheDir();
 const esbuild = existsSync(cache) && readdirSync(cache).sort().reverse()
   .map(entry => join(cache, entry, 'node_modules', 'esbuild', 'bin', 'esbuild'))
   .find(entry => existsSync(entry));
