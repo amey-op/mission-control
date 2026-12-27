@@ -69,6 +69,10 @@ claude plugin install mission-control@mission-control
 
 Then start a new Claude Code session. The band appears above the prompt. Mission Control's pane, band and Office need Claude Code; claude.ai chat cannot show them.
 
+### macOS
+
+Use the same two install commands. Mission Control keeps its data in `~/.claude`. `codex` and `agy` are looked up on `PATH` and in the usual Homebrew and `~/.local/bin` folders, or set `CODEX_EXE` / `AGY_EXE`. macOS support is tested by simulated macOS cases and not yet on a real Mac.
+
 ## Quick start (60 seconds)
 
 1. `/mc` opens the pane. Turn on Orchestrate from the band, or set `"orchestrate": true` in the project's `.mission-control.json`.

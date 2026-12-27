@@ -12,8 +12,12 @@ const fs = require('fs')
 const path = require('path')
 const os = require('os')
 const { setTimeout: delay } = require('timers/promises')
+const { findProgram, childEnv } = require('./platform')
 
-const EXE = process.env.AGY_EXE || 'agy'
+function resolveExe({ env = process.env, ...inputs } = {}) {
+  return env.AGY_EXE || findProgram('agy', { env, ...inputs })
+}
+const EXE = resolveExe()
 const LIMIT_PCT = 90 // at or over this used in either window, the lead stops sending work to agy
 const LEVELS = ['high', 'xhigh']
 const RUN_ROOT = path.resolve(os.tmpdir(), 'mc-agy')
@@ -41,7 +45,7 @@ function parseUsage(text) {
 
 function usage() {
   try {
-    return parseUsage(execFileSync(EXE, ['usage'], { encoding: 'utf8', timeout: 30_000, windowsHide: true }))
+    return parseUsage(execFileSync(EXE, ['usage'], { env: childEnv(), encoding: 'utf8', timeout: 30_000, windowsHide: true }))
   } catch {
     return null
   }
@@ -108,7 +112,7 @@ function runAgy(dir, briefFile, level, onChild) {
   const brief = fs.readFileSync(briefFile, 'utf8') + '\n\nRules: do not run git. Edit only the files named. End with a short report: files changed, checks run.'
   return new Promise(resolve => {
     let out = '', err = '', error = null
-    const child = spawn(EXE, buildArgs(brief, level), { cwd: dir, timeout: 30 * 60_000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(EXE, buildArgs(brief, level), { cwd: dir, env: childEnv(), timeout: 30 * 60_000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
     child.on('error', e => { error = e.message })
     child.stdout.setEncoding('utf8').on('data', c => { out += c })
     child.stderr.setEncoding('utf8').on('data', c => { err = (err + c).slice(-500) })
@@ -219,4 +223,4 @@ if (require.main === module) {
     process.exitCode = 1
   })
 }
-module.exports = { parseUsage, buildArgs, parseRunArgs }
+module.exports = { parseUsage, buildArgs, parseRunArgs, resolveExe }

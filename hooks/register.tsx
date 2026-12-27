@@ -25,6 +25,7 @@ import { C } from './theme'
 import { BIG_AT, BROWSE_TEXT, FIND_SKILLS_TEXT, HEAVY_TEXT, PLAN_FIRST_PREFIX, PLAN_TEXT, RESEARCH_TEXT, addUsage, detectIntent, findOneText, fmtTokens, fmtUsd, isBrowserTool, labelFor, ledgerMarkdown, migrateHistory, newTask, recommend, scoreBigness, summarizeBrowserCall } from './lib'
 import { approvePlan, askReviewer, runBudgetCommand, budgetProtocolLine, onMeasure, recordTurnUsage, closeOutBoard, endOrchestration, registerOrchestration, rejectPlan, removeItem, setItem, startWorker, steerAgent } from './orch'
 import { SAID_FIELDS, officeData } from './pane'
+import { appDataFrom, homeFrom } from './platform'
 import { PANE, boardCommand, ensureProjectConfig, finishCurrentTask, handoffShared, joinBoard, leaveBoard, openPane, pollShared, postEvent, publishPlan, refreshProjectSkills, scanSkills, setGit, setCodingOrder, setOrchestrate, sharedStatus, startShared, type SkillScanHost } from './shared'
 
 const nowAtom = atom({ plugin: 'mission-control', key: 'now' } as const, null as Now | null)
@@ -158,6 +159,24 @@ let wakeAckMem = ''
 
 type RuntimeHost = ShipCommandHost & OfficeBridgeHost & RoleSetupHost & AgentRefreshHost & SkillScanHost & UsageTabHost
 
+/** The home folder: USERPROFILE on Windows, HOME on macOS. */
+async function homeDir($: EngineInterface) {
+  return homeFrom({ USERPROFILE: await $.env.get('USERPROFILE'), HOME: await $.env.get('HOME') })
+}
+
+/** Where Claude's desktop app keeps its data. */
+async function appDataDir($: EngineInterface) {
+  let platform = 'unknown'
+  try {
+    platform = (await $.session.info()).platform ?? 'unknown'
+  } catch {
+    // treated as unknown
+  }
+  return appDataFrom(platform, {
+    APPDATA: await $.env.get('APPDATA'), USERPROFILE: await $.env.get('USERPROFILE'), HOME: await $.env.get('HOME'),
+  })
+}
+
 /** The engine parts the other modules use. */
 function host($: EngineInterface): RuntimeHost {
   const budgetState = {
@@ -177,7 +196,7 @@ function host($: EngineInterface): RuntimeHost {
     ship: { get: () => read($, shipAtom), set: c => update($, shipAtom, c) },
     skills: { get: () => read($, skillsAtom), set: c => update($, skillsAtom, c) },
     contextPct: { get: () => read($, contextPctAtom), set: c => update($, contextPctAtom, c) },
-    appData: () => $.env.get('APPDATA'),
+    appData: () => appDataDir($),
     pluginRoot: $.plugin.root,
     st: {
       advice: { get: () => read($, adviceAtom), set: c => update($, adviceAtom, c) },
@@ -200,7 +219,7 @@ function host($: EngineInterface): RuntimeHost {
     },
     agent: { register: a => $.agent.register(a), spawn: a => $.agent.spawn(a), list: () => $.agent.list() },
     clock: { after: (ms, fn) => $.clock.after(ms, fn), now: () => $.clock.now() },
-    env: { profile: () => $.env.get('USERPROFILE') },
+    env: { profile: () => homeDir($) },
     fs: {
       list: p => $.fs.list(p), read: p => $.fs.read(p), write: (p, d) => $.fs.write(p, d),
       exists: p => $.fs.exists(p), rename: (a, b) => $.fs.rename(a, b), remove: p => $.fs.remove(p),

@@ -14,25 +14,27 @@ const path = require('path')
 const os = require('os')
 const { createInterface } = require('readline')
 const { setTimeout: delay } = require('timers/promises')
+const { findProgram, childEnv } = require('./platform')
 
 // Fallback: the Codex app's folder name carries its version, so it moves on every app update: look it up each run.
-function resolveExe() {
-  if (process.env.CODEX_EXE) return process.env.CODEX_EXE
+function resolveExe({ platform = process.platform, env = process.env, home = os.homedir(), exists = fs.existsSync,
+  exec = require('child_process').execFileSync } = {}) {
+  if (env.CODEX_EXE) return env.CODEX_EXE
+  if (platform !== 'win32') return findProgram('codex', { platform, env, home, exists })
   // The npm CLI first: it ships the Windows sandbox helper next to it. The app's own codex.exe (26.12+) does not,
   // so its workspace-write sandbox cannot start and every file write fails.
-  const npmExe = path.join(process.env.APPDATA || '', 'npm', 'node_modules', '@openai', 'codex', 'node_modules',
+  const npmExe = path.win32.join(env.APPDATA || '', 'npm', 'node_modules', '@openai', 'codex', 'node_modules',
     '@openai', 'codex-win32-x64', 'vendor', 'x86_64-pc-windows-msvc', 'bin', 'codex.exe')
-  if (fs.existsSync(npmExe)) return npmExe
+  if (exists(npmExe)) return npmExe
   try {
-    const out = require('child_process').execFileSync('powershell', ['-NoProfile', '-Command',
+    const out = exec('powershell', ['-NoProfile', '-Command',
       "(Get-AppxPackage -Name 'OpenAI.Codex' | Sort-Object Version -Descending | Select-Object -First 1).InstallLocation"],
       { encoding: 'utf8', timeout: 15000 }).trim()
-    const exe = out && path.join(out, 'app', 'resources', 'codex.exe')
-    if (exe && fs.existsSync(exe)) return exe
+    const exe = out && path.win32.join(out, 'app', 'resources', 'codex.exe')
+    if (exe && exists(exe)) return exe
   } catch {}
   return 'codex'
 }
-const EXE = resolveExe()
 const MODEL = process.env.CODEX_MODEL || 'gpt-6.2-sol'
 const LIMIT_PCT = 90 // at or over this in either window, the lead stops sending work to Codex
 const RUN_ROOT = path.resolve(os.tmpdir(), 'mc-codex')
@@ -121,8 +123,9 @@ async function runCodex(dir, briefFile, onReport, onChild) {
     return { exitCode: null, report: { ok: false, reason: 'codex over limit', usage: before } }
   }
   const brief = fs.readFileSync(briefFile, 'utf8') + '\n\nRules: do not run git. Edit only the files named. End with a short report: files changed, checks run.'
-  const child = spawn(EXE, ['exec', '--json', '-m', MODEL, '-s', 'workspace-write', '-c', 'approval_policy="never"',
-    '--skip-git-repo-check', '-C', dir, '-'], { timeout: 30 * 60_000, windowsHide: true })
+  const exe = resolveExe()
+  const child = spawn(exe, ['exec', '--json', '-m', MODEL, '-s', 'workspace-write', '-c', 'approval_policy="never"',
+    '--skip-git-repo-check', '-C', dir, '-'], { env: childEnv(), timeout: 30 * 60_000, windowsHide: true })
   let message = '', tokens = null, error = null, stderr = ''
   child.on('error', err => { error = err.message })
   child.stdin.on('error', err => { if (err.code !== 'EPIPE') error = err.message })
@@ -225,7 +228,10 @@ async function main([cmd, arg, briefFile, mode, file]) {
   process.exitCode = report.ok ? 0 : 2
 }
 
-main(process.argv.slice(2)).catch(err => {
-  console.error(err.message)
-  process.exitCode = 1
-})
+if (require.main === module) {
+  main(process.argv.slice(2)).catch(err => {
+    console.error(err.message)
+    process.exitCode = 1
+  })
+}
+module.exports = { resolveExe }
